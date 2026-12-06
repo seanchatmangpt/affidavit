@@ -94,6 +94,7 @@ pub mod digest;
 pub mod external_evidence;
 pub mod kem;
 pub mod pqc;
+pub mod receipt;
 pub mod sealed;
 pub mod verifier;
 
