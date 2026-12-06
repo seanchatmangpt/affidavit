@@ -11,7 +11,9 @@
 //! Falsifier: mutate one activity in the normative arcs → fitness flips;
 //! empty `log_ref` / empty object-type scope → typed refusal, no scores.
 
-use wasm4pm_compat::dfg::{dfg_fitness, dfg_precision, discover_ocel_dfg};
+use std::collections::{BTreeMap, HashSet};
+
+use wasm4pm_compat::dfg::{DFGEdge, DFGNode, DFG};
 use wasm4pm_compat::interop::ConformanceTriple;
 use wasm4pm_compat::object_centric_conformance::{
     ObjectCentricConformanceClaim, ObjectCentricConformanceRefusal, ObjectTypeConformance,
@@ -19,6 +21,92 @@ use wasm4pm_compat::object_centric_conformance::{
 use wasm4pm_compat::ocel::OCEL;
 
 use crate::mining::MiningError;
+
+/// Discover an observed directly-follows graph from an OCEL 2.0 log.
+pub(crate) fn discover_ocel_dfg(ocel: &OCEL) -> DFG {
+    let mut dfg = DFG::new();
+    for et in &ocel.event_types {
+        dfg.nodes.push(DFGNode::new(et.name.clone(), 0));
+    }
+    for event in &ocel.events {
+        if let Some(node) = dfg
+            .nodes
+            .iter_mut()
+            .find(|n| n.activity == event.event_type)
+        {
+            node.frequency += 1;
+        }
+    }
+
+    let mut events_by_object: BTreeMap<String, Vec<(i64, &str)>> = BTreeMap::new();
+    for event in &ocel.events {
+        let ts = event.time.timestamp_millis();
+        for rel in &event.relationships {
+            events_by_object
+                .entry(rel.object_id.clone())
+                .or_default()
+                .push((ts, event.event_type.as_str()));
+        }
+    }
+    for events in events_by_object.values_mut() {
+        events.sort_unstable_by_key(|(ts, _)| *ts);
+    }
+
+    let mut edge_map: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    for events in events_by_object.values() {
+        for pair in events.windows(2) {
+            *edge_map.entry((pair[0].1, pair[1].1)).or_default() += 1;
+        }
+    }
+    for ((from, to), frequency) in &edge_map {
+        dfg.edges
+            .push(DFGEdge::new(from.to_string(), to.to_string(), *frequency));
+    }
+
+    for events in events_by_object.values() {
+        if let Some((_, first)) = events.first() {
+            if !dfg.start_activities.contains(&first.to_string()) {
+                dfg.start_activities.push(first.to_string());
+            }
+        }
+        if let Some((_, last)) = events.last() {
+            if !dfg.end_activities.contains(&last.to_string()) {
+                dfg.end_activities.push(last.to_string());
+            }
+        }
+    }
+
+    dfg
+}
+
+fn dfg_fitness(observed: &DFG, normative_arcs: &[(String, String)]) -> f64 {
+    if normative_arcs.is_empty() {
+        return 1.0;
+    }
+    let present = normative_arcs
+        .iter()
+        .filter(|(src, tgt)| {
+            observed
+                .edges
+                .iter()
+                .any(|e| e.source == *src && e.target == *tgt)
+        })
+        .count();
+    present as f64 / normative_arcs.len() as f64
+}
+
+fn dfg_precision(observed: &DFG, normative_arcs: &[(String, String)]) -> f64 {
+    if observed.edges.is_empty() {
+        return 1.0;
+    }
+    let normative: HashSet<_> = normative_arcs.iter().collect();
+    let in_model = observed
+        .edges
+        .iter()
+        .filter(|e| normative.contains(&(e.source.clone(), e.target.clone())))
+        .count();
+    in_model as f64 / observed.edges.len() as f64
+}
 
 /// Stable typed refusal when the object-centric claim fails `admit_flat`.
 pub const REFUSED_OCEL_CONFORMANCE_UNGROUNDED: &str = "REFUSED_OCEL_CONFORMANCE_UNGROUNDED";

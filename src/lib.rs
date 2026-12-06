@@ -190,7 +190,7 @@ pub mod receipts_certified;
 #[cfg(feature = "crypto-trust")]
 pub mod crypto_trust_attestation;
 #[cfg(feature = "crypto-trust")]
-pub mod crypto_trust_canonical;
+pub use affidavit_transparency::crypto_trust_canonical;
 #[cfg(feature = "crypto-trust")]
 pub mod crypto_trust_crl_file;
 #[cfg(feature = "crypto-trust")]
@@ -238,7 +238,7 @@ pub mod crypto_trust_seal;
 #[cfg(feature = "crypto-trust")]
 pub mod crypto_trust_store;
 #[cfg(feature = "crypto-trust")]
-pub mod crypto_trust_transparency;
+pub use affidavit_transparency::crypto_trust_transparency;
 #[cfg(feature = "crypto-trust")]
 pub mod crypto_trust_verify;
 #[cfg(feature = "crypto-trust")]

@@ -9,10 +9,6 @@
 //!
 //! Falsifier: a broken link table that ACCEPTs fails the court.
 
-use std::collections::HashMap;
-
-// `import_ocel_json` lives in `mod_ocel` but is not re-exported from
-// `import::ocel` (only ndjson is); reach it through the public submodule.
 use wasm4pm_compat::import::ocel::mod_ocel::import_ocel_json;
 use wasm4pm_compat::ocel::validate::{validate, ValidationReport};
 use wasm4pm_compat::ocel::OCEL;
@@ -46,7 +42,7 @@ pub fn admit_foreign_ocel_json(json: &str) -> Result<AdmittedForeignOcel, Mining
     let ocel = import_ocel_json(json).map_err(|e| {
         MiningError::OcelConversion(format!("{REFUSED_OCEL_IMPORT_MALFORMED}: {e}"))
     })?;
-    let report = validate(&ocel, &HashMap::new());
+    let report = validate(&ocel, &Default::default());
     if report.valid {
         return Ok(AdmittedForeignOcel { ocel, report });
     }

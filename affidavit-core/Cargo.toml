@@ -18,10 +18,9 @@ default = ["alloc"]
 # Enables the owned ChainBuilder/Receipt. The *verifier* itself needs no
 # allocation and works with `default-features = false`.
 alloc = []
-# Rebase of the mining::ocel type layer onto the published wasm4pm-compat
-# OCEL v2 types (same exact pin as the root crate: =26.8.7). Off by default:
-# wasm4pm-compat is nightly-only and std-based, so it is not no_std
-# compatible — see src/mining/ocel.rs module docs.
+# Rebase of the mining::ocel type layer onto wasm4pm-contracts (alias
+# wasm4pm-compat). Off by default; `default-features = false` preserves
+# `no_std + alloc` compatibility on stable Rust.
 ocel-compat = ["dep:wasm4pm-compat"]
 # OPERATOR LAWS (2026-10-16), superseding the older zero-dependency invariant:
 # 1. No cryptographic algorithm is implemented anywhere in this project —
@@ -36,10 +35,9 @@ ml-dsa = { version = "0.1.1", default-features = false }
 slh-dsa = { version = "=0.2.0-rc.5", default-features = false }
 ml-kem = { version = "0.3.2", default-features = false, features = ["getrandom"] }
 blake3 = { version = "1", default-features = false }
-# Published OCEL v2 type layer for `mining::ocel` (exact pin matching the
-# root affidavit crate). Optional: nightly-only (`#![feature]`) + std, so the
-# default no_std build never touches it.
-wasm4pm-compat = { version = "=26.8.7", optional = true, default-features = false }
+# OCEL v2 type layer for `mining::ocel`, rebased onto `wasm4pm-contracts`
+# (stable + `no_std + alloc` when `default-features = false`).
+wasm4pm-compat = { package = "wasm4pm-contracts", path = "../../wasm4pm-contracts", optional = true, default-features = false }
 
 # Standalone workspace root: isolates this crate from any ancestor directory so
 # it builds and tests even though the sibling `affidavit` crate cannot.

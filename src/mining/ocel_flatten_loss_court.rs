@@ -12,7 +12,7 @@
 use std::collections::HashSet;
 
 use wasm4pm_compat::loss::{LossChain, LossPolicy, LossReport, ProjectionName};
-use wasm4pm_compat::ocel::flatten::{flatten, FlatLog};
+use wasm4pm_compat::ocel::flatten::{flatten, flatten_with_policy, FlatLog};
 use wasm4pm_compat::ocel::{OCELType, OCEL};
 
 use crate::mining::MiningError;
@@ -143,8 +143,8 @@ pub fn admit_flattened_projection(
             },
             Err(reason) => FlattenLossVerdict::Refused {
                 code: REFUSED_FLATTENING_LOSS,
-                lost: vec![reason.clone()],
-                unadmitted: vec![reason],
+                lost: vec![reason.to_string()],
+                unadmitted: vec![reason.to_string()],
             },
         };
     }
@@ -173,12 +173,12 @@ pub fn admit_flattened_projection(
     debug_assert!(!report.is_lossless());
     let mut chain = LossChain::new();
     chain.push(report.summary("SeveredE2OArc"));
-    match flatten(ocel, case_type) {
-        Ok(flat) => FlattenLossVerdict::Accept { flat, chain },
+    match flatten_with_policy(ocel, case_type, LossPolicy::AllowLossWithReport) {
+        Ok((flat, _report)) => FlattenLossVerdict::Accept { flat, chain },
         Err(reason) => FlattenLossVerdict::Refused {
             code: REFUSED_FLATTENING_LOSS,
-            lost: vec![reason.clone()],
-            unadmitted: vec![reason],
+            lost: vec![reason.to_string()],
+            unadmitted: vec![reason.to_string()],
         },
     }
 }

@@ -17,7 +17,14 @@ enum MyLaw {
 
 #[test]
 fn admission_carries_value_and_mints_admitted_evidence() {
-    let a = Admission::<&str, Ocel20>::new("admitted-log");
+    let a = Admission::<&str, Ocel20>::check("admitted-log", |s| {
+        if s.is_empty() {
+            Err(MyLaw::DanglingLink)
+        } else {
+            Ok(())
+        }
+    })
+    .expect("non-empty log must be admitted");
     assert_eq!(a.value, "admitted-log", "admission carries its value");
     // into_evidence is the sole path to Admitted; the result holds the same value.
     let ev = a.into_evidence();

@@ -42,24 +42,33 @@ pub fn shared_envelope_check(raw: &[u8]) -> Result<EnvelopeOk<'_>, AodRefusal> {
         return Err(AodRefusal::NonZeroReserved);
     }
 
-    let dir_bytes = (header.buffer_count as usize).saturating_mul(AOD_DIR_ENTRY_LEN);
-    let dir_end = AOD_HEADER_LEN + dir_bytes;
+    let dir_bytes_u64 = (header.buffer_count as u64)
+        .checked_mul(AOD_DIR_ENTRY_LEN as u64)
+        .ok_or(AodRefusal::BoundsOrSlack)?;
+    let dir_end_u64 = (AOD_HEADER_LEN as u64)
+        .checked_add(dir_bytes_u64)
+        .ok_or(AodRefusal::BoundsOrSlack)?;
     // Directory region padded to 64B when non-empty; empty ⇒ no directory.
-    let data_start = if header.buffer_count == 0 {
-        AOD_HEADER_LEN
+    let (dir_end, data_start) = if header.buffer_count == 0 {
+        (AOD_HEADER_LEN, AOD_HEADER_LEN)
     } else {
-        let padded = super::layout::align64(dir_end);
-        // Pad bytes must be zero.
-        if padded > header.trailer_offset as usize {
+        let padded_u64 = dir_end_u64
+            .checked_add(63)
+            .map(|x| x & !63u64)
+            .ok_or(AodRefusal::BoundsOrSlack)?;
+        if padded_u64 > header.trailer_offset {
             return Err(AodRefusal::BoundsOrSlack);
         }
+        let dir_end = usize::try_from(dir_end_u64).map_err(|_| AodRefusal::BoundsOrSlack)?;
+        let padded = usize::try_from(padded_u64).map_err(|_| AodRefusal::BoundsOrSlack)?;
+        // Pad bytes must be zero.
         if raw[dir_end..padded].iter().any(|&b| b != 0) {
             return Err(AodRefusal::NonZeroPadding);
         }
-        padded
+        (dir_end, padded)
     };
 
-    if data_start > header.trailer_offset as usize {
+    if (data_start as u64) > header.trailer_offset {
         return Err(AodRefusal::BoundsOrSlack);
     }
 

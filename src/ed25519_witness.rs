@@ -32,9 +32,9 @@ pub enum Ed25519WitnessError {
 /// A local witness signing key. Never persist or transmit the secret half.
 ///
 /// `Debug` is redacted: it must never render any byte of the signing seed
-/// (row 79 hygiene). Zeroizing the seed on drop is a recorded follow-up
-/// (requires a `zeroize` dependency change — out of this lane's authority).
-#[derive(Clone)]
+/// (row 79 hygiene). Not `Clone`: the inner dalek `SigningKey` zeroizes its
+/// seed on drop (dalek `zeroize` feature, R3-03), and a clone would multiply
+/// secret copies. Reconstruct explicitly via [`WitnessKeyPair::from_seed`].
 pub struct WitnessKeyPair {
     signing: SigningKey,
 }

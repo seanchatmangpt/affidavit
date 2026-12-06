@@ -121,31 +121,32 @@ fn project_to_ocel(receipt: &Receipt) -> OcelLog {
 /// let admitted = admit(receipt).expect("honest receipt must be admitted");
 /// ```
 pub fn admit(receipt: Receipt) -> Result<AdmittedReceipt, AffidavitRefusal> {
-    // Court 1 — the wasm4pm-compat OCEL structural law. Runs from outside the
-    // producer; a receipt with no event-object structure cannot satisfy it.
-    project_to_ocel(&receipt)
-        .validate()
-        .map_err(AffidavitRefusal::OcelLawViolation)?;
+    Admission::<Receipt, AffidavitReceiptChain>::check(receipt, |r| {
+        // Court 1 — the wasm4pm-compat OCEL structural law. Runs from outside the
+        // producer; a receipt with no event-object structure cannot satisfy it.
+        project_to_ocel(r)
+            .validate()
+            .map_err(AffidavitRefusal::OcelLawViolation)?;
 
-    // Court 2 — affidavit's chain/continuity/commitment law. Re-runs the
-    // irreproducible BLAKE3 chain rather than trusting the stored hash.
-    let verdict = crate::verifier::verify(&receipt);
-    if !verdict.accepted {
-        let first_fail = verdict
-            .outcomes
-            .iter()
-            .find(|o| !o.passed)
-            .map(|o| o.stage.clone())
-            .unwrap_or_else(|| "unknown".to_string());
-        return Err(AffidavitRefusal::StructuralLawViolation {
-            stage: first_fail,
-            reason: verdict.reason,
-        });
-    }
-
-    // Both courts passed. Mint Admitted through the wasm4pm-compat Admission
-    // carrier — the single sealed point, reached ONLY after both laws held.
-    Ok(Admission::<Receipt, AffidavitReceiptChain>::new(receipt).into_evidence())
+        // Court 2 — affidavit's chain/continuity/commitment law. Re-runs the
+        // irreproducible BLAKE3 chain rather than trusting the stored hash.
+        let verdict = crate::verifier::verify(r);
+        if !verdict.accepted {
+            let first_fail = verdict
+                .outcomes
+                .iter()
+                .find(|o| !o.passed)
+                .map(|o| o.stage.clone())
+                .unwrap_or_else(|| "unknown".to_string());
+            return Err(AffidavitRefusal::StructuralLawViolation {
+                stage: first_fail,
+                reason: verdict.reason,
+            });
+        }
+        Ok(())
+    })
+    .map(Admission::into_evidence)
+    .map_err(|refusal| refusal.into_reason())
 }
 
 #[cfg(test)]

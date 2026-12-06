@@ -13,6 +13,7 @@ name = "affidavit"
 version = "26.10.17"
 dependencies = [
  "affidavit-core",
+ "affidavit-transparency",
  "anyhow",
  "arbitrary",
  "ark-bls12-381",
@@ -98,7 +99,7 @@ dependencies = [
  "w3f-bls",
  "walkdir",
  "wasm4pm",
- "wasm4pm-compat",
+ "wasm4pm-contracts",
  "wasmtime",
  "wgpu",
  "x-wing",
@@ -112,6 +113,16 @@ dependencies = [
  "ml-dsa",
  "ml-kem",
  "slh-dsa",
+]
+
+[[package]]
+name = "affidavit-transparency"
+version = "26.10.17"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -3040,6 +3051,8 @@ dependencies = [
  "allocator-api2",
  "equivalent",
  "foldhash 0.2.0",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -8175,6 +8188,20 @@ name = "wasm4pm-compat"
 version = "26.8.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4cf5d42b99ce39490bd4275cdd5d8baf76fc1d4788348b6d9c5c6752d78d23a"
+dependencies = [
+ "blake3",
+ "chrono",
+ "hashbrown 0.17.1",
+ "quick-xml 0.41.0",
+ "rustc-hash 2.1.2",
+ "serde",
+ "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "wasm4pm-contracts"
+version = "26.12.2"
 dependencies = [
  "blake3",
  "chrono",

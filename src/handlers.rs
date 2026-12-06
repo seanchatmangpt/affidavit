@@ -1761,7 +1761,7 @@ fn parse_normative_arcs(model_path: &str) -> Result<Vec<(String, String)>> {
 }
 
 fn arcs_from_observed_dfg(ocel: &wasm4pm_compat::ocel::OCEL) -> Vec<(String, String)> {
-    let dfg = wasm4pm_compat::dfg::discover_ocel_dfg(ocel);
+    let dfg = crate::mining::ocel_compat_court::discover_ocel_dfg(ocel);
     let mut arcs: Vec<(String, String)> = dfg
         .edges
         .iter()
