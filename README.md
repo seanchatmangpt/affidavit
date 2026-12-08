@@ -1,106 +1,126 @@
-# affidavit 📜
-### The Provenance Layer for High-Assurance Systems & The Adversarial Evidentiary Trust Plane
+# affidavit
 
-`affidavit` is a deterministic cryptographic provenance engine designed to make the unverifiable unconstructable. It assembles, seals, and certifies append-only, content-addressed BLAKE3 chains of operation-events that provide an immutable record of computational execution.
+`affidavit` is a deterministic cryptographic provenance engine. It assembles, seals, and
+certifies append-only, content-addressed BLAKE3 chains of operation-events, called receipts,
+so a verifier can check a witness against a format standard rather than judge intent
+(`Cargo.toml` `[package] description`; `AGENTS.md` "Mission"). The crate version at HEAD is
+26.10.17 (`Cargo.toml` `[package] version`), dual-licensed MIT OR Apache-2.0
+(`LICENSE-MIT`, `LICENSE-APACHE`).
 
-In v26.10.17, `affidavit` reifies the **Adversarial Legal Ratchet**: embedding post-quantum cryptographic primitives (FIPS 204 ML-DSA-65), statutory anchors (SOX § 1514A, FRCP 37(e), Constructive Trust Gain-Share), and liquid avoided-tariff accounting (Restatement of Restitution § 42) directly into a constant-time 352-byte binary token (CTRT).
+## Doctrine: certify, don't decide
 
----
+The operating contract states the doctrine in one line: "Certify, don't decide" (`AGENTS.md`).
+A verifier does not look for intent; it checks a receipt against a formal standard and returns
+an atomic `ACCEPT` or `REJECT`. The long-form explanation is `docs/explanation/CERTIFY_DONT_DECIDE.md`.
+The lifecycle and pipeline walkthrough is `docs/architecture.md`; both are indexed from `docs/README.md`.
 
-## 🏛️ Doctrine: Certify, Don't Decide
+## The 7-stage certify pipeline
 
-In complex corporate and technical architectures, subjective honesty is undecidable. `affidavit` shifts the burden from detection to certification:
+`src/verifier.rs` runs seven stages in order and emits the verdict only after every prior stage passes:
 
-1. **Witness-Based Verification:** The verifier does not hunt for intent; it checks a witness (the receipt) against a formal mathematical standard.
-2. **Decidable Pipeline:** Every stage of the 7-stage certify pipeline is decidable, yielding an atomic `ACCEPT` or `REJECT` verdict in constant time.
-3. **Unconstructable Bypass:** Valid receipts cannot be fabricated. They must pass through canonical, sealed seams in silicon.
-4. **Content-Addressed Integrity:** Every event is linked via a rolling BLAKE3 hash. A single bit flip or sequence excision invalidates the entire chain.
-5. **Self-Authenticating Legal Standing (FRE 902(14)):** Certified event chains emit automated affidavits admissible in federal court without foundation testimony.
-6. **Anti-Spoliation by Construction (FRCP 37(e)):** Persistent nullifier sequence gaps turn routine CI cache-wiping and log pruning into mathematical proofs of intentional spoliation.
+1. `decode`: the receipt is structurally present and its version parses.
+2. `check_format`: the format version equals the standard this verifier knows.
+3. `chain_integrity`: the recomputed rolling chain hash equals the stored chain hash.
+4. `continuity`: sequence numbers strictly increase from 0 with no gaps and unique ids.
+5. `verify_commitments`: every event carries a well-formed commitment.
+6. `evaluate_profile`: the CoreV1 profile checks event type and commitment presence.
+7. `emit_verdict`: `ACCEPT` iff all prior stages passed.
 
----
+Typed rejections in the same file include `EVIDENTIARY_CHAIN_GAP_DETECTED (FRCP-37E)` and
+`UNLAWFUL_RECORD_EXPUNCTION (ABA-3.4A)`. The 352-byte CTRT (Court Receipt Token) wire format is
+decoded by a separate court, `src/wire_ctrt.rs` (`CTRT_WIRE_SIZE = 352`), documented in
+`docs/reference/WIRE_CTRT_352.md`.
 
-## 🚀 The v26.10.17 Release: Core Invariants
+## CLI surface
 
-- 🛡️ **352-Byte CTRT Token:** Fixed-size packed binary wire format encoding `statutory_anchor`, `tariff_basis_cents`, and `deontic_modality` in bytes `151..352`.
-- 🔐 **FIPS 204/205 PQC signatures:** ML-DSA-65 and SLH-DSA-SHA2-128s (plus
-  ML-KEM-768 key encapsulation) via Rust bindings over the external `ml-dsa`,
-  `slh-dsa`, and `ml-kem` crates — zero hand-implemented cryptography anywhere
-  in this project; KAT-validated through the external implementations. PQC
-  ships unconditionally in `affidavit-core` and the WASM artifact (no PQC
-  feature flag); in the root crate it is available under the `crypto-trust`
-  feature.
-- ⚡ **affidavit-wasm (718,736 bytes pinned; see `affidavit-wasm/registry/ARTIFACTS.sha256`):** Sandboxed WASI-only binary exporting the `af_*` JSON-ABI surface (`af_abi_version`/`af_alloc`/`af_free`/`af_call`) plus the `affi_admit_and_seal` gate — admit-and-seal targets sub-100µs in-process BEAM execution; null and oversize requests return typed errors instead of trapping.
-- 🤖 **100 Canonical Verbs:** Governed by RDF ontology (`ontology/affi-cli.ttl`) with strict drift-parity enforcement across Bash, Zsh, Fish, PowerShell, and Nushell.
-- 📜 **Statutory Verbs:**
-  - `affi legal-hold status`: Verifies historical chain continuity and outputs FRCP 37(e) spoliation status.
-  - `affi restitution calculate`: Computes liquidated avoided compute spend under Restatement of Restitution § 42.
-  - `affi certificate fre-902`: Emits self-authenticating digital evidence certificates under FRE 902(14).
+The `affi` binary (`src/bin/affi.rs`) is a noun-verb CLI. At HEAD the registry holds 107 verbs
+across 14 nouns and 11 groups; the previous README's figure of 100 is stale. Evidence:
 
----
+- `git show HEAD:src/registry.rs | sed -n '147,1290p' | awk '/VerbEntry::new\(/{c++} END{print c}'` -> 107.
+- `tests/docs_verb_parity.rs` (`docs_verb_parity_registry_is_100_verbs`) asserts `verb_count() == 107`.
+- `ontology/affi-cli.ttl` declares 107 `cnv:Verb` individuals (`grep -c 'a cnv:Verb'` -> 107).
+- `VerbGroup` in `src/registry.rs` has 11 variants; the second argument of the 107 entries spans 14 nouns.
 
-## 🛠️ Quick Start
-
-### Build from Source
-The toolchain is date-pinned in `rust-toolchain.toml`; rustup will fetch it automatically:
-
-```bash
-git clone https://github.com/seanchatmangpt/affidavit
-cd affidavit
-cargo build --release
-```
-
-Run the full verification ladder:
+Shell completions for bash, zsh, fish, PowerShell, and Nushell live in `completions/` and are held to
+the registry by `tests/completions_drift.rs`. The core loop as driven by `examples/golden_run.sh`:
 
 ```bash
-cargo test --test adversarial_wire_ctrt --test verifier_stages --test adversarial_nullifier --test completions_drift
+affi receipt emit --type seed --object art1:artifact:input --payload payload_a.txt
+affi receipt assemble --out receipt.json
+affi receipt verify receipt.json        # exit 0 = ACCEPT, 2 = REJECT
 ```
 
-### Run the Smoke Test
+Statutory nouns include `legal-hold`, `restitution`, and `certificate`; the `aod` noun
+(`seal`, `verify`, `witness`, `rotate`, `fold`) arrived with the Zero-String Sealed AOD work
+(`src/registry.rs`; commits 55cf4a3 and 5c11dd8). Federation nouns `standing`, `ecosystem`, and
+`errc` are documented in `docs/FEDERATION.md`.
 
-```bash
-./examples/golden_run.sh
-```
+## Crates
 
----
+The root `Cargo.toml` declares no `[workspace]`; each sub-crate is its own standalone workspace
+(`affidavit-wasm/README.md` "Standalone crate (own `[workspace]`)").
 
-## 💻 Canonical CLI Surface (100 Verbs)
+| Crate | Role | Evidence |
+| --- | --- | --- |
+| `affidavit` (root) | `affi` CLI and receipt library; default features `core`, `slsa-offline` | `Cargo.toml` `[features]` |
+| `affidavit-core` | `#![no_std]`, `#![forbid(unsafe_code)]` reference verifier; implements no crypto of its own | `affidavit-core/README.md`, `affidavit-core/Cargo.toml` |
+| `affidavit-wasm` | WASI module exposing the verifier over a JSON ABI; pinned at 721883 bytes | `affidavit-wasm/registry/ARTIFACTS.sha256` |
+| `affidavit-gatekeeper-wasm` | Ed25519 `verify_witness`-only cdylib for the air-gapped gatekeeper; 28673 bytes | `affidavit-gatekeeper-wasm/registry/ARTIFACTS.sha256` |
+| `affidavit-transparency` | RFC 9162 Merkle transparency log and RFC 8785 JCS framing, without the PQC dependency closure | `affidavit-transparency/Cargo.toml` |
 
-Affidavit ships 100 canonical verbs across 11 groups, backed by a compile-time static registry (`src/registry.rs`) held in byte-level agreement with `ontology/affi-cli.ttl`:
+The previous README pinned `affidavit-wasm` at 718,736 bytes. The pin at HEAD is 721883 bytes,
+sha256 `d7ef2615...b8798` (`affidavit-wasm/registry/ARTIFACTS.sha256`); the `assert_pin`
+harness described in that file's header panics on any size or digest mismatch.
 
-### Core Provenance Loop:
-* `affi emit` — Record a new operation-event.
-* `affi assemble` — Finalize and seal the current receipt.
-* `affi verify` — Run the 7-stage certify pipeline against a receipt.
-* `affi show` — Inspect receipt details and cryptographic commitments.
+Post-quantum primitives (ML-DSA-65, SLH-DSA, ML-KEM-768 via the `ml-dsa`, `slh-dsa`, `ml-kem`
+crates) are unconditional dependencies of `affidavit-core` and `affidavit-wasm`
+(`affidavit-core/Cargo.toml`, `affidavit-wasm/Cargo.toml`). In the root crate they sit behind the
+`crypto-trust` feature (`Cargo.toml` `[features] crypto-trust`;
+`#[cfg(feature = "crypto-trust")]` in `src/lib.rs`). The design note is `docs/CRYPTO_TRUST_PLANE.md`.
 
-### Compliance & Statutory Governance:
-* `affi legal-hold status` — Audit local OCEL/CTRT chains for pruning under FRCP 37(e).
-* `affi restitution calculate` — Calculate liquidated avoided cloud compute spend.
-* `affi certificate fre-902` — Generate self-authenticating evidence affidavit under FRE 902(14).
-* `affi sbom compliance` — Run NTIA minimum-element compliance verification.
+## Building
 
-### Evidence Federation:
-* `affi standing certify / verify` — Seal and re-check receipt-bound standing claims.
-* `affi ecosystem certify / verify` — Federate member standing receipts against an ALIVE quorum.
-* `affi errc certify / verify` — Seal formal ERRC transformations behind a preservation fence.
+The toolchain is pinned to `nightly-2026-08-12` (`rust-toolchain.toml`). The root crate's
+`wasm4pm-compat` dependency is a path dependency on the sibling checkout `../wasm4pm-contracts`
+(`Cargo.toml` `[dependencies] wasm4pm-compat`), so a lone checkout without that sibling cannot
+resolve. `CONTRIBUTING.md` ("Honest build note") records that the root crate's compile, test, and
+lint steps fail in that situation, while the rustfmt check and the `web/` app are the runnable
+checks; `scripts/bootstrap.sh` is the documented entry point for a sibling-gated setup. The root
+`justfile` header states that the root crate compiles and tests with `clnrm-core` fenced by
+`stubs/` through `[patch.crates-io]`. This sweep did not invoke any toolchain, so no compile or
+test outcome is asserted here; see `CONTRIBUTING.md` "Building" and `justfile` for the commands.
 
----
+The full verification ladder is the `validate` recipe in the root `justfile`. It chains
+`errc-court`, `fmt-check`, `build`, `test`, `doctest`, `clippy`, `completions`, `core-validate`,
+`golden`, `wasm-build`, and `wasm-test`. CI runs per-crate workflows for the root, `affidavit-core`,
+`affidavit-wasm`, and `affidavit-gatekeeper-wasm` under `.github/workflows/`.
 
-## 🛡️ The 7-Stage Certify Pipeline
+## Documentation map
 
-Each receipt passes through a rigorous, branchless validation gauntlet:
+- `docs/README.md`: hub for architecture, glossary, tutorials, how-to guides, and reference pages.
+- `docs/reference/VERB_REGISTRY.md`: per-verb reference. Its "100 Verbs" title lags the 107-entry registry.
+- `docs/WASM.md`: host integration for the WASI module. Its 718736 B figure lags the 721883 B pin.
+- `docs/reference/CAPABILITY_REGISTER.md` and `docs/reference/CLI_VACUITY_AUDIT_26_10_17.md`: backlog.
+- `HANDWRITTEN.md`: the ledger admitting hand-written code outside the generator path.
+- `REPRESENTATION_MAP.md`: the rule that the `web/` Next.js app renders only tool-captured data.
+- `SECURITY.md`, `CONTRIBUTING.md`, `AGENTS.md`, `CLAUDE.md`: policy and agent operating contract.
+- `js/npm/`: the `@seanchatmangpt/affidavit` npm package (`js/npm/README.md`).
+- `thesis/`, `praxis/`, `tools/`, `benches/`: long-form writing, the house-style kit,
+  `confevo` feature-flag optimizer (`tools/confevo/README.md`), and criterion benches.
 
-1. **Decode:** Structural presence and parseable `format_version`. (CTRT-magic checking lives in the separate CTRT wire-format court, `src/wire_ctrt.rs`.)
-2. **Format Check:** Verification against the `core/v1` schema standard.
-3. **Chain Integrity:** Cryptographic re-computation of the rolling BLAKE3 hash.
-4. **Continuity:** Sequence validation; missing sequence numbers trigger `REJECT: EVIDENTIARY_CHAIN_GAP_DETECTED (FRCP-37E)`.
-5. **Commitment Verify:** Structural validation of all payload digests.
-6. **Profile Evaluation:** Enforces deontic law, revenue tier thresholds, and unauthorized deletion checks (`REJECT: UNLAWFUL_RECORD_EXPUNCTION (ABA-3.4A)`).
-7. **Final Verdict:** Atomic `ACCEPT` or `REJECT` output.
+## Repository status
 
----
+active. HEAD is 59265667921cfe4de6525099aa7756a434f6d372 (`git rev-parse HEAD`), last commit
+2026-12-06 (`git log -1 --format=%cI`), two days before this sweep on 2026-12-08;
+`git log --since='30 days ago' --oneline | wc -l` -> 24. The tree tracks 1300 files
+(`git ls-tree -r --name-only HEAD | wc -l`). `README.md` was last changed 2026-11-09
+(`git log -1 --format=%cI -- README.md`). The owner is first-party
+(`Cargo.toml` `repository = "https://github.com/seanchatmangpt/affidavit"`).
 
-## 📄 License
+`STATUS.md` (dated 2026-11-09) records the full ladder as UNVERIFIED, the BLS rogue-key claim as
+BLOCKED (capability register row 82), and Secure Enclave live KATs as PARTIAL_ALIVE. `ROADMAP.md`
+carries the same open items; `CHANGELOG.md` is the release history, latest section 26.10.17.
 
-Dual-licensed under MIT or Apache 2.0.
+## License
+
+Dual-licensed under MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`; `Cargo.toml` `license`).
