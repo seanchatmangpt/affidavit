@@ -1,0 +1,25 @@
+54abb5f43a923bf0      1817  README.md
+ed9e1813a741416c     52001  aoq-rfc-v26.12.8.md
+57fa307c01aaf72c    133206  aoq-spec-census.md
+d1aff905204acc53      4489  aoq-vectors/make_vectors.py
+5671e4528a554d70      3490  aoq-vectors/rfc_vector_court.rs
+74b86481a9070dd8      2489  aoq-vectors/vectors.json
+78714d602a92eb6d    538913  claims-crosswalk.jsonl
+2d8c18be937ed197    100473  claims-crosswalk.md
+5e8e9e84a361d64f        60  court-logs/AoQ_RFC_build_and_lint.log
+de871d50351883f0       770  court-logs/AoQ_RFC_courts.log
+1e3747914f5e48cd       109  court-logs/AoQ_census_document.log
+b4e753249d00959b       825  court-logs/AoQ_vectors.log
+fd2d812ee99591e7       560  court-logs/SHACL_court_pyshacl.log
+6060ec274931a31e      1273  court-logs/crosswalk_merge.log
+235b8c23590ec7bc       213  court-logs/document_lint.log
+780518b3b6b0f944       177  court-logs/record_build.log
+38d659df6683d615     22318  court-logs/reference_reproduction.log
+c3901e2a60adbf55      2272  court-logs/shacl-canonical-checkout.stderr.txt
+11b64e4235f3c43f      1930  court-logs/shacl-pack-mutant.json
+4aa2250195be10de       588  court-logs/shacl-pack-receipt.txt
+df828ce888f93716       782  court-logs/shacl-pack.json
+5ce5442510e78941      5652  evidence-receipts.md
+3838753e628bec70      1250  witness-changelog-26.12.8.md
+2cbdc3442d9bea90      6343  work-order.ttl
+packed 24 files, 882000 octets, under /Users/sac/.gemini/antigravity-cli/brain/4e39934a-a625-49f2-98e8-6335e70f1095/scratch/estate-doc-map-100/sjira-affidavit-v26.12.8/stage/land/docs/sjira/v26.12.8

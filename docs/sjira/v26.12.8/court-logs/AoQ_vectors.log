@@ -1,0 +1,14 @@
+fnv_empty      811c9dc5
+fnv_a          e40c292c
+fnv_aoq4       cf050564
+prk            dc36e899d7b955564e10316fa4b6f5d65169bd8aa1a3df0537bb95c4b5cd40b8da527af7fbb96e84b1d1edeb31559d243b36286a85035aed490c22b86a3f144e
+k_i2r          949a9aac0d4bd65fb1edb6775eb8958ca027ddcab3ed4823a641bfebe22b7bed
+k_r2i          18fda8e820bc151bae8604cb2cfe2b6928a9ea3a989f36d1695072fc8a6b9c5c
+iv_i2r         c2454dfa555e3ed0ee72f8a7
+iv_r2i         4e6ce346c70ebc4e71f01937
+slab_sha512    ee4320ebaf3fdb4f2c832b137200c08e235e0fa7bbd0eb1740c7063ba8a0d151da77e003398e1714a955d475b05e3e950b639503b452ec185de4229bc4873949
+triage         0a32a143
+frame_iv       c2454dfa545e3ed0ee72f8a7
+tag            71ff98ad73f91bf76b95f29f98fcff68
+frame_len      256
+two library paths agree on the GMAC tag (Python cryptography, Node crypto); both bind OpenSSL

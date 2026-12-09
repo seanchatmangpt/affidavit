@@ -1,0 +1,90 @@
+[
+ {
+  "lane": "r11",
+  "id": "R11-01",
+  "kind": "livelock of honest endpoints",
+  "claim": "A and B are Established on stream S. B's upper layer abandons: Close fires (512) and nothing resets S (only exhaustion does, 623-624). B restarts at once on S and emits M1 (row 1). A, Established in epoch 0: step 4 passes, tag skipped, the M1 has no REKEY_BOUNDARY so check 3 gives 0xE582 (473-480); ignored frames do not reset A's timer. At +60 s A closes (row 11); B's new session, which admitted nothing, closes too (row 5). Each side's restart M1 copies are frames received by the other Closed endpoint, so the 60 s wait with no frame received never elapses while either retries inside 60 s: both cycle Close/restart indefinitely. One injected frame per 60 s blocks reopening the same way.",
+  "evidence": "on the stream of a closed session an endpoint admits an M1 only after the idle timeout has elapsed with no frame received on that stream (507-509). Not found: a rule that Close retires the stream, or that refused/ignored frames do not count as received.",
+  "fix": "Make Close retire the stream and require a new session to use a new stream (a one-stream carrier must reset it); or count the wait from the Close and from the last frame received, excluding frames the endpoint refused or ignored. Say where the gate sits in 5.5 and its code.",
+  "rfc_lines": "506-509, 443-448, 434-436, 512-514, 623-624",
+  "section": "7.2 preamble (session bound to one stream); 7.1 retransmission and idle timeout",
+  "severity": "HIGH"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-02",
+  "kind": "ambiguity, two observable outcomes",
+  "claim": "A is Established. An attacker replays one captured copy of the responder's Ack (valid tag). Step 7 calls it a duplicate that re-draws its answer (247-252), 7.4 says it is recognized before the checks (632-633), and 5.5 bars state changes on refusals. Nothing says whether that frame was admitted. Admitted: one copy every 60 s resets A's timer and keeps A's session open indefinitely after B is gone. Not admitted: A closes after 60 s.",
+  "evidence": "The timeout counts from the last frame admitted in the session and applies in every state: refused and ignored frames do not reset it (446-447). A duplicate is neither named admitted nor refused.",
+  "fix": "State whether a duplicate counts as an admitted frame for the idle timer, and if it does, record in 14 that a holder of one captured Ack can hold the initiator's half-open session open.",
+  "rfc_lines": "446-448, 247-252, 632-633, 211-213",
+  "section": "7.1 Retransmission (idle timeout) vs 5.5 step 7 / 7.4",
+  "severity": "MED"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-03",
+  "kind": "normative conflict",
+  "claim": "A and B are Established in epoch 0 (no rekey yet). A captured old-session M1, or a forged one with a valid share, reaches B without REKEY_BOUNDARY. Step 4 passes (epoch 0 is the session epoch), tag skipped, not a duplicate (octets differ from M3). Reading 1: check 3 gives 0xE582 (M1 without REKEY_BOUNDARY is off the Established table). Reading 2: 7.1 answers every M1 that passes its checks and merely replaces a completed exchange, and 7.4 makes any non-duplicate M1 a new exchange whatever its number: B emits a zero-tag M2 and retransmits it until an M3 arrives (never), a 6464-octet signature per interval for the life of the session.",
+  "evidence": "a completed exchange is merely replaced (398); an M1 that is not a duplicate is a new exchange whatever its number (643-645). Refutation sought, 239-240: covers only a copy reaching an established session; an old or forged M1 is not such a copy.",
+  "fix": "In 7.1: an M1 without REKEY_BOUNDARY is answered only at a Closed or Handshaking responder; at Established it is 0xE582. Delete or condition 'a completed exchange is merely replaced', and limit the 7.4 check 4 exception to M1s that pass check 3.",
+  "rfc_lines": "394-398, 643-645, 239-240, 473-480, 434-436",
+  "section": "7.1 Handling of M1 vs 7.2 / 7.4 checks 3 and 4",
+  "severity": "MED"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-04",
+  "kind": "ambiguity, two observable outcomes",
+  "claim": "RESERVED_ZERO shrank from 0xFFC0 to 0xFF80 and only 0x0040 was named. 0x0080 is now neither a flag nor reserved. A frame with 0x0080 set is refused 0xE581 at step 2 by a reference reader (mask 0xFFC0) and by no rule of this document, whose reader admits it when the tag verifies. Reference frames are unchanged (they set no such bit), but a sender following this document may set 0x0080 and be refused by the reference.",
+  "evidence": "0xFF80 | RESERVED_ZERO | MUST be zero; any set bit is refused 0xE581 (119). RESERVED_ZERO shrinks from 0xFFC0 to 0xFF80 (1119).",
+  "fix": "Name 0x0080 (a separate reserved row covering 0xFFC0 minus 0x0040), or state that 0x0080 is unassigned and MUST be zero until assigned.",
+  "rfc_lines": "110-119, 130-131, 1119, 1143",
+  "section": "3.4 Frame flags; annex C; D-19",
+  "severity": "MED"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-05",
+  "kind": "editorial",
+  "claim": "Annex C still says the state table has 19 edges and that Data in Rekeying is refused 0xE582 always; 7.2 now has seventeen rows for twenty edges and row 17 admits Data of the session and retained epochs in Rekeying.",
+  "evidence": "Data in Rekeying refused 0xE582 unless exhausted | 0xE582 always (1113); In Rekeying, Data of the session epoch or of a retained epoch is admitted (row 17) (481).",
+  "fix": "Update the two Annex C rows to twenty edges and to row 17 / D-18.",
+  "rfc_lines": "1112-1113, 469, 502, 535-542",
+  "section": "Annex C vs 7.2 / 7.3",
+  "severity": "LOW"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-06",
+  "kind": "ambiguity, two observable outcomes",
+  "claim": "A stream frame whose declared payload_byte_len is at most 2^20 but not a multiple of 64 is neither case of section 9: its header is valid and its length is not above the maximum, so the stream is not refused; but it is not skipped either, because only a declared length that is a multiple of 64 is skipped. One reader drops the frame and goes on at its end (locatable: 192 plus the declared length), another refuses the stream and fires Close.",
+  "evidence": "A frame refused at steps 2 or 3 of 5.5 whose declared length is a multiple of 64 within the maximum is skipped, and the reader goes on at the frame's end. (767-768)",
+  "fix": "In 9: a frame refused at step 2 or 3 whose end can be located (declared length at most the maximum) is skipped; only a declared length above the maximum refuses the stream.",
+  "rfc_lines": "762-768, 78-81, 216-225",
+  "section": "9 Carriage vs 5.5 steps 2 and 3",
+  "severity": "LOW"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-07",
+  "kind": "normative conflict",
+  "claim": "A completed rekey 1 (its Ack lost) and started rekey 2; it accepted M2'' (r2i number b+1). B's retransmitted Ack(1) (number b) arrives. 5.5 step 7 and 7.1 say the initiator answers each copy of the responder's Ack, same frame or a new one. 7.3 says a copy whose number a frame of the new exchange has overtaken is a replay (0xE584) and draws nothing. One conforming initiator emits a new Ack of epoch 1, the other nothing.",
+  "evidence": "one whose number an earlier frame of the new exchange has overtaken is a replay (0xE584) and the peer's Ack of the new epoch answers in its place (566-568)",
+  "fix": "In 5.5 step 7 and 7.1 write 'each copy that is still a duplicate (7.3)'; keep 7.3 as the tie-breaker.",
+  "rfc_lines": "250-252, 424-428, 436-439, 564-568",
+  "section": "5.5 step 7 / 7.1 Ack paragraph vs 7.3 Completion",
+  "severity": "LOW"
+ },
+ {
+  "lane": "r11",
+  "id": "R11-08",
+  "kind": "two codes for one frame",
+  "claim": "An M1 carrying the receiver's own identity reaches a responder that does not pin itself. 7.1 orders the pin lookup first (0xE587 when no record exists) and says only afterwards that an own-identity M1 is ignored; 8.2 gives 0xE582 for an M1 with the receiver's identity. Two codes for one reflected frame.",
+  "evidence": "an M1 at an initiator or with the receiver's identity (7.1) under 0xE582 (705); select the pin record by initiator_id; the offered profile MUST equal the pinned profile (0xE587) (415-416)",
+  "fix": "Test initiator_id against the receiver's own identity before the pin lookup and give 0xE582 there, or add own identity unpinned to the 0xE587 trigger.",
+  "rfc_lines": "402-403, 415-416, 391-393, 705",
+  "section": "7.1 Handling of M1 vs 8.2",
+  "severity": "LOW"
+ }
+]

@@ -1,0 +1,103 @@
+@prefix sj: <https://ggen-igniter.dev/ontology/semantic-jira#> .
+@prefix wo: <https://ggen-igniter.dev/sjira/affidavit/v26.12.8#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+# v26.12.8 work order for seanchatmangpt/affidavit, written 2026-12-08.
+# Admission shape: ggen_igniter priv/ggen/semantic-jira-pack/shapes/work-order.shacl.ttl
+# (sj:WorkOrderShape, closed).
+# Base SHA e3f742da406bdd656bf8d457e58eb28790277b1c is the last commit when this order was observed; the v26.12.8
+# implementation itself was uncommitted work in a live checkout, so nothing of the
+# release was executed on an admitted subject and the order's standing is PARTIAL_ALIVE
+# for its documentary half only.
+# Origin witness digest = sha256 over the exact bytes of witness-changelog-26.12.8.md,
+# the CHANGELOG.md section [26.12.8] as found in the working tree (uncommitted):
+#   shasum -a 256 witness-changelog-26.12.8.md
+# The section was not at HEAD e3f742d; the witness copy makes the digest replayable.
+
+wo:obj-261208 a sj:StrategicObjective ;
+    rdfs:label "v26.12.8: zero-BLAKE3 strict CNSA 2.0 PQC^2 release, landed and gated" ;
+    dcterms:description "Land the v26.12.8 implementation of affidavit on a committed subject, pass the repository's own gate and the six courts at that exact SHA, and close the claims the v26.12.8 documents make against what the tree holds." ;
+    sj:admissionDigest "sha256:3838753e628bec7044aa334542092a1555a46eb53dbd42e4628ca70ac0491060" .
+
+wo:act-land a sj:Action ;
+    rdfs:label "Commit the in-flight v26.12.8 implementation on main (438 dirty entries at observation), by explicit path, never sweeping another lane's edits" .
+
+wo:act-gate a sj:Action ;
+    rdfs:label "Run just validate and the six courts at the landed SHA with un-piped exit codes recorded" .
+
+wo:act-reconcile a sj:Action ;
+    rdfs:label "Reconcile the PRD wire sizes, the closed refusal band and the verb counts with the code; re-run the crosswalk at the landed SHA" .
+
+wo:act-aoq a sj:Action ;
+    rdfs:label "Take operator decisions D-1 to D-17 of aoq-rfc-v26.12.8.md and name one wire authority for the three version-4 layouts" .
+
+wo:cp-landed a sj:Checkpoint ;
+    rdfs:label "v26.12.8 landed: one commit on main whose tree carries the courts, fixtures and golden file, with gate receipts at that SHA" .
+
+wo:court-validate a sj:Court ;
+    rdfs:label "just validate (errc-court, fmt-check, build, test, doctest, clippy, completions, core-validate, golden, wasm-build, wasm-test)" .
+
+wo:court-six a sj:Court ;
+    rdfs:label "cargo test for court_1 to court_6 with the pinned fixtures and the wasm artifact present" .
+
+wo:court-shacl a sj:Court ;
+    rdfs:label "SHACL admission of this work order: mix ggen_igniter.shacl --data work-order.ttl --shapes work-order.shacl.ttl" .
+
+wo:court-crosswalk a sj:Court ;
+    rdfs:label "adversarial crosswalk: every checkable claim re-probed by a lane that did not write it" .
+
+wo:court-aoq a sj:Court ;
+    rdfs:label "aoq-rfc-v26.12.8.md: court_rfc.py over the text (reference constants, implementation independence, registry collisions, rule literals, row references) and its session model (39 scripted networks under 46 planted rule mutations)" .
+
+wo:ev-gate a sj:EvidenceRequirement ;
+    rdfs:label "Gate receipts embedding command, exit code and the landed SHA" .
+
+wo:ev-crosswalk a sj:EvidenceRequirement ;
+    rdfs:label "claims-crosswalk.md and claims-crosswalk.jsonl with one verdict per claim and the merge log" .
+
+wo:ev-shacl a sj:EvidenceRequirement ;
+    rdfs:label "SHACL court receipt with exit code in evidence-receipts.md" .
+
+wo:acc-records a sj:AcceptanceCriterion ;
+    rdfs:label "This directory holds README.md, work-order.ttl, the witness copy, claims-crosswalk.md, claims-crosswalk.jsonl and evidence-receipts.md" .
+
+wo:acc-one-verdict a sj:AcceptanceCriterion ;
+    rdfs:label "Every checkable claim in the audited documents carries exactly one verdict from the closed vocabulary, each CONFIRMED, PARTIAL or REFUTED row with a probe and an observation" .
+
+wo:acc-independent a sj:AcceptanceCriterion ;
+    rdfs:label "Every crosswalk lane was re-probed by an adversarial audit; flips and drops are logged" .
+
+wo:fals-vacuous a sj:Falsifier ;
+    rdfs:label "A CONFIRMED row whose probe output contradicts its claim, or a REFUTED row that names no observation" .
+
+wo:fals-unaudited a sj:Falsifier ;
+    rdfs:label "A lane whose audit file is absent, or a verdict that changed without a log entry" .
+
+wo:fals-drift a sj:Falsifier ;
+    rdfs:label "The CHANGELOG section at the landed SHA differs from the witness copy while the order still cites the old digest" .
+
+wo:WO-261208-01 a sj:WorkOrder ;
+    dcterms:identifier "AFFI-261208-01" ;
+    dcterms:title "v26.12.8: release work order and claim crosswalk" ;
+    dcterms:description "Order for the v26.12.8 release. This commit lands its documentary half: the adversarial crosswalk of the release documents against the tree, the AoQ specification census and the implementation-independent AoQ RFC, and the evidence receipts of the courts run. The implementation, its gate and the six courts were not run: they were uncommitted work in a live checkout of another session. The crosswalk found 160 refuted and 164 partial claims in 1011 rows." ;
+    sj:repository "seanchatmangpt/affidavit" ;
+    sj:baseSha "e3f742da406bdd656bf8d457e58eb28790277b1c" ;
+    sj:observedAt "2026-12-08" ;
+    sj:subject "affidavit:v26.12.8:release-work-order" ;
+    sj:standing "PARTIAL_ALIVE" ;
+    sj:evidenceCeiling "EXECUTED_VERIFIED" ;
+    sj:authorityCeiling "SELECT" ;
+    sj:promotionRule "Standing advances to ALIVE only when the implementation is committed on main and a lane that did not write it records just validate and the six courts green at that exact SHA with un-piped exit codes; the documentary courts in this directory do not promote the release." ;
+    sj:replayIdentity "semantic-jira:affidavit:v26.12.8:AFFI-261208-01" ;
+    sj:pathScope "docs/sjira/v26.12.8/**" ;
+    sj:authorityRequirement "NONE" ;
+    sj:requiresCourt wo:court-shacl, wo:court-crosswalk, wo:court-validate, wo:court-six, wo:court-aoq ;
+    sj:requiresEvidence wo:ev-shacl, wo:ev-crosswalk, wo:ev-gate ;
+    sj:requiresReceiptClass "verification" ;
+    sj:acceptance wo:acc-records, wo:acc-one-verdict, wo:acc-independent ;
+    sj:falsifier wo:fals-vacuous, wo:fals-unaudited, wo:fals-drift ;
+    sj:projection sj:markdown-projection ;
+    sj:nextAction wo:act-land, wo:act-gate, wo:act-reconcile, wo:act-aoq ;
+    sj:nextCheckpoint wo:cp-landed ;
+    sj:originAuthority wo:obj-261208 .

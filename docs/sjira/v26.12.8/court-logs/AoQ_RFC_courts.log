@@ -1,0 +1,11 @@
+NOTE A: 56 reference constants checked against the RFC text
+NOTE B: 28 implementation terms scanned over sections 1-16: 0 hits
+NOTE C: registry affidavit-core refuse.rs is uncommitted work; not a collision authority
+NOTE C: affidavit-core aod/refuse.rs is tracked but modified in the working tree; the HEAD blob was scanned
+NOTE C: ggen-marketplace aoq-pack: 59 committed files scanned
+NOTE C: 12 committed-registry registrations of AOQ4 codes found with the RFC's own names
+NOTE C: 22 AOQ4 registry values x 8 committed registries scanned
+NOTE D: 9 repaired-rule checks (AAD, sizes, 17 rows / 20 edges, identity, order, refusal frames, vector, Ack, 21 row-reference patterns covering every 'row N' mention)
+NOTE E: session model: 39 scenarios clean, 46 rule mutations each flipped at least one scenario
+NOTE F: annex E audit counts checked against the round 9, 10 and 11 ledgers on disk
+COURT PASS

@@ -1,0 +1,6 @@
+work-order.ttl conforms=True shapes=753 triples
+mutant identifier-not-uppercase conforms=False refused-as-planted=True []
+mutant alive-without-receipt    conforms=False refused-as-planted=True ['ALIVE requires an independent court and durable receipt.', 'ALIVE requires exact candidate/subject SHA and a durable receipt.']
+mutant origin-without-digest    conforms=False refused-as-planted=True ['REFUSED(NON_SEMANTIC_WORK_AUTHORITY): origin authority carries no admi']
+mutant extra-predicate          conforms=False refused-as-planted=True []
+SHACL COURT PASS

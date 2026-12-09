@@ -1,0 +1,495 @@
+reference: 36 test binaries, 231 passed, 0 failed
+vector court: test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 5 tests
+test share_lengths_per_profile_and_unknown_profile_refused ... ok
+test event_kind_and_transition_table_agree ... ok
+test claim_domain_is_sha512_prefix_32 ... ok
+test lms_signature_lengths_match_rfc8554_layout ... ok
+test kem1024_roundtrip_and_ek_refusal ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+running 3 tests
+test sig_len_matches_rfc8554_grammar_for_every_admitted_parameter_set ... ok
+test parse_manifest_accepts_sha512sum_text_and_binary_forms ... ok
+test parse_manifest_refuses_every_malformed_shape ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 1 test
+test b008_full_conformance_seal_both_profiles ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+
+running 17 tests
+test e588_unseeded_context ... ok
+test e587_downgrade_offer_under_pin ... ok
+test e589_lms_n24_cold_witness ... ok
+test e58b_duplicate_key_manifest ... ok
+test e581_legacy_magic ... ok
+test positive_plain_64_prefix_roundtrip ... ok
+test e582_data_in_handshaking ... ok
+test e584_replayed_sequence ... ok
+test e584_sequence_exhaustion_forces_rekeying_through_open ... ok
+test positive_anchored_192_prefix_roundtrip ... ok
+test e581_payload_500_not_aligned ... ok
+test e583_bit_flip_at_0x40_and_at_tag ... ok
+test unanchored_payload_is_refused_by_default_and_allowed_only_by_explicit_variant ... ok
+test e585_lease_double_spend ... ok
+test e586_payload_over_max_and_binding_space ... ok
+test e58c_pccf_flag_with_bad_ladder ... ok
+test e58a_quorum_duplicate_signer ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+
+running 4 tests
+test tamper_anchor_aad_176_refused ... ok
+test tamper_every_aad_byte_refused ... ok
+test frame_iv_unique_over_1000_sequences ... ok
+test cross_vectors_match_openssl ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 2 tests
+test frame_iv_matches_python_xor_200_seqs ... ok
+test gmac_matches_openssl_500_cases_and_tamper_refuses ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.47s
+
+
+running 7 tests
+test th_matches_python_hashlib ... ok
+test ek_modulus_check ... ok
+test unseeded_refused_via_keyschedule ... ok
+test p384_pure_on_curve_against_python_points ... ok
+test share_parsing ... ok
+test pin_manifest_and_downgrade ... ok
+test signed_handshake_real_mldsa87 ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 10 tests
+test downgrade_signed_other_profile_while_pinned_refuses_e587 ... ok
+test profile_binding_same_kem_secret_distinct_session_keys ... ok
+test tampered_kem_share_refuses_or_diverges_keys ... ok
+test raw_ss_geometry_per_profile ... ok
+test transcript_mismatch_yields_divergent_keys_and_frame_open_refuses_e583 ... ok
+test full_handshake_then_200_frames_each_direction ... ok
+test unseeded_context_refuses_e588 ... ok
+test bitflipped_kem_bytes_diverge_secrets_and_frames_fail_e583 ... ok
+test tampered_signature_refuses_e583 ... ok
+test handshake_is_deterministic_for_fixed_seeds_and_distinct_across_seeds ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.70s
+
+
+running 6 tests
+test layout_constants ... ok
+test every_refusal_path ... ok
+test fnv_triage_kat ... ok
+test golden_bytes_and_roundtrip ... ok
+test anchor_for_slab_kat ... ok
+test sha512_abc_kat ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 3 tests
+test mutated_headers_decode_verdicts_match_python ... ok
+test hot_header_encode_and_triage_match_python ... ok
+test anchor_header_encode_matches_python_concat ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 9 tests
+test zero_scalar_refused ... ok
+test pure_roundtrip_lengths_and_equal_secrets ... ok
+test concatenation_order_falsifier ... ok
+test tamper_p384_part_of_share ... ok
+test both_sides_derive_identical_keys_both_profiles ... ok
+test tamper_response_share ... ok
+test downgrade_and_length_checks ... ok
+test tamper_ek_part_of_share ... ok
+test hybrid_roundtrip_lengths_and_equal_secrets ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+
+running 8 tests
+test direction_key_swap_and_replay_court ... ok
+test gmac_tag_forgery_court ... ok
+test anchor_sha512_swap_court ... ok
+test lease_nullifier_mismatch_court ... ok
+test header_field_tamper_court ... ok
+test pinned_peer_downgrade_matrix_court ... ok
+test phi_lease_double_spend_across_processes_court ... ok
+test quorum_attack_court ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.78s
+
+
+running 10 tests
+test zeroization_expectation_report ... ok
+test peer_crafted_refusal_with_payload_is_not_accepted_as_our_refusal ... ok
+test reader_latches_and_never_emits_after_hostile_header ... ok
+test leak_detector_is_not_vacuous ... ok
+test refusal_stream_survives_one_byte_chunking_in_order ... ok
+test hostile_header_fields_yield_exact_refusals ... ok
+test refusal_frame_for_every_code_is_contract_shaped ... ok
+test blind_route_never_reads_payload ... ok
+test no_key_material_in_any_debug_output_or_emitted_bytes ... ok
+test hostile_mutation_sweep_maps_to_exact_refusal_frames_zero_survivors ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+
+running 11 tests
+test court_harness_is_not_vacuous ... ok
+test declared_length_overflow_and_mismatch_on_open ... ok
+test sequence_and_epoch_extremes ... ok
+test hkdf_expand_capacity_boundary ... ok
+test lms_q_boundary_and_heights ... ok
+test payload_budget_boundaries_seal_and_open ... ok
+test binding_space_and_nullifier_capacity ... ok
+test jcs_depth_and_size_caps ... ok
+test frame_reader_memory_is_bounded_by_one_frame ... ok
+test pccf_v2_range_extremes ... ok
+test hss_depth_8_admitted_and_9_refused ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.15s
+
+
+running 12 tests
+test replay_and_regress_in_both_directions_are_exact_e584 ... ok
+test sequence_boundary_two_pow_32_minus_one_accepted_two_pow_32_forces_rekeying ... ok
+test close_and_authfail_then_data_is_e582_and_reopen_starts_clean ... ok
+test exact_refusal_for_every_off_table_and_unseeded_pair ... ok
+test clone_is_independent_and_refused_steps_leave_both_sides_unchanged ... ok
+test out_of_order_sequences_from_closed_are_refused_without_progress ... ok
+test epoch_bumps_reset_counters_and_refuse_every_other_epoch ... ok
+test every_state_event_pair_matches_oracle_and_refusals_do_not_mutate ... ok
+test rekey_then_old_epoch_frames_are_refused_through_real_open ... ok
+test forged_frames_never_burn_sequence_numbers_or_force_rekeying ... ok
+test randomized_histories_agree_with_the_independent_model ... ok
+test concurrent_sessions_share_nothing ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+
+running 19 tests
+test baselines_open_and_survive_nothing_vacuously ... ok
+test oversized_declared_length_refuses_fast_by_ratio_fence ... ok
+test every_truncation_and_extension_refuses_e581 ... ok
+test reader_oversized_declared_lengths_never_buffer_the_declared_payload ... ok
+test state_direction_key_and_replay_attacks_refuse_exactly ... ok
+test racing_sessions_accept_exactly_once_then_replay_refuses_e584 ... ok
+test refusal_frames_roundtrip_and_every_mutation_decodes_exactly_or_refuses ... ok
+test declared_lengths_refuse_exactly_without_trusting_the_field ... ok
+test blind_route_mutations_return_exact_view_and_open_still_refuses ... ok
+test reader_byte_at_a_time_observables_never_release_a_partial_frame ... ok
+test max_payload_boundary_accepts_exact_max_and_refuses_one_slab_over ... ok
+test reader_result_is_independent_of_every_chunk_boundary ... ok
+test reader_header_mutations_latch_exact_refusal_at_the_exact_byte ... ok
+test magic_version_flags_profile_sweeps_refuse_exactly ... ok
+test every_single_bit_flip_refuses_with_the_exact_code ... ok
+test pccf_baseline_verifies_for_both_profiles_and_binds_the_frame_profile ... ok
+test pccf_inside_frames_payload_flips_refuse_exactly ... ok
+test pccf_resealed_structural_mutations_each_refuse_alone ... ok
+test pccf_flipped_bytes_truncations_and_extensions_refuse_e58c ... ok
+
+test result: ok. 19 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.72s
+
+
+running 5 tests
+test key_set_check ... ok
+test default_entry_point ... ok
+test escaped_duplicates_after_unescape ... ok
+test syntax_refusals ... ok
+test corpus_from_json_kernel_court ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 6 tests
+test refusals_unseeded_and_lengths ... ok
+test share_length_helpers ... ok
+test expand_over_limit_refuses_e586 ... ok
+test profile_binding_changes_keys ... ok
+test keyschedule_kat_both_profiles ... ok
+test cross_vectors_match_python_oracle ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+
+running 6 tests
+test round_trip_and_refusals ... ok
+test ct_bit_flip_yields_deterministic_implicit_rejection ... ok
+test acvp_decaps_10 ... ok
+test acvp_key_checks_non_vacuous ... ok
+test acvp_keygen_25 ... ok
+test acvp_encaps_25 ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+
+running 10 tests
+test params_resolve_for_all_n32_typecodes ... ok
+test typecode_matrix_admits_only_four_ots_and_five_tree_codes ... ok
+test c13_appendix_f_vector_file_must_exist_fail_closed ... ok
+test n24_unknown_and_length_mismatch_refuse_e589 ... ok
+test refused_typecodes_never_reach_a_hasher ... ok
+test fixtures_cover_all_four_widths_and_verify ... ok
+test tampered_message_signature_and_key_fail ... ok
+test lms_structural_refusals_and_bit_flips_on_synthetic_h5 ... ok
+test signer_cross_checks_lms_for_h5_all_widths ... ok
+test hss_l1_equals_lms_and_l2_chain_verifies ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+
+
+running 4 tests
+test n24_typecode_rewrite_and_trailing_byte_refuse_e589 ... ok
+test authentic_appendix_f_cases_verify ... ok
+test nspk_and_q_mutations_refuse ... ok
+test content_bit_flips_refuse_e583 ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.56s
+
+
+running 4 tests
+test readonly_dir_refuses_e586 ... ok
+test leftover_zero_or_partial_file_refuses_e585 ... ok
+test sigkill_rounds_never_admit_torn_or_double_spend ... ok
+test ten_thousand_leases_eight_processes_exact_files ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 49.78s
+
+
+running 1 test
+test spent_file_name_and_content_match_the_cgap_golden ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+running 2 tests
+test eight_processes_one_lease_exactly_one_admitted ... ok
+test sixty_four_distinct_leases_all_admitted ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.65s
+
+
+running 10 tests
+test infinity_and_origin_peer_refused ... ok
+test kat_covers_edge_scalars ... ok
+test coordinate_ge_p_refused ... ok
+test decode_wrong_length_and_prefix_refused ... ok
+test scalar_zero_refused ... ok
+test scalar_n_and_above_refused ... ok
+test off_curve_flip_refused ... ok
+test on_curve_agrees_with_handshake_pure_checker ... ok
+test symmetry_over_20_seeded_pairs ... ok
+test kat_public_key_and_ecdh_match_python_reference ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s
+
+
+running 1 test
+test public_key_and_ecdh_match_openssl_for_random_pairs ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+
+
+running 4 tests
+test corpus_floors_40_cases_12_mutations ... ok
+test corpus_mutations_all_refused_e58c ... ok
+test twelve_structural_refusals ... ok
+test corpus_cases_reproduce_digest_and_verify ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.37s
+
+
+running 12 tests
+test prover_refuses_out_of_range_or_bad_profile ... ok
+test fixture_matches_recorded_sha512 ... ok
+test rust_prover_reproduces_python_kat_byte_for_byte ... ok
+test fixture_verifies_ok ... ok
+test authority_length_and_profile_mismatch_refused ... ok
+test prove_verify_u64_edges ... ok
+test python_mutations_refused ... ok
+test structural_violations_resealed_still_refused ... ok
+test prove_verify_roundtrips_boundaries ... ok
+test fixture_mutation_classes_refused ... ok
+test python_cases_reproduced_and_verified ... ok
+test fixture_every_byte_flip_refused ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.85s
+
+
+running 1 test
+test verify_cost_is_ratio_bounded_and_constant_work ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+
+
+running 14 tests
+test refusal_case_floor ... ok
+test mutant_missing_manifest ... ok
+test mutant_duplicate_path ... ok
+test accepts_binary_marker_and_comments ... ok
+test mutant_digest_mismatch ... ok
+test mutant_empty_and_comment_only_manifest ... ok
+test mutant_separator_malformed ... ok
+test mutant_listed_file_missing ... ok
+test mutant_paths_absolute_dotdot_backslash_empty ... ok
+test mutant_hex_length_and_non_hex ... ok
+test accepts_valid_and_counts_blobs ... ok
+test mutant_below_min_blobs ... ok
+test sha2_agrees_with_shasum_tool ... ok
+test accepts_verbatim_shasum_output ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+
+running 8 tests
+test threshold_zero_or_above_roster_is_refused ... ok
+test mldsa65_lengths_are_refused ... ok
+test below_threshold_is_refused ... ok
+test same_key_twice_is_refused ... ok
+test tampered_message_is_refused ... ok
+test two_of_three_distinct_admits ... ok
+test flipped_signature_bit_does_not_count ... ok
+test outsider_is_refused ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+
+running 1 test
+test reference_reproduces_the_rfc_frame_vector ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 7 tests
+test auth_fail_closes_and_reopen_resets ... ok
+test exhaustive_table ... ok
+test data_outside_established_is_e582 ... ok
+test seq_limit_forces_rekey_until_done ... ok
+test sequence_strictly_increasing_per_direction ... ok
+test epoch_mismatch_refused ... ok
+test unseeded_hello_refused_no_mutation ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+running 8 tests
+test oversized_declared_length_refuses_at_header_without_buffering_payload ... ok
+test back_to_back_both_prefix_sizes_whole_stream ... ok
+test blind_route_equals_header_fields_without_keys ... ok
+test structurally_invalid_headers_refuse_e581 ... ok
+test truncated_tail_is_pending_not_error ... ok
+test twelve_refusal_frames_round_trip_through_reader ... ok
+test chunk_boundary_independence_byte_at_a_time_and_lcg_splits ... ok
+test single_feed_of_many_frames_larger_than_any_internal_cap_is_accepted ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling typenum v1.20.1
+   Compiling zeroize v1.9.2
+   Compiling cmov v0.5.4
+   Compiling libc v0.2.191
+   Compiling version_check v0.9.5
+   Compiling autocfg v1.5.1
+   Compiling cfg-if v1.0.5
+   Compiling cpubits v0.1.1
+   Compiling cgap-blake3 v26.12.5 (/Users/sac/cgap/crates/cgap-blake3)
+   Compiling sponge-cursor v0.1.0
+   Compiling ctutils v0.4.9
+   Compiling generic-array v0.14.7
+   Compiling num-traits v0.2.19
+   Compiling cgap-crypto v26.12.5 (/Users/sac/cgap/crates/cgap-crypto)
+   Compiling hybrid-array v0.4.15
+   Compiling crypto-common v0.1.7
+   Compiling block-buffer v0.10.4
+   Compiling digest v0.10.7
+   Compiling cpufeatures v0.3.1
+   Compiling cpufeatures v0.2.17
+   Compiling keccak v0.2.2
+   Compiling sha2 v0.10.9
+   Compiling crypto-common v0.2.2
+   Compiling inout v0.2.6
+   Compiling block-buffer v0.12.2
+   Compiling module-lattice v0.2.5
+   Compiling digest v0.11.3
+   Compiling cipher v0.5.2
+   Compiling universal-hash v0.6.1
+   Compiling aead v0.6.1
+   Compiling polyval v0.7.3
+   Compiling signature v3.0.0
+   Compiling shake v0.1.0
+   Compiling ml-dsa v0.1.2
+   Compiling ctr v0.10.1
+   Compiling aes v0.9.4
+   Compiling ghash v0.6.0
+   Compiling aes-gcm v0.11.1
+   Compiling fmam-aoq4 v26.12.8 (/Users/sac/.gemini/antigravity-cli/brain/4e39934a-a625-49f2-98e8-6335e70f1095/scratch/estate-doc-map-100/aoq-rfc-v26.12.8/refcourt)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.98s
+     Running unittests src/lib.rs (target/debug/build/fmam-aoq4/0bcfaf763e387798/out/fmam_aoq4-0bcfaf763e387798)
+     Running unittests src/bin/aoq4_spend.rs (target/debug/build/fmam-aoq4/129c8afad3b3cebb/out/aoq4_spend-129c8afad3b3cebb)
+     Running tests/coverage_close_court.rs (target/debug/build/fmam-aoq4/5ad14c5ef6356812/out/coverage_close_court-5ad14c5ef6356812)
+     Running tests/coverage_fill_court.rs (target/debug/build/fmam-aoq4/d0e86bca8961103d/out/coverage_fill_court-d0e86bca8961103d)
+     Running tests/e2e_conformance_court.rs (target/debug/build/fmam-aoq4/1164fe54c042c9e1/out/e2e_conformance_court-1164fe54c042c9e1)
+     Running tests/frame_court.rs (target/debug/build/fmam-aoq4/a022f1711328306c/out/frame_court-a022f1711328306c)
+     Running tests/gmac_court.rs (target/debug/build/fmam-aoq4/8671d8da2581336b/out/gmac_court-8671d8da2581336b)
+     Running tests/gmac_openssl_differential_court.rs (target/debug/build/fmam-aoq4/da60a31e07b5ef10/out/gmac_openssl_differential_court-da60a31e07b5ef10)
+     Running tests/handshake_court.rs (target/debug/build/fmam-aoq4/2e2e93ff5669f0f6/out/handshake_court-2e2e93ff5669f0f6)
+     Running tests/handshake_e2e_court.rs (target/debug/build/fmam-aoq4/f5abeab5bad20d12/out/handshake_e2e_court-f5abeab5bad20d12)
+     Running tests/header_layout.rs (target/debug/build/fmam-aoq4/64fe8863314791b4/out/header_layout-64fe8863314791b4)
+     Running tests/header_python_differential_court.rs (target/debug/build/fmam-aoq4/bf778e2d80be2eac/out/header_python_differential_court-bf778e2d80be2eac)
+     Running tests/hybrid_court.rs (target/debug/build/fmam-aoq4/048f3c58466bc6c2/out/hybrid_court-048f3c58466bc6c2)
+     Running tests/inverse_auth_court.rs (target/debug/build/fmam-aoq4/973db6a4528b6116/out/inverse_auth_court-973db6a4528b6116)
+     Running tests/inverse_egress_court.rs (target/debug/build/fmam-aoq4/b1268c1c2d32cefa/out/inverse_egress_court-b1268c1c2d32cefa)
+     Running tests/inverse_limits_court.rs (target/debug/build/fmam-aoq4/302d7237f75ed999/out/inverse_limits_court-302d7237f75ed999)
+     Running tests/inverse_state_court.rs (target/debug/build/fmam-aoq4/ad24e2cd5d0f01e1/out/inverse_state_court-ad24e2cd5d0f01e1)
+     Running tests/inverse_wire_court.rs (target/debug/build/fmam-aoq4/ed3d767894447956/out/inverse_wire_court-ed3d767894447956)
+     Running tests/jcs_court.rs (target/debug/build/fmam-aoq4/cef2b5ef3af9fa31/out/jcs_court-cef2b5ef3af9fa31)
+     Running tests/kdf_court.rs (target/debug/build/fmam-aoq4/328e33f749e43ebf/out/kdf_court-328e33f749e43ebf)
+     Running tests/kem1024_acvp_court.rs (target/debug/build/fmam-aoq4/b03594aa133d2e13/out/kem1024_acvp_court-b03594aa133d2e13)
+     Running tests/lms_court.rs (target/debug/build/fmam-aoq4/413c7e164431fb57/out/lms_court-413c7e164431fb57)
+     Running tests/lms_rfc8554_court.rs (target/debug/build/fmam-aoq4/7b7d5f2f2aefe16d/out/lms_rfc8554_court-7b7d5f2f2aefe16d)
+     Running tests/nullifier_crash_court.rs (target/debug/build/fmam-aoq4/e993087c234f158b/out/nullifier_crash_court-e993087c234f158b)
+     Running tests/nullifier_golden_court.rs (target/debug/build/fmam-aoq4/b4f6336a6ac5e479/out/nullifier_golden_court-b4f6336a6ac5e479)
+     Running tests/nullifier_multiprocess.rs (target/debug/build/fmam-aoq4/30bef46686a4f5a0/out/nullifier_multiprocess-30bef46686a4f5a0)
+     Running tests/p384_court.rs (target/debug/build/fmam-aoq4/98de5adc3182ffbe/out/p384_court-98de5adc3182ffbe)
+     Running tests/p384_openssl_court.rs (target/debug/build/fmam-aoq4/2311198aaf3501b5/out/p384_openssl_court-2311198aaf3501b5)
+     Running tests/pccf_v2_corpus_court.rs (target/debug/build/fmam-aoq4/270bd40aef8d52fb/out/pccf_v2_corpus_court-270bd40aef8d52fb)
+     Running tests/pccf_v2_court.rs (target/debug/build/fmam-aoq4/c8ba6950a8304d62/out/pccf_v2_court-c8ba6950a8304d62)
+     Running tests/pccf_v2_ratio_court.rs (target/debug/build/fmam-aoq4/0755da9e6926656a/out/pccf_v2_ratio_court-0755da9e6926656a)
+     Running tests/provenance_court.rs (target/debug/build/fmam-aoq4/c9c06afb7ba03626/out/provenance_court-c9c06afb7ba03626)
+     Running tests/quorum_court.rs (target/debug/build/fmam-aoq4/b75b976396402181/out/quorum_court-b75b976396402181)
+     Running tests/rfc_vector_court.rs (target/debug/build/fmam-aoq4/6d1c62041922bc9f/out/rfc_vector_court-6d1c62041922bc9f)
+     Running tests/session_court.rs (target/debug/build/fmam-aoq4/91bd57be11eda8f4/out/session_court-91bd57be11eda8f4)
+     Running tests/wire_court.rs (target/debug/build/fmam-aoq4/e09531d89a787868/out/wire_court-e09531d89a787868)
+   Doc-tests fmam_aoq4

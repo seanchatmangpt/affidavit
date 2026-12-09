@@ -1,0 +1,10 @@
+receipt rows 1016 - dropped 5 = kept 1011; flips 72; missed added 200
+verdicts: {'CONFIRMED': 612, 'REFUTED': 160, 'PARTIAL': 164, 'STANDARD': 27, 'UNVERIFIED': 19, 'TESTIMONY': 29}
+  contradictions     rows=260 audit-file=yes audit-rows= 82 {'CONFIRMED': 163, 'REFUTED': 41, 'PARTIAL': 41, 'STANDARD': 6, 'UNVERIFIED': 4, 'TESTIMONY': 5}
+  courts-gates       rows=239 audit-file=yes audit-rows= 82 {'CONFIRMED': 163, 'PARTIAL': 12, 'REFUTED': 54, 'STANDARD': 3, 'UNVERIFIED': 6, 'TESTIMONY': 1}
+  dossier            rows= 74 audit-file=yes audit-rows= 49 {'CONFIRMED': 68, 'PARTIAL': 5, 'TESTIMONY': 1}
+  prd-1              rows= 53 audit-file=yes audit-rows= 11 {'CONFIRMED': 24, 'REFUTED': 10, 'PARTIAL': 18, 'STANDARD': 1}
+  prd-2              rows= 58 audit-file=yes audit-rows= 15 {'PARTIAL': 17, 'CONFIRMED': 30, 'REFUTED': 11}
+  prd-3              rows= 56 audit-file=yes audit-rows= 10 {'PARTIAL': 26, 'CONFIRMED': 18, 'REFUTED': 8, 'UNVERIFIED': 1, 'TESTIMONY': 3}
+  press-changelog    rows= 63 audit-file=yes audit-rows= 19 {'CONFIRMED': 28, 'TESTIMONY': 1, 'REFUTED': 14, 'PARTIAL': 19, 'STANDARD': 1}
+  spec-seams         rows=208 audit-file=yes audit-rows= 76 {'CONFIRMED': 118, 'PARTIAL': 26, 'REFUTED': 22, 'TESTIMONY': 18, 'UNVERIFIED': 8, 'STANDARD': 16}

@@ -1,0 +1,22 @@
+  ack not an answer          exit 1  FAIL D5: rule text absent: "The initiator's Ack is not retransmitted on the timer"
+  frame type by payload      exit 1  FAIL D5: rule text absent: 'never a handshake frame, whatever its payload'
+  checks after the settle    exit 1  FAIL D5: rule text absent: 'run before any settle'
+  m1 number is not a claim   exit 1  FAIL D5: rule text absent: 'is an unauthenticated claim'
+  ack stopped by any frame   exit 1  FAIL D5: rule text absent: 'not until any frame of epoch N+1'
+  retransmission renumbered  exit 1  FAIL D5: rule text absent: 'no frame of an exchange is ever sent under a new number'
+  stale row reference        exit 1  FAIL D9: row reference 'fires Close (row 14)' names row 14, whose event is 'Rekeying | Data with `sequence_no 
+  stale row 16 reference     exit 1  FAIL D9: row reference 'admitted in Rekeying alike (row 8)' names row 8, whose event is 'Established | Handsha
+  rekeyinit row reference    exit 1  FAIL D9: row reference 'from Established (row 9, RekeyInit)' names row 9, whose event is 'Established | Data w
+  a table row dropped        exit 1  FAIL D4: state table has 16 rows or is not numbered 1..17: ['1', '2', '3', '4', '5', '6', '8', '9', '10', '11'
+  ack never repeated bit for bit exit 1  FAIL D5: rule text absent: 'with that same frame, bit'
+  data refused while rekeying exit 1  FAIL D4: edge missing: Rekeying | Data of the session epoch or of a retained epoch | Rekeying
+  m1 checks after the decision exit 1  FAIL D5: rule text absent: 'run before any settle'
+  no frame-type flag         exit 1  FAIL D5: rule text absent: 'never a handshake frame, whatever its payload'
+  implementation term        exit 1  FAIL B: implementation term '\\bRust\\b' in sections 1-16 (offset line 202): A Rust receiver MUST process a fr
+  unregistered row mention   exit 1  FAIL D9: row reference 'row 7' is not covered by the reference list (context: 'seventeen rows standing for twe
+  row reference by number only exit 1  FAIL D9: row reference 'row 15, ' is not covered by the reference list (context: 'e carrying `0xE584` per sess
+  audit count drift          exit 1  FAIL F: annex E claims ('52', '12', '29', '11') for round 10; the ledger holds 52 rows {'MED': 30, 'LOW': 11, 
+  reopen gate restored       exit 1  FAIL D5: rule text absent: 'Close retires it'
+  initial M1 answered in Established exit 1  FAIL D5: rule text absent: 'is off the table (`0xE582`), as a rekey M1 is outside Established and Rekeying'
+court selftest: 20/20 planted text mutations refused
+COURT SELFTEST PASS

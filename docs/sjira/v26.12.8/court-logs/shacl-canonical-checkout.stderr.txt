@@ -1,0 +1,56 @@
+Unchecked dependencies for environment dev:
+* stream_data (Hex package)
+  the dependency is not available, run "mix deps.get"
+* tesla (Hex package)
+  the dependency is not available, run "mix deps.get"
+* toml (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash_json_api (Hex package)
+  the dependency is not available, run "mix deps.get"
+* gno (Hex package)
+  the dependency is not available, run "mix deps.get"
+* jason (Hex package)
+  the dependency is not available, run "mix deps.get"
+* oban (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash (Hex package)
+  the dependency is not available, run "mix deps.get"
+* igniter (Hex package)
+  the dependency is not available, run "mix deps.get"
+* rdf (Hex package)
+  the dependency is not available, run "mix deps.get"
+* rustler (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash_postgres (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash_a2a (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash_oban (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash_state_machine (Hex package)
+  the dependency is not available, run "mix deps.get"
+* bandit (Hex package)
+  the dependency is not available, run "mix deps.get"
+* reactor (Hex package)
+  the dependency is not available, run "mix deps.get"
+* yaml_elixir (Hex package)
+  the dependency is not available, run "mix deps.get"
+* excoveralls (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ex_doc (Hex package)
+  the dependency is not available, run "mix deps.get"
+* ash_ai (Hex package)
+  the dependency is not available, run "mix deps.get"
+* sparql (Hex package)
+  the dependency is not available, run "mix deps.get"
+* dialyxir (Hex package)
+  the dependency is not available, run "mix deps.get"
+* credo (Hex package)
+  the dependency is not available, run "mix deps.get"
+* plug (Hex package)
+  the dependency is not available, run "mix deps.get"
+* faker (https://github.com/elixirs/faker.git - f9d24dc23a1f7f5755cd13d1f70e2730ad4dd64f)
+  the dependency is not available, run "mix deps.get"
+* wasmex (Hex package)
+  the dependency is not available, run "mix deps.get"
+** (Mix) Can't continue due to errors on dependencies

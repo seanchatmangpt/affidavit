@@ -1,0 +1,11 @@
+captured: 2026-12-09T04:07:36-0800
+ggen_igniter archive: bf06b03 (git archive of the canonical checkout; canonical checkout untouched)
+mix deps.get exit=0
+mix compile exit=0
+command: mix ggen_igniter.shacl --data stage/work-order.ttl --shapes priv/ggen/semantic-jira-pack/shapes/work-order.shacl.ttl --json
+exit=0
+output: conforms True shapes_checked 27 focus_nodes 9 violations 0 unsupported 0
+mutant command: same, with sj:standing ALIVE and no receipt
+mutant exit=1
+mutant output: conforms False violations 6
+build roots deleted after the run: _build deps native/ggen_graph_nif/target
