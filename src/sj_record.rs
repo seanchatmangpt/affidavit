@@ -9,7 +9,7 @@
 //! 1. subject identity — digest-bound, not name-bound
 //!    ([`SjRecord::subject_digest_hex`]);
 //! 2. replayable commands with real `exit`/`cwd`;
-//! 3. chain-head binding — the BLAKE3 chain head the record binds to;
+//! 3. chain-head binding — the SHA-512 chain head the record binds to;
 //! 4. predecessor work-order edges.
 //!
 //! Chain law (design §1): the campaign's commits, court witnesses, and
@@ -20,7 +20,7 @@
 //!
 //! JCS law (design §2): the record document serializes as JCS (RFC 8785)
 //! canonical JSON; the subject digest is
-//! `BLAKE3(domain_separated(DOMAIN_TAG, [content_address_hex]))` — exactly
+//! `SHA-512(domain_separated(DOMAIN_TAG, [content_address_hex]))` — exactly
 //! [`crate::crypto_trust_seal::subject_digest_of`].
 //!
 //! Certify-don't-decide: this module refuses malformed records with typed
@@ -33,7 +33,7 @@ use serde_json::json;
 use crate::chain::{recompute_chain, ChainAssembler};
 use crate::crypto_trust_canonical::{jcs, CanonicalError};
 use crate::crypto_trust_seal::subject_digest_of;
-use crate::types::{Blake3Hash, ObjectRef, OperationEvent, Receipt};
+use crate::types::{ObjectRef, OperationEvent, Receipt, Sha512Hash};
 
 /// Domain prefix of the campaign subject string (versioned: a change to the
 /// canonical layout is a new domain, never a silent rewrite).
@@ -51,8 +51,9 @@ pub const EVENT_RESIDUE: &str = "campaign-residue";
 // ---------------------------------------------------------------------------
 
 /// Authority ceiling vocabulary of the schema (`origin_authority.ceiling`,
-/// `authority.ceiling`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// `authority.ceiling`). Ordered by power: `Observe < Select < Construct < Do`
+/// (declaration order is the ordering law; do not reorder variants).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum AuthorityCeiling {
     /// Observation only.
     Observe,
@@ -180,15 +181,15 @@ pub struct Identity {
     pub subject_sha: String,
     /// Base commit anchor (40-hex).
     pub base_sha: String,
-    /// The non-commit digest face: BLAKE3 over the chain-sealed base's
+    /// The non-commit digest face: SHA-512 over the chain-sealed base's
     /// content address (design §2).
     pub subject_digest: SubjectDigest,
 }
 
-/// `identity.subject_digest` — `{algorithm: "blake3", value: <64 hex>}`.
+/// `identity.subject_digest` — `{algorithm: "sha512", value: <128 hex>}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubjectDigest {
-    /// Digest algorithm; this module mints `blake3` only.
+    /// Digest algorithm; this module mints `sha512` only.
     pub algorithm: String,
     /// Lowercase hex digest.
     pub value: String,
@@ -248,7 +249,7 @@ pub struct Replay {
 pub struct ReplayBinding {
     /// Chain event ids this record claims (unreceipted actuation law).
     pub event_ids: Vec<String>,
-    /// The assembled BLAKE3 chain head this record binds to.
+    /// The assembled SHA-512 chain head this record binds to.
     pub chain_head_hash: String,
     /// Prior receipts this one extends.
     pub predecessor_work_order_ids: Vec<String>,
@@ -368,6 +369,40 @@ pub enum SjRefusal {
     /// Record JSON decode failed.
     #[error("record decode failed: {0}")]
     Decode(String),
+    /// The executed `authority.ceiling` exceeds `origin_authority.ceiling`.
+    #[error("executed ceiling {executed} exceeds origin ceiling {origin}: refused")]
+    AuthorityExceedsOrigin {
+        /// Executed ceiling spelling.
+        executed: &'static str,
+        /// Origin ceiling spelling.
+        origin: &'static str,
+    },
+    /// A CONSTRUCT or DO execution carries grant `NONE`.
+    #[error("executed ceiling {ceiling} with grant NONE: refused")]
+    AuthorityWithoutGrant {
+        /// Executed ceiling spelling.
+        ceiling: &'static str,
+    },
+    /// ALIVE standing claimed while a replay command exited non-zero.
+    #[error("standing ALIVE with failing replay command [{index}] (exit {exit}): refused")]
+    AliveWithFailingReplay {
+        /// Index of the first failing command.
+        index: usize,
+        /// Its exit code.
+        exit: i32,
+    },
+    /// `replay.commands[].output_sha256` is not 64 or 128 lowercase hex.
+    #[error("replay.commands[{index}].output_sha256 is not lowercase hex digest: refused")]
+    BadOutputDigest {
+        /// Index of the refused command.
+        index: usize,
+    },
+    /// `replay_binding.event_ids` differs from the carrier chain's event ids.
+    #[error("replay_binding.event_ids does not match the carrier chain events")]
+    EventIdsMismatch,
+    /// `identity.subject_digest.algorithm` is not `sha512`.
+    #[error("identity.subject_digest.algorithm `{0}` is not sha512: refused")]
+    DigestAlgorithm(String),
 }
 
 // ---------------------------------------------------------------------------
@@ -456,7 +491,7 @@ impl SjCampaign {
     /// payload is a pure function of a law-carrying document face, so the
     /// verifier can rebuild the whole chain from the document alone
     /// ([`SjRecord::verify`]). Deterministic in face order; commitments are
-    /// `blake3(payload_json)`.
+    /// `sha512(payload_json)`.
     pub fn chain_events(&self) -> Vec<OperationEvent> {
         let mut events = Vec::new();
         let mut seq = 0u64;
@@ -495,11 +530,30 @@ impl SjCampaign {
                 &payload,
             ));
         }
-        let residue = residue_payload(
-            &self.draft.standing,
-            &self.draft.derived_from,
-            self.draft.broken_term,
-        );
+        let d = &self.draft;
+        let faces = faces_json(&FaceInputs {
+            work_order_id: &d.work_order_id,
+            provider: &Provider {
+                name: d.provider_name.clone(),
+                transport: None,
+            },
+            provider_execution_id: &d.provider_execution_id,
+            origin: &OriginAuthority {
+                ceiling: d.origin_ceiling,
+                grant: d.origin_grant.clone(),
+                actor: d.origin_actor.clone(),
+            },
+            authority: &d.authority,
+            subject: &d.subject,
+            repo: &d.repo,
+            subject_sha: &d.subject_sha,
+            base_sha: &d.base_sha,
+            files_changed: &d.files_changed,
+            remote_effects: &d.remote_effects,
+            predecessors: &d.predecessor_work_order_ids,
+            durable_location: d.durable_location.as_deref(),
+        });
+        let residue = residue_payload(&d.standing, &d.derived_from, d.broken_term, faces);
         events.push(make_event(
             &mut seq,
             EVENT_RESIDUE,
@@ -558,9 +612,9 @@ impl SjRecord {
         jcs(&value).map_err(|e: CanonicalError| SjRefusal::Canonical(e.to_string()))
     }
 
-    /// The 32-byte subject digest, re-derived from the base receipt's content
+    /// The 64-byte subject digest, re-derived from the base receipt's content
     /// address (`subject_digest_of`), never read back from the document.
-    pub fn subject_digest(&self) -> Result<[u8; 32], SjRefusal> {
+    pub fn subject_digest(&self) -> Result<[u8; 64], SjRefusal> {
         subject_digest_of(&self.base).map_err(|e| SjRefusal::Chain(e.to_string()))
     }
 
@@ -580,11 +634,31 @@ impl SjRecord {
         if rebuilt != self.base.events {
             return Err(SjRefusal::EventClaimMismatch);
         }
-        recompute_chain(&self.base.events).map_err(|e| SjRefusal::ChainTamper(e.to_string()))?;
+        let recomputed = recompute_chain(&self.base.events)
+            .map_err(|e| SjRefusal::ChainTamper(e.to_string()))?;
+        if recomputed != self.base.chain_hash {
+            return Err(SjRefusal::ChainTamper("chain_hash mismatch".to_string()));
+        }
 
         let head = self.base.chain_hash.as_hex().to_string();
         if self.document.replay_binding.chain_head_hash != head {
             return Err(SjRefusal::ChainHeadMismatch);
+        }
+        let carried_ids: Vec<&str> = self.base.events.iter().map(|e| e.id.as_str()).collect();
+        let claimed_ids: Vec<&str> = self
+            .document
+            .replay_binding
+            .event_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        if carried_ids != claimed_ids {
+            return Err(SjRefusal::EventIdsMismatch);
+        }
+        if self.document.identity.subject_digest.algorithm != "sha512" {
+            return Err(SjRefusal::DigestAlgorithm(
+                self.document.identity.subject_digest.algorithm.clone(),
+            ));
         }
 
         let derived = hex_lower(&self.subject_digest()?);
@@ -607,7 +681,7 @@ impl SjRecord {
     }
 
     /// Deserialize and re-verify: the base receipt's deserialization
-    /// re-verifies the BLAKE3 chain (a tampered base cannot become a record),
+    /// re-verifies the SHA-512 chain (a tampered base cannot become a record),
     /// then the full document law runs ([`SjRecord::verify`]).
     pub fn from_json(bytes: &str) -> Result<Self, SjRefusal> {
         let wire: SjRecordWire =
@@ -687,6 +761,64 @@ fn validate_document(doc: &SjRecordDocument) -> Result<(), SjRefusal> {
     if doc.standing.value.requires_broken_term() && doc.standing.broken_term.is_none() {
         return Err(SjRefusal::MissingBrokenTerm(spelled));
     }
+    validate_semantics(
+        doc.origin_authority.ceiling,
+        &doc.origin_authority.grant,
+        &doc.authority,
+        &doc.standing.value,
+        &doc.replay.commands,
+    )
+}
+
+/// Cross-face laws shared by draft admission and document verification:
+/// executed ceiling never exceeds the origin ceiling, CONSTRUCT/DO need a real
+/// grant, ALIVE needs a passing replay, and output digests are lowercase hex.
+fn validate_semantics(
+    origin_ceiling: Option<AuthorityCeiling>,
+    origin_grant: &str,
+    authority: &Authority,
+    standing: &StandingValue,
+    commands: &[ReplayCommand],
+) -> Result<(), SjRefusal> {
+    // An unbounded (absent) origin ceiling never licenses CONSTRUCT or DO.
+    let origin = match origin_ceiling {
+        Some(o) => o,
+        None if authority.ceiling >= AuthorityCeiling::Construct => AuthorityCeiling::Observe,
+        None => authority.ceiling,
+    };
+    if authority.ceiling > origin {
+        return Err(SjRefusal::AuthorityExceedsOrigin {
+            executed: authority.ceiling.as_str(),
+            origin: origin.as_str(),
+        });
+    }
+    if authority.ceiling >= AuthorityCeiling::Construct
+        && (authority.grant.trim().eq_ignore_ascii_case("NONE")
+            || origin_grant.trim().eq_ignore_ascii_case("NONE"))
+    {
+        return Err(SjRefusal::AuthorityWithoutGrant {
+            ceiling: authority.ceiling.as_str(),
+        });
+    }
+    for (index, command) in commands.iter().enumerate() {
+        if let Some(digest) = &command.output_sha256 {
+            let well_formed = (digest.len() == 64 || digest.len() == 128)
+                && digest
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+            if !well_formed {
+                return Err(SjRefusal::BadOutputDigest { index });
+            }
+        }
+    }
+    if matches!(standing, StandingValue::Alive) {
+        if let Some((index, command)) = commands.iter().enumerate().find(|(_, c)| c.exit != 0) {
+            return Err(SjRefusal::AliveWithFailingReplay {
+                index,
+                exit: command.exit,
+            });
+        }
+    }
     Ok(())
 }
 
@@ -743,7 +875,13 @@ fn validate_common(draft: &SjCampaignDraft) -> Result<(), SjRefusal> {
     if draft.standing.requires_broken_term() && draft.broken_term.is_none() {
         return Err(SjRefusal::MissingBrokenTerm(spelled));
     }
-    Ok(())
+    validate_semantics(
+        draft.origin_ceiling,
+        &draft.origin_grant,
+        &draft.authority,
+        &draft.standing,
+        &draft.replay_commands,
+    )
 }
 
 /// Build the document from a validated draft and the sealed base.
@@ -808,7 +946,7 @@ fn build_document(draft: &SjCampaignDraft, base: &Receipt) -> Result<SjRecordDoc
             subject_sha: draft.subject_sha.clone(),
             base_sha: draft.base_sha.clone(),
             subject_digest: SubjectDigest {
-                algorithm: "blake3".to_string(),
+                algorithm: "sha512".to_string(),
                 value: hex_lower(&subject_digest),
             },
         },
@@ -845,12 +983,70 @@ fn residue_payload(
     standing: &StandingValue,
     derived_from: &str,
     broken_term: Option<BrokenTerm>,
+    faces: serde_json::Value,
 ) -> serde_json::Value {
     json!({
         "kind": EVENT_RESIDUE,
         "standing": standing.as_str(),
         "derived_from": derived_from,
         "broken_term": broken_term.map(broken_term_spelling),
+        "faces": faces,
+    })
+}
+
+/// Borrowed view of every document face that is not otherwise chain-carried
+/// (authority, origin authority, identity anchors, consequence remainder,
+/// provider, predecessor edges, durable location). Both the draft side
+/// ([`SjCampaign::chain_events`]) and the verifier side (`rebuild_events`)
+/// project through this one struct so the bound payload cannot drift between
+/// producer and verifier.
+struct FaceInputs<'a> {
+    work_order_id: &'a str,
+    provider: &'a Provider,
+    provider_execution_id: &'a str,
+    origin: &'a OriginAuthority,
+    authority: &'a Authority,
+    subject: &'a str,
+    repo: &'a str,
+    subject_sha: &'a str,
+    base_sha: &'a str,
+    files_changed: &'a [String],
+    remote_effects: &'a [String],
+    predecessors: &'a [String],
+    durable_location: Option<&'a str>,
+}
+
+/// Canonical JSON of the faces bound into the residue event: a post-hoc edit
+/// to any of them (for example escalating `authority.ceiling` to DO) cannot
+/// rebuild the carrier's residue event and refuses as
+/// [`SjRefusal::EventClaimMismatch`].
+fn faces_json(f: &FaceInputs<'_>) -> serde_json::Value {
+    json!({
+        "work_order_id": f.work_order_id,
+        "provider": { "name": f.provider.name, "transport": f.provider.transport },
+        "provider_execution_id": f.provider_execution_id,
+        "origin_authority": {
+            "ceiling": f.origin.ceiling.map(AuthorityCeiling::as_str),
+            "grant": f.origin.grant,
+            "actor": f.origin.actor,
+        },
+        "authority": {
+            "ceiling": f.authority.ceiling.as_str(),
+            "grant": f.authority.grant,
+            "actor": f.authority.actor,
+        },
+        "identity": {
+            "subject": f.subject,
+            "repo": f.repo,
+            "subject_sha": f.subject_sha,
+            "base_sha": f.base_sha,
+        },
+        "consequence": {
+            "files_changed": f.files_changed,
+            "remote_effects": f.remote_effects,
+        },
+        "predecessor_work_order_ids": f.predecessors,
+        "durable_location": f.durable_location,
     })
 }
 
@@ -869,20 +1065,22 @@ fn broken_term_spelling(term: BrokenTerm) -> &'static str {
     }
 }
 
-/// Deterministic event builder: commitments are `blake3(payload_json)`.
+/// Deterministic event builder: commitments are `sha512(payload_json)`.
 fn make_event(
     seq: &mut u64,
     event_type: &str,
     object: ObjectRef,
     payload: &serde_json::Value,
 ) -> OperationEvent {
-    let payload_bytes = serde_json::to_vec(payload).unwrap_or_else(|_| Vec::new());
+    // `Value`'s Display is infallible and byte-identical to its compact JSON
+    // encoding, so there is no empty-payload fallback that could collide.
+    let payload_bytes = payload.to_string().into_bytes();
     let event = OperationEvent {
         id: format!("evt-{seq}"),
         seq: *seq,
         event_type: event_type.to_string(),
         objects: vec![object],
-        payload_commitment: Blake3Hash::from_bytes(&payload_bytes),
+        payload_commitment: Sha512Hash::from_bytes(&payload_bytes),
     };
     *seq += 1;
     event
@@ -930,10 +1128,26 @@ fn rebuild_events(doc: &SjRecordDocument) -> Result<Vec<OperationEvent>, SjRefus
             &payload,
         ));
     }
+    let faces = faces_json(&FaceInputs {
+        work_order_id: &doc.work_order_id,
+        provider: &doc.provider,
+        provider_execution_id: &doc.provider_execution_id,
+        origin: &doc.origin_authority,
+        authority: &doc.authority,
+        subject: &doc.identity.subject,
+        repo: &doc.identity.repo,
+        subject_sha: &doc.identity.subject_sha,
+        base_sha: &doc.identity.base_sha,
+        files_changed: &doc.consequence.files_changed,
+        remote_effects: &doc.consequence.remote_effects,
+        predecessors: &doc.replay_binding.predecessor_work_order_ids,
+        durable_location: doc.replay.durable_location.as_deref(),
+    });
     let residue = residue_payload(
         &doc.standing.value,
         &doc.standing.derived_from,
         doc.standing.broken_term,
+        faces,
     );
     events.push(make_event(
         &mut seq,
@@ -956,6 +1170,8 @@ fn court_payload(command: &ReplayCommand) -> serde_json::Value {
         "cmd": command.cmd,
         "exit": command.exit,
         "cwd": command.cwd,
+        "summary": command.summary,
+        "output_sha256": command.output_sha256,
     })
 }
 
@@ -967,10 +1183,9 @@ fn hex_lower(bytes: &[u8]) -> String {
 /// Schema-vocabulary check for a spelled standing value.
 fn standing_in_vocabulary(spelled: &str) -> bool {
     match spelled {
-        "UNKNOWN" | "PARTIAL_ALIVE" | "ALIVE" | "BUILD_BROKEN" => true,
+        "UNKNOWN" | "PARTIAL_ALIVE" | "ALIVE" | "BUILD_BROKEN" | "UNSUPPORTED" | "BLOCKED" => true,
         _ => {
             (spelled.starts_with("BLOCKED:") && spelled.len() > "BLOCKED:".len())
-                || (spelled.starts_with("BLOCKED") && spelled == "BLOCKED")
                 || (spelled.starts_with("UNSUPPORTED(")
                     && spelled.ends_with(')')
                     && spelled.len() > "UNSUPPORTED()".len())
@@ -978,5 +1193,212 @@ fn standing_in_vocabulary(spelled: &str) -> bool {
                     && spelled.ends_with(')')
                     && spelled.len() > "REFUSED()".len())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft() -> SjCampaignDraft {
+        SjCampaignDraft {
+            work_order_id: "WO-1".to_string(),
+            origin_ceiling: Some(AuthorityCeiling::Construct),
+            origin_grant: "lease-1".to_string(),
+            origin_actor: "lane:a".to_string(),
+            provider_name: "provider".to_string(),
+            provider_execution_id: "exec-1".to_string(),
+            subject: "subject".to_string(),
+            repo: "affidavit".to_string(),
+            subject_sha: "a".repeat(40),
+            base_sha: "b".repeat(40),
+            commits: vec![CommitRecord {
+                sha: "c".repeat(40),
+                summary: "commit".to_string(),
+                court_results: vec![],
+            }],
+            residue_declaration: "residue".to_string(),
+            files_changed: vec!["src/x.rs".to_string()],
+            remote_effects: vec!["push:branch".to_string()],
+            replay_commands: vec![ReplayCommand {
+                cmd: "check".to_string(),
+                exit: 0,
+                cwd: "/r".to_string(),
+                summary: None,
+                output_sha256: None,
+            }],
+            durable_location: None,
+            standing: StandingValue::Alive,
+            derived_from: "check".to_string(),
+            broken_term: None,
+            predecessor_work_order_ids: vec![],
+            authority: Authority {
+                ceiling: AuthorityCeiling::Construct,
+                grant: "lease-1".to_string(),
+                actor: "lane:a".to_string(),
+            },
+        }
+    }
+
+    fn record() -> SjRecord {
+        SjCampaign::new(draft())
+            .expect("admits")
+            .finalize()
+            .expect("finalizes")
+    }
+
+    #[test]
+    fn baseline_record_verifies_and_keeps_three_chain_events() {
+        let r = record();
+        assert_eq!(r.base.events.len(), 3);
+        assert_eq!(r.verify(), Ok(()));
+    }
+
+    #[test]
+    fn escalating_ceiling_after_sealing_refuses() {
+        let mut r = record();
+        r.document.authority.ceiling = AuthorityCeiling::Do;
+        // Even if the origin were raised too, the face is chain-bound.
+        r.document.origin_authority.ceiling = Some(AuthorityCeiling::Do);
+        assert_eq!(r.verify(), Err(SjRefusal::EventClaimMismatch));
+    }
+
+    #[test]
+    fn swapping_subject_sha_after_sealing_refuses() {
+        let mut r = record();
+        r.document.identity.subject_sha = "d".repeat(40);
+        assert_eq!(r.verify(), Err(SjRefusal::EventClaimMismatch));
+        let json = r.to_json().expect("wire");
+        assert_eq!(
+            SjRecord::from_json(&json).err(),
+            Some(SjRefusal::EventClaimMismatch)
+        );
+    }
+
+    #[test]
+    fn editing_unbound_looking_faces_after_sealing_refuses() {
+        let mut r = record();
+        r.document
+            .consequence
+            .files_changed
+            .push("evil".to_string());
+        assert_eq!(r.verify(), Err(SjRefusal::EventClaimMismatch));
+        let mut r = record();
+        r.document.replay_binding.predecessor_work_order_ids = vec!["WO-0".to_string()];
+        assert_eq!(r.verify(), Err(SjRefusal::EventClaimMismatch));
+        let mut r = record();
+        r.document.replay.commands[0].summary = Some("changed".to_string());
+        assert_eq!(r.verify(), Err(SjRefusal::EventClaimMismatch));
+    }
+
+    #[test]
+    fn event_ids_and_digest_algorithm_are_checked() {
+        let mut r = record();
+        r.document.replay_binding.event_ids.reverse();
+        assert_eq!(r.verify(), Err(SjRefusal::EventIdsMismatch));
+        let mut r = record();
+        r.document.identity.subject_digest.algorithm = "sha256".to_string();
+        assert_eq!(
+            r.verify(),
+            Err(SjRefusal::DigestAlgorithm("sha256".to_string()))
+        );
+    }
+
+    #[test]
+    fn executed_ceiling_above_origin_is_refused() {
+        let mut d = draft();
+        d.origin_ceiling = Some(AuthorityCeiling::Observe);
+        assert_eq!(
+            SjCampaign::new(d).err(),
+            Some(SjRefusal::AuthorityExceedsOrigin {
+                executed: "CONSTRUCT",
+                origin: "OBSERVE"
+            })
+        );
+    }
+
+    #[test]
+    fn construct_or_do_with_none_grant_is_refused() {
+        let mut d = draft();
+        d.authority.grant = "NONE".to_string();
+        assert_eq!(
+            SjCampaign::new(d).err(),
+            Some(SjRefusal::AuthorityWithoutGrant {
+                ceiling: "CONSTRUCT"
+            })
+        );
+        let mut d = draft();
+        d.authority.ceiling = AuthorityCeiling::Observe;
+        d.authority.grant = "NONE".to_string();
+        assert!(SjCampaign::new(d).is_ok());
+    }
+
+    #[test]
+    fn alive_with_failing_replay_is_refused_but_blocked_is_not() {
+        let mut d = draft();
+        d.replay_commands[0].exit = 101;
+        assert_eq!(
+            SjCampaign::new(d.clone()).err(),
+            Some(SjRefusal::AliveWithFailingReplay {
+                index: 0,
+                exit: 101
+            })
+        );
+        d.standing = StandingValue::BuildBroken;
+        d.broken_term = Some(BrokenTerm::MuUnlawful);
+        assert!(SjCampaign::new(d).is_ok());
+    }
+
+    #[test]
+    fn output_digest_must_be_lowercase_hex() {
+        let mut d = draft();
+        d.replay_commands[0].output_sha256 = Some("not-hex".to_string());
+        assert_eq!(
+            SjCampaign::new(d).err(),
+            Some(SjRefusal::BadOutputDigest { index: 0 })
+        );
+        let mut d = draft();
+        d.replay_commands[0].output_sha256 = Some("ab".repeat(64));
+        assert!(SjCampaign::new(d).is_ok());
+    }
+
+    #[test]
+    fn rewritten_chain_hash_with_consistent_document_refuses() {
+        let mut r = record();
+        r.base.chain_hash = Sha512Hash::from_bytes(b"x");
+        r.document.replay_binding.chain_head_hash = r.base.chain_hash.as_hex().to_string();
+        r.document.identity.subject_digest.value = r.subject_digest_hex().expect("digest");
+        assert_eq!(
+            r.verify(),
+            Err(SjRefusal::ChainTamper("chain_hash mismatch".to_string()))
+        );
+    }
+
+    #[test]
+    fn absent_origin_ceiling_or_none_origin_grant_refuses_construct() {
+        let mut d = draft();
+        d.origin_ceiling = None;
+        assert_eq!(
+            SjCampaign::new(d).err(),
+            Some(SjRefusal::AuthorityExceedsOrigin {
+                executed: "CONSTRUCT",
+                origin: "OBSERVE"
+            })
+        );
+        let mut d = draft();
+        d.origin_grant = "NONE".to_string();
+        assert_eq!(
+            SjCampaign::new(d).err(),
+            Some(SjRefusal::AuthorityWithoutGrant {
+                ceiling: "CONSTRUCT"
+            })
+        );
+    }
+
+    #[test]
+    fn bare_unsupported_standing_is_admitted() {
+        let mut d = draft();
+        d.standing = StandingValue::Unsupported(None);
+        assert!(SjCampaign::new(d).is_ok());
     }
 }

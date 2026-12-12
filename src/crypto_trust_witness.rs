@@ -46,7 +46,8 @@
 
 // Consumed query columns (witness.rq): min_witnesses, domain_tag.
 
-use crate::crypto_trust_canonical::digest;
+use affidavit_core::digest::sha512_domain;
+
 use crate::crypto_trust_es256::{verify_es256, Es256SigningKey};
 use crate::crypto_trust_log::{SignedTreeHead, HEAD_SIGNING_DOMAIN};
 use std::collections::BTreeSet;
@@ -134,7 +135,7 @@ impl WitnessCosign {
     /// tree_size-le, head])`. An undecodable `head_hex` is a typed
     /// [`WitnessError::Serialization`] — the log's wire form is never trusted
     /// without recomputation.
-    pub fn preimage(&self) -> Result<[u8; 32], WitnessError> {
+    pub fn preimage(&self) -> Result<[u8; 64], WitnessError> {
         head_preimage(&self.head)
     }
 
@@ -163,10 +164,10 @@ impl WitnessCosign {
 /// — the log module's own law ([`HEAD_SIGNING_DOMAIN`] is borrowed, never
 /// copied). The little-endian size and the length-prefixed parts of [`digest`]
 /// keep pre-images unambiguous under concatenation.
-fn head_preimage(head: &SignedTreeHead) -> Result<[u8; 32], WitnessError> {
-    let head_bytes = hex_decode_32(&head.head_hex)?;
-    Ok(digest(
-        HEAD_SIGNING_DOMAIN,
+fn head_preimage(head: &SignedTreeHead) -> Result<[u8; 64], WitnessError> {
+    let head_bytes = hex_decode_64(&head.head_hex)?;
+    Ok(sha512_domain(
+        HEAD_SIGNING_DOMAIN.as_bytes(),
         &[
             head.kid.as_bytes(),
             &head.tree_size.to_le_bytes(),
@@ -175,25 +176,26 @@ fn head_preimage(head: &SignedTreeHead) -> Result<[u8; 32], WitnessError> {
     ))
 }
 
-/// Decodes exactly 64 hex characters into a 32-byte digest; anything else is a
+/// Decodes exactly 128 hex characters into a 64-byte digest; anything else is a
 /// typed [`WitnessError::Serialization`] — never a coercion.
-fn hex_decode_32(s: &str) -> Result<[u8; 32], WitnessError> {
+fn hex_decode_64(s: &str) -> Result<[u8; 64], WitnessError> {
     let bytes = s.as_bytes();
-    if bytes.len() != 64 {
+    if bytes.len() != 128 {
         return Err(WitnessError::Serialization(format!(
-            "digest hex must be 64 characters, got {}",
+            "digest hex must be 128 characters, got {}",
             bytes.len()
         )));
     }
-    let mut out = [0u8; 32];
-    for (i, pair) in bytes.chunks_exact(2).enumerate() {
-        let hi = (pair[0] as char)
-            .to_digit(16)
-            .ok_or_else(|| WitnessError::Serialization(format!("invalid hex digit in {s:?}")))?;
-        let lo = (pair[1] as char)
-            .to_digit(16)
-            .ok_or_else(|| WitnessError::Serialization(format!("invalid hex digit in {s:?}")))?;
-        out[i] = ((hi << 4) | lo) as u8;
+    let bad = || WitnessError::Serialization(format!("invalid hex digit in {s:?}"));
+    let mut out = [0u8; 64];
+    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let (hi_c, lo_c) = match pair {
+            [hi, lo] => (*hi, *lo),
+            _ => return Err(bad()),
+        };
+        let hi = (hi_c as char).to_digit(16).ok_or_else(bad)?;
+        let lo = (lo_c as char).to_digit(16).ok_or_else(bad)?;
+        *slot = ((hi << 4) | lo) as u8;
     }
     Ok(out)
 }
@@ -203,7 +205,7 @@ fn hex_decode_32(s: &str) -> Result<[u8; 32], WitnessError> {
 /// SEC1-uncompressed ES256 public key table).
 ///
 /// Order of admission (first hit wins):
-/// 1. pre-image precondition — the head's `head_hex` must decode into the 32
+/// 1. pre-image precondition — the head's `head_hex` must decode into the 64
 ///    bytes the pre-image commits to (else [`WitnessError::Serialization`]):
 ///    no court runs over bytes that cannot exist;
 /// 2. witness-count floor — `min > cosigs.len()` refuses
@@ -295,15 +297,18 @@ mod tests {
     /// The transparency-log signer's key id.
     const SIGNER_KID: &str = "afk1_transparency-log-ops";
 
-    /// Builds a real ES256 signing key and its registry record (mirrors the
-    /// rendered crypto_trust_log court fixture — real bodies throughout).
-    fn es256_fixture(tag: u8) -> (Es256SigningKey, KeyRecord) {
-        let signing = Es256SigningKey::from_seed(&[tag; 32]).expect("valid scalar seed");
-        let public = PublicKeyMaterial::Es256Sec1(signing.public_key_sec1());
-        let fingerprint = fingerprint_public_key(AlgorithmId::Es256, &public);
+    /// Builds a real ML-DSA-87 signing key, its public key bytes, and its
+    /// registry record (mirrors the rendered crypto_trust_log court
+    /// fixture — real bodies throughout).
+    fn mldsa87_fixture(tag: u8) -> (affidavit_core::MlDsa87Secret, Vec<u8>, KeyRecord) {
+        let mut seed = [0x5Cu8; 32];
+        seed[0] = tag;
+        let (signing, pk) = affidavit_core::pqc::mldsa87_keygen(&seed);
+        let public = PublicKeyMaterial::MlDsa87(pk.to_vec());
+        let fingerprint = fingerprint_public_key(AlgorithmId::MlDsa87, &public);
         let record = KeyRecord {
             id: KeyId::from_fingerprint(&fingerprint),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             fingerprint,
             custodian: CustodianIdentity {
                 subject: "subject-a".to_string(),
@@ -314,16 +319,16 @@ mod tests {
             public_key: public,
             created_epoch: NOW - 1_000,
         };
-        (signing, record)
+        (signing, pk.to_vec(), record)
     }
 
     /// A fresh, in-window envelope naming `kid`.
     fn envelope(kid: &KeyId, nonce: [u8; 16]) -> SignatureEnvelope {
         SignatureEnvelope {
             version: ENVELOPE_VERSION.to_string(),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             key_id: kid.clone(),
-            profile: CryptoProfile::Classical,
+            profile: CryptoProfile::Pqc,
             policy_epoch: 1,
             revocation_epoch: 0,
             generation: 1,
@@ -335,7 +340,8 @@ mod tests {
             subject_digest: crate::crypto_trust_canonical::digest(
                 crate::crypto_trust_canonical::DOMAIN_TAG,
                 &[b"subject-a"],
-            ),
+            )
+            .to_vec(),
             audience: "affidavit.seal".to_string(), // policy allowlist (see certify_signed)
         }
     }
@@ -354,18 +360,25 @@ mod tests {
 
     /// Mints a REAL valid receipt through the real verification engine.
     fn mint(tag: u8) -> crate::crypto_trust_verify::CryptoStandingReceipt {
-        let (signing, record) = es256_fixture(tag);
+        let (signing, pk, record) = mldsa87_fixture(tag);
         let env = envelope(&record.id, [tag; 16]);
-        let signature = signing.sign(&env.signing_input_checked().expect("canonical pre-image"));
+        let input = env.signing_input_checked().expect("canonical pre-image");
+        let signature = affidavit_core::pqc::mldsa87_sign(
+            &signing,
+            &input,
+            crate::crypto_trust_verify::ENVELOPE_SIGN_CTX,
+            affidavit_core::pqc::SignMode::Deterministic,
+        )
+        .expect("fixture signature");
         engine_with(&record)
-            .certify_signed(&env, &signature, "subject-a", &signing)
+            .certify_signed(&env, &signature, "subject-a", &signing, &pk)
             .expect("VALID verdict mints a receipt")
     }
 
     /// The lawful leaf commitment for a receipt (the log's own binding law,
     /// recomputed independently in the court).
-    fn leaf_commitment(receipt: &crate::crypto_trust_verify::CryptoStandingReceipt) -> [u8; 32] {
-        blake3::hash(receipt.envelope_commitment.as_bytes()).into()
+    fn leaf_commitment(receipt: &crate::crypto_trust_verify::CryptoStandingReceipt) -> [u8; 64] {
+        affidavit_core::digest::sha512(receipt.envelope_commitment.as_bytes())
     }
 
     /// The log's head signer (a real, distinct key).
@@ -633,7 +646,7 @@ mod tests {
 
         // Non-hex head hex: the typed Serialization refusal before any court.
         let mut broken = head.clone();
-        broken.head_hex = "zz".repeat(32);
+        broken.head_hex = "zz".repeat(64);
         match verify_cosigned(&broken, &[], 0, &table) {
             Err(WitnessError::Serialization(msg)) => {
                 assert!(msg.contains("invalid hex digit"), "{msg}");
@@ -646,7 +659,7 @@ mod tests {
         short.head_hex = "abcd".to_string();
         match verify_cosigned(&short, &[], 0, &table) {
             Err(WitnessError::Serialization(msg)) => {
-                assert!(msg.contains("must be 64 characters"), "{msg}");
+                assert!(msg.contains("must be 128 characters"), "{msg}");
             }
             outcome => panic!("expected Serialization, got {outcome:?}"),
         }

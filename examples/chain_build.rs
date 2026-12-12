@@ -1,4 +1,4 @@
-//! Build a BLAKE3 receipt chain, finalize it, and demonstrate tamper-evidence.
+//! Build a SHA-512 receipt chain, finalize it, and demonstrate tamper-evidence.
 //!
 //! End-to-end: assemble 3 events via `ChainAssembler`, `finalize()` to a
 //! `Receipt`, then recompute the chain from the receipt's events and assert it
@@ -9,7 +9,7 @@
 
 use affidavit::chain::{deserialize_receipt, recompute_chain, serialize_receipt, ChainAssembler};
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::{Blake3Hash, Receipt};
+use affidavit::types::{Receipt, Sha512Hash};
 
 fn main() {
     // --- Build a 3-event chain via the append-only assembler ---
@@ -68,7 +68,7 @@ fn main() {
 
     // --- EDGE: tamper-evidence. Mutate one event's payload_commitment. ---
     let mut tampered = receipt.events.clone();
-    tampered[0].payload_commitment = Blake3Hash::from_bytes(b"forged seed payload");
+    tampered[0].payload_commitment = Sha512Hash::from_bytes(b"forged seed payload");
 
     let forged = recompute_chain(&tampered).expect("recompute over tampered events");
     assert_ne!(
@@ -110,7 +110,7 @@ fn main() {
     // RE-VERIFIES the chain hash at decode time, so deserialize_receipt REJECTS a
     // receipt whose stated chain_hash does not match a recompute over its events.
     let mut corrupt: serde_json::Value = serde_json::from_slice(&bytes).expect("valid json");
-    corrupt["chain_hash"] = serde_json::json!("0".repeat(64));
+    corrupt["chain_hash"] = serde_json::json!("0".repeat(128));
     let corrupt_bytes = serde_json::to_vec(&corrupt).expect("reserialize");
     let err = deserialize_receipt(&corrupt_bytes)
         .expect_err("a chain-hash mismatch must be refused at deserialization");

@@ -1,4 +1,4 @@
-//! Chain growth example: visualize rolling BLAKE3 hash evolution.
+//! Chain growth example: visualize rolling SHA-512 hash evolution.
 //!
 //! Demonstrates that each appended event changes the chain_hash
 //! (the seal is progressive — every new event reshapes the entire
@@ -50,7 +50,7 @@ fn main() {
             assert_ne!(
                 cur_hash.as_hex(),
                 prev.as_str(),
-                "each event must change the chain hash (BLAKE3 rolling hash)"
+                "each event must change the chain hash (SHA-512 rolling hash)"
             );
         }
         prev_hash = Some(cur_hash.as_hex().to_string());
@@ -81,5 +81,5 @@ fn main() {
         "\nfinal receipt chain_hash: {}...",
         &receipt.chain_hash.as_hex()[..24]
     );
-    println!("OK: rolling BLAKE3 hash changes with every appended event (ChainAssembler = recompute_chain)");
+    println!("OK: rolling SHA-512 hash changes with every appended event (ChainAssembler = recompute_chain)");
 }

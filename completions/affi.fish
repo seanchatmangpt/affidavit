@@ -4,7 +4,7 @@
 #
 # GENERATED FILE — DO NOT EDIT.
 # Generator: python3 scripts/generate_completions.py
-# Source: src/registry.rs — Registry verbs: 107, Registry nouns: 14
+# Source: src/registry.rs — Registry verbs: 113, Registry nouns: 19
 # Regenerate after every registry change; tests/completions_drift.rs enforces it.
 
 # --- helper predicates -------------------------------------------------------
@@ -13,7 +13,7 @@ function __affi_no_noun
     set -l toks (commandline -opc)
     for t in $toks[2..-1]
         switch $t
-            case affi aod certificate dossier ecosystem envelope errc evidence guide keys legal-hold receipt restitution standing
+            case affi aod artifact c2 certificate dod dossier ecosystem envelope errc evidence guide keys lease legal-hold receipt restitution serve standing
                 return 1
         end
     end
@@ -35,7 +35,7 @@ function __affi_no_verb
     set -l found_noun 0
     for t in $toks[2..-1]
         switch $t
-            case affi aod certificate dossier ecosystem envelope errc evidence guide keys legal-hold receipt restitution standing
+            case affi aod artifact c2 certificate dod dossier ecosystem envelope errc evidence guide keys lease legal-hold receipt restitution serve standing
             set found_noun 1
             case '*'
             if test $found_noun -eq 1
@@ -50,17 +50,22 @@ end
 
 complete -c affi -f -n '__affi_no_noun' -a affi -d '1 verbs'
 complete -c affi -f -n '__affi_no_noun' -a aod -d '5 verbs'
+complete -c affi -f -n '__affi_no_noun' -a artifact -d '2 verbs'
+complete -c affi -f -n '__affi_no_noun' -a c2 -d '2 verbs'
 complete -c affi -f -n '__affi_no_noun' -a certificate -d '1 verbs'
-complete -c affi -f -n '__affi_no_noun' -a dossier -d '4 verbs'
+complete -c affi -f -n '__affi_no_noun' -a dod -d '2 verbs'
+complete -c affi -f -n '__affi_no_noun' -a dossier -d '2 verbs'
 complete -c affi -f -n '__affi_no_noun' -a ecosystem -d '2 verbs'
 complete -c affi -f -n '__affi_no_noun' -a envelope -d '4 verbs'
 complete -c affi -f -n '__affi_no_noun' -a errc -d '4 verbs'
 complete -c affi -f -n '__affi_no_noun' -a evidence -d '4 verbs'
 complete -c affi -f -n '__affi_no_noun' -a guide -d '1 verbs'
 complete -c affi -f -n '__affi_no_noun' -a keys -d '5 verbs'
+complete -c affi -f -n '__affi_no_noun' -a lease -d '2 verbs'
 complete -c affi -f -n '__affi_no_noun' -a legal-hold -d '1 verbs'
-complete -c affi -f -n '__affi_no_noun' -a receipt -d '72 verbs'
+complete -c affi -f -n '__affi_no_noun' -a receipt -d '71 verbs'
 complete -c affi -f -n '__affi_no_noun' -a restitution -d '1 verbs'
+complete -c affi -f -n '__affi_no_noun' -a serve -d '1 verbs'
 complete -c affi -f -n '__affi_no_noun' -a standing -d '2 verbs'
 
 # --- affi verbs ------------------------------------------------------
@@ -75,16 +80,29 @@ complete -c affi -f -n '__affi_using_noun aod; and __affi_no_verb' -a seal -d 'W
 complete -c affi -f -n '__affi_using_noun aod; and __affi_no_verb' -a verify -d 'Live Gate: match CompiledOntology, burn monoatomic lease nullifier, exit 0 or 0xE5xx'
 complete -c affi -f -n '__affi_using_noun aod; and __affi_no_verb' -a witness -d 'Historical Witness on expired/rotated fossils: envelope-only, zero Region 3 mapping'
 
+# --- artifact verbs ------------------------------------------------------
+
+complete -c affi -f -n '__affi_using_noun artifact; and __affi_no_verb' -a sign -d 'Sign an artifact with ML-DSA-87 (CNSA 2.0) over a SHA-512 domain-separated digest'
+complete -c affi -f -n '__affi_using_noun artifact; and __affi_no_verb' -a verify -d 'Verify an ML-DSA-87 artifact signature against a public key'
+
+# --- c2 verbs ------------------------------------------------------
+
+complete -c affi -f -n '__affi_using_noun c2; and __affi_no_verb' -a approve-ref -d 'Emit a C2 approval reference bound to a CTRT v2 receipt (HC2 WebAuthn + ML-DSA-87)'
+complete -c affi -f -n '__affi_using_noun c2; and __affi_no_verb' -a verify-v2 -d 'Verify a C2 v2 approval reference against its CTRT v2 receipt'
+
 # --- certificate verbs ------------------------------------------------------
 
 complete -c affi -f -n '__affi_using_noun certificate; and __affi_no_verb' -a fre-902 -d 'Generates self-authenticating electronic records affidavit under FRE 902(14)'
 
+# --- dod verbs ------------------------------------------------------
+
+complete -c affi -f -n '__affi_using_noun dod; and __affi_no_verb' -a seal -d 'Seal a definition-of-done bundle into a SHA-512 Merkle commitment with ML-DSA-87 signature'
+complete -c affi -f -n '__affi_using_noun dod; and __affi_no_verb' -a verify -d 'Verify a sealed definition-of-done bundle: Merkle commitment and signature'
+
 # --- dossier verbs ------------------------------------------------------
 
 complete -c affi -f -n '__affi_using_noun dossier; and __affi_no_verb' -a emit -d '[crypto-trust] Emit a signed NATO STANAG 4107 JSON dossier from 20 court receipts (N01..N20.json)'
-complete -c affi -f -n '__affi_using_noun dossier; and __affi_no_verb' -a inspect -d '[crypto-trust] Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-65 signature'
-complete -c affi -f -n '__affi_using_noun dossier; and __affi_no_verb' -a seal -d '[ctdd] Seal a directory of 352-byte court records into a signed sealed-dossier wire file'
-complete -c affi -f -n '__affi_using_noun dossier; and __affi_no_verb' -a verify -d '[ctdd] Verify a sealed-dossier wire file against the local ML-DSA-65 key store'
+complete -c affi -f -n '__affi_using_noun dossier; and __affi_no_verb' -a inspect -d '[crypto-trust] Inspect an AFFI-DOSSIER-v2 dossier: recompute the Merkle root, optionally verify the ML-DSA-87 signature'
 
 # --- ecosystem verbs ------------------------------------------------------
 
@@ -124,6 +142,11 @@ complete -c affi -f -n '__affi_using_noun keys; and __affi_no_verb' -a list -d '
 complete -c affi -f -n '__affi_using_noun keys; and __affi_no_verb' -a revoke -d '[crypto-trust] Revoke a registered key: append a tamper-evident revocation entry to the checksummed sidecar beside the key store'
 complete -c affi -f -n '__affi_using_noun keys; and __affi_no_verb' -a rotate -d '[crypto-trust] Rotate a registered ES256 key to a freshly generated ES256 successor: the successor signs the rotation record and its public record joins the store'
 
+# --- lease verbs ------------------------------------------------------
+
+complete -c affi -f -n '__affi_using_noun lease; and __affi_no_verb' -a issue -d 'Issue a PHI lease v2 (192-byte, epoch-bound, nullifier-burned on use)'
+complete -c affi -f -n '__affi_using_noun lease; and __affi_no_verb' -a verify -d 'Verify a PHI lease v2 and burn its nullifier; refuses spent or expired leases'
+
 # --- legal-hold verbs ------------------------------------------------------
 
 complete -c affi -f -n '__affi_using_noun legal-hold; and __affi_no_verb' -a status -d 'Audits local OCEL and CTRT event chains to certify FRCP 37(e) evidentiary hold integrity'
@@ -139,7 +162,6 @@ complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a audit 
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a bus-factor -d 'Compute the bus factor for each object in the chain based on contributor events'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a catalog -d 'Index a directory of receipts into a local catalog for fast search and lookup'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a causality-chain -d 'Build a causality chain graph linking events by causal relationships'
-complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a chain-verify -d '[ctdd] Replay the BLAKE3 receipt chain across all court records in a directory'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a conformance -d 'Check a receipt against custom conformance rules or a named profile'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a coverage-analysis -d 'Measure what fraction of defined event types appear in the receipt'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a dependency-matrix -d 'Build an object-to-object dependency matrix from co-occurrence in receipt events'
@@ -155,6 +177,7 @@ complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a emit-f
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a emit-from-monitoring -d 'Ingest events from monitoring/observability systems (Datadog, Prometheus, PagerDuty)'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a emit-from-sbom -d 'Ingest SBOM document events (CycloneDX or SPDX) into the receipt chain'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a emit-from-security -d 'Ingest security scan events (Snyk, Trivy, Dependabot, SARIF) into the receipt chain'
+complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a erase -d 'Produce an AFFI-ERASE-v1 erasure record for a receipt payload and verify it'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a explain-incident -d 'Generate a structured incident explanation from events surrounding a failure'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a find-blast-radius -d 'Find all receipt events transitively affected by a given failing event'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a fix -d 'Apply a safe structural repair: quarantine a tampered receipt or finalize a working one. Use --dry-run to preview.'
@@ -174,7 +197,7 @@ complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a portfo
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a predict -d 'Forecast future chain state or failure probability based on historical receipt patterns'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a profile -d 'Profile the performance of verify and assemble operations on a receipt'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a proof-carrying -d 'Mint a seal/v2 subject from grounded OCEL DFG fitness/precision (admit_flat → digest)'
-complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a proof-carrying-verify -d 'Verify an ML-DSA-65 seal/v2 over a proof-carrying conformance subject'
+complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a proof-carrying-verify -d 'Verify an ML-DSA-87 seal/v2 over a proof-carrying conformance subject'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a query -d 'Query receipt events using a filter expression (event_type, object, seq range)'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a receipt-throughput -d 'Measure how many receipts per second the local store can verify under load'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a replay -d 'Re-execute chain from stored events, optionally applying custom handlers'
@@ -194,7 +217,6 @@ complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a team-v
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a tech-debt -d 'Identify stale or low-quality events that signal accumulated technical debt'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a timeline -d 'Render a temporal timeline of events ordered by sequence number'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a trend-analysis -d 'Compute rolling trends over event frequency, latency, and error rates across receipts'
-complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a validate -d '[ctdd] Validate one 352-byte CTRT court receipt record (file or stdin)'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a variance -d 'Measure variance in event timing and payload size across a collection of receipts'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a verify -d 'Run the 7-stage certify pipeline against a receipt (exit 0=ACCEPT, 2=REJECT)'
 complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a verify-compliance -d 'Check evidence presence for a compliance framework (evidence present/absent — not a legal determination)'
@@ -206,6 +228,10 @@ complete -c affi -f -n '__affi_using_noun receipt; and __affi_no_verb' -a why -d
 # --- restitution verbs ------------------------------------------------------
 
 complete -c affi -f -n '__affi_using_noun restitution; and __affi_no_verb' -a calculate -d 'Computes liquidated avoided-cost distributions under Restatement of Restitution § 42'
+
+# --- serve verbs ------------------------------------------------------
+
+complete -c affi -f -n '__affi_using_noun serve; and __affi_no_verb' -a stdio -d 'Serve the affi verb surface over a length-prefixed stdio protocol'
 
 # --- standing verbs ------------------------------------------------------
 

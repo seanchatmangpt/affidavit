@@ -1,4 +1,4 @@
-//! Canonical serialization (JCS, RFC 8785 subset) + domain-separated BLAKE3 digests for the affidavit cryptographic trust plane.
+//! Canonical serialization (JCS, RFC 8785 subset) + domain-separated SHA-512 digests for the affidavit cryptographic trust plane.
 //! Rendered by ggen sync from affidavit-trust-plane-pack (the pack is authoritative; never edit this file).
 //!
 //! Implemented subset, stated honestly (RFC 8785):
@@ -26,6 +26,7 @@
 //!   land a 17-significant-digit literal on an adjacent double. The tests
 //!   pin both behaviors honestly.
 
+use affidavit_core::digest::sha512;
 use serde_json::Value;
 
 /// Domain-separation tag mixed into every digest (ctp:policy-v1 ctp:domainTag).
@@ -33,7 +34,7 @@ pub const DOMAIN_TAG: &str = "affidavit.crypto-trust-plane.v1";
 /// Canonicalization identity (ctp:canon-JCS ctp:canonicalizationName).
 pub const CANONICALIZATION: &str = "JCS-RFC8785";
 /// Digest algorithm over the domain-separated bytes (ctp:canon-JCS ctp:digestAlgorithm).
-pub const DIGEST_ALGORITHM: &str = "BLAKE3";
+pub const DIGEST_ALGORITHM: &str = "SHA-512";
 /// Signed-envelope version (ctp:policy-v1 ctp:envelopeVersion).
 pub const ENVELOPE_VERSION: &str = "CTP-ENVELOPE-v1";
 
@@ -91,6 +92,11 @@ fn write_value(out: &mut String, value: &Value) -> Result<(), CanonicalError> {
     Ok(())
 }
 
+/// Lowercase hex digit for `nibble` (0..=15) from `table`; out-of-range maps to `'0'`.
+fn hex_nibble(table: &[u8; 16], nibble: u32) -> char {
+    table.get(nibble as usize).map_or('0', |b| char::from(*b))
+}
+
 /// RFC 8785 §3.2.2.2 string serialization: minimal escaping, lowercase hex.
 fn write_escaped(out: &mut String, s: &str) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
@@ -107,8 +113,8 @@ fn write_escaped(out: &mut String, s: &str) {
             ch if (ch as u32) < 0x20 => {
                 let v = ch as u32;
                 out.push_str("\\u00");
-                out.push(HEX[((v >> 4) & 0xf) as usize] as char);
-                out.push(HEX[(v & 0xf) as usize] as char);
+                out.push(hex_nibble(HEX, (v >> 4) & 0xf));
+                out.push(hex_nibble(HEX, v & 0xf));
             }
             c => out.push(c),
         }
@@ -174,9 +180,10 @@ fn format_double(f: f64) -> Result<String, CanonicalError> {
             out.push('0');
         }
     } else if n > 0 && n <= 21 {
-        out.push_str(&digits[..n as usize]);
+        let split = n as usize;
+        out.push_str(digits.get(..split).unwrap_or_default());
         out.push('.');
-        out.push_str(&digits[n as usize..]);
+        out.push_str(digits.get(split..).unwrap_or_default());
     } else if n > -6 && n <= 0 {
         out.push_str("0.");
         for _ in 0..(-n) {
@@ -184,10 +191,10 @@ fn format_double(f: f64) -> Result<String, CanonicalError> {
         }
         out.push_str(&digits);
     } else {
-        out.push_str(&digits[..1]);
+        out.push_str(digits.get(..1).unwrap_or_default());
         if k > 1 {
             out.push('.');
-            out.push_str(&digits[1..]);
+            out.push_str(digits.get(1..).unwrap_or_default());
         }
         out.push('e');
         let e = n - 1;
@@ -217,19 +224,19 @@ pub fn domain_separated(domain: &str, parts: &[&[u8]]) -> Vec<u8> {
     buf
 }
 
-/// BLAKE3 digest (32 bytes) of the domain-separated pre-image.
-pub fn digest(domain: &str, parts: &[&[u8]]) -> [u8; 32] {
-    blake3::hash(&domain_separated(domain, parts)).into()
+/// SHA-512 digest (64 bytes) of the domain-separated pre-image.
+pub fn digest(domain: &str, parts: &[&[u8]]) -> [u8; 64] {
+    sha512(&domain_separated(domain, parts))
 }
 
-/// Lowercase-hex rendering of [`digest`].
+/// Lowercase-hex rendering of [`digest`] (128 characters).
 pub fn digest_hex(domain: &str, parts: &[&[u8]]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let d = digest(domain, parts);
-    let mut s = String::with_capacity(64);
+    let mut s = String::with_capacity(128);
     for b in d {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
+        s.push(hex_nibble(HEX, u32::from(b >> 4)));
+        s.push(hex_nibble(HEX, u32::from(b & 0x0f)));
     }
     s
 }
@@ -247,7 +254,7 @@ mod tests {
     fn consts_render_pack_ontology() {
         assert_eq!(DOMAIN_TAG, "affidavit.crypto-trust-plane.v1");
         assert_eq!(CANONICALIZATION, "JCS-RFC8785");
-        assert_eq!(DIGEST_ALGORITHM, "BLAKE3");
+        assert_eq!(DIGEST_ALGORITHM, "SHA-512");
         assert_eq!(ENVELOPE_VERSION, "CTP-ENVELOPE-v1");
     }
 
@@ -432,11 +439,11 @@ mod tests {
     }
 
     #[test]
-    fn digest_is_32_bytes_and_hex_is_64_lowercase() {
+    fn digest_is_64_bytes_and_hex_is_128_lowercase() {
         let d = digest("dom", &[b"payload"]);
-        assert_eq!(d.len(), 32);
+        assert_eq!(d.len(), 64);
         let h = digest_hex("dom", &[b"payload"]);
-        assert_eq!(h.len(), 64);
+        assert_eq!(h.len(), 128);
         assert!(
             h.chars()
                 .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
@@ -453,10 +460,10 @@ mod tests {
     }
 
     #[test]
-    fn empty_parts_digest_is_blake3_of_header() {
+    fn empty_parts_digest_is_sha512_of_header() {
         let d = digest("dom", &[]);
-        let e: [u8; 32] = blake3::hash(&domain_separated("dom", &[])).into();
+        let e: [u8; 64] = sha512(&domain_separated("dom", &[]));
         assert_eq!(d, e);
-        assert_ne!(d, [0u8; 32]);
+        assert_ne!(d, [0u8; 64]);
     }
 }

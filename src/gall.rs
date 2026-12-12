@@ -78,16 +78,27 @@ pub struct CrownReceipt {
 pub enum CrownRefusal {
     InvalidCompositionDigest,
     InvalidReceiptDigest(String),
-    InvalidPredecessorField { field: &'static str, value: String },
+    InvalidPredecessorField {
+        field: &'static str,
+        value: String,
+    },
     DuplicatePredecessorWorkOrder(String),
     PredecessorReceiptMismatch,
     PredecessorNotAlive(String),
     WrongGateSet(Vec<u8>),
     DuplicateGate(u8),
-    GateSubjectMismatch { gate: u8 },
-    VacuousPass { gate: u8 },
-    MissingFalsifier { gate: u8 },
+    GateSubjectMismatch {
+        gate: u8,
+    },
+    VacuousPass {
+        gate: u8,
+    },
+    MissingFalsifier {
+        gate: u8,
+    },
     Gate12NotPositive,
+    /// The crown receipt could not be serialized for digesting.
+    Unserializable,
 }
 
 fn digest_shape(value: &str) -> bool {
@@ -97,11 +108,11 @@ fn digest_shape(value: &str) -> bool {
     !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
-fn sha256_digest(value: &str) -> bool {
-    let Some(("sha256", hex)) = value.split_once(':') else {
+fn sha512_digest(value: &str) -> bool {
+    let Some(("sha512", hex)) = value.split_once(':') else {
         return false;
     };
-    hex.len() == 64 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+    hex.len() == 128 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 fn git_sha(value: &str) -> bool {
@@ -121,13 +132,16 @@ fn repository_identity(value: &str) -> bool {
 }
 
 fn receipt_digest(payload: &[u8]) -> String {
-    format!("blake3:{}", blake3::hash(payload).to_hex())
+    format!(
+        "sha512:{}",
+        crate::types::hex_lower(&affidavit_core::digest::sha512(payload))
+    )
 }
 
-fn canonical_receipt_bytes(receipt: &CrownReceipt) -> Vec<u8> {
+fn canonical_receipt_bytes(receipt: &CrownReceipt) -> Result<Vec<u8>, CrownRefusal> {
     let mut unsigned = receipt.clone();
     unsigned.receipt_digest.clear();
-    serde_json::to_vec(&unsigned).expect("CrownReceipt is serializable")
+    serde_json::to_vec(&unsigned).map_err(|_| CrownRefusal::Unserializable)
 }
 
 fn validate_predecessors(manifest: &CrownManifest) -> Result<(), CrownRefusal> {
@@ -162,7 +176,7 @@ fn validate_predecessors(manifest: &CrownManifest) -> Result<(), CrownRefusal> {
                 value: witness.work_order_iri.clone(),
             });
         }
-        if !sha256_digest(&witness.graph_digest) {
+        if !sha512_digest(&witness.graph_digest) {
             return Err(CrownRefusal::InvalidPredecessorField {
                 field: "graph_digest",
                 value: witness.graph_digest.clone(),
@@ -220,8 +234,10 @@ pub fn certify_gall_crown(manifest: &CrownManifest) -> Result<CrownReceipt, Crow
     let expected: Vec<u8> = (1..=GATE_COUNT).collect();
     if numbers != expected {
         for pair in numbers.windows(2) {
-            if pair[0] == pair[1] {
-                return Err(CrownRefusal::DuplicateGate(pair[0]));
+            if let [a, b] = pair {
+                if a == b {
+                    return Err(CrownRefusal::DuplicateGate(*a));
+                }
             }
         }
         return Err(CrownRefusal::WrongGateSet(numbers));
@@ -244,8 +260,9 @@ pub fn certify_gall_crown(manifest: &CrownManifest) -> Result<CrownReceipt, Crow
         }
     }
 
-    let gate11 = &gates[10];
-    let gate12 = &gates[11];
+    let (Some(gate11), Some(gate12)) = (gates.get(10), gates.get(11)) else {
+        return Err(CrownRefusal::WrongGateSet(numbers));
+    };
     if gate12.status == GateStatus::Pass && !gate12.positive_observed {
         return Err(CrownRefusal::Gate12NotPositive);
     }
@@ -282,7 +299,7 @@ pub fn certify_gall_crown(manifest: &CrownManifest) -> Result<CrownReceipt, Crow
         evidence_ceiling,
         receipt_digest: String::new(),
     };
-    receipt.receipt_digest = receipt_digest(&canonical_receipt_bytes(&receipt));
+    receipt.receipt_digest = receipt_digest(&canonical_receipt_bytes(&receipt)?);
     Ok(receipt)
 }
 
@@ -291,7 +308,7 @@ mod tests {
     use super::*;
 
     fn digest(seed: &str) -> String {
-        format!("sha256:{}", blake3::hash(seed.as_bytes()).to_hex())
+        receipt_digest(seed.as_bytes())
     }
 
     fn predecessor(index: usize) -> PredecessorWitness {
@@ -299,7 +316,7 @@ mod tests {
             receipt_iri: format!("urn:gall:receipt:{index}"),
             receipt_digest: digest(&format!("receipt-{index}")),
             work_order_iri: format!("urn:gall:work-order:{index}"),
-            graph_digest: format!("sha256:{}", "a".repeat(64)),
+            graph_digest: format!("sha512:{}", "a".repeat(128)),
             repository_identity: format!("seanchatmangpt/repo-{index}"),
             head_sha: format!("{:040x}", index + 1),
             standing: "ALIVE".to_string(),
@@ -345,7 +362,7 @@ mod tests {
             certify_gall_crown(&manifest(GateStatus::Pass, GateStatus::Pass)).expect("valid crown");
         assert_eq!(receipt.standing, CrownStanding::Alive);
         assert_eq!(receipt.predecessor_witnesses.len(), 6);
-        assert!(receipt.receipt_digest.starts_with("blake3:"));
+        assert!(receipt.receipt_digest.starts_with("sha512:"));
     }
 
     #[test]

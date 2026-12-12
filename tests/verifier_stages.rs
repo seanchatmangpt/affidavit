@@ -4,7 +4,7 @@
 
 use affidavit::chain::{recompute_chain, ChainAssembler, FORMAT_VERSION};
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::{Blake3Hash, Receipt};
+use affidavit::types::{Receipt, Sha512Hash};
 use affidavit::verifier::verify;
 
 fn stage<'a>(
@@ -51,8 +51,7 @@ fn stage_check_format_passes_on_correct_version() {
 #[test]
 fn stage_chain_integrity_catches_tampered_chain_hash() {
     let mut receipt = honest_1event();
-    receipt.chain_hash =
-        Blake3Hash::from_hex("0000000000000000000000000000000000000000000000000000000000000000");
+    receipt.chain_hash = Sha512Hash::from_hex("0".repeat(128));
     let verdict = verify(&receipt);
     assert!(!verdict.accepted, "tampered chain_hash must REJECT");
     assert!(
@@ -126,7 +125,7 @@ fn stage_continuity_catches_seq_gap() {
 
 // ── Stage 5: verify_commitments ─────────────────────────────────────────────
 
-/// Blake3Hash::from_bytes always produces a valid 64-char lowercase hex digest,
+/// Sha512Hash::from_bytes always produces a valid 128-char lowercase hex digest,
 /// so verify_commitments always passes for receipts built through the public API.
 /// This test documents that invariant.
 #[test]

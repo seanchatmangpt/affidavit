@@ -14,7 +14,7 @@
 
 use crate::chain;
 use crate::ocel;
-use crate::types::{Blake3Hash, ObjectRef, Receipt};
+use crate::types::{ObjectRef, Receipt, Sha512Hash};
 use crate::verifier;
 use anyhow::{bail, Context, Result};
 use std::io::Read;
@@ -23,7 +23,7 @@ use std::path::PathBuf;
 /// Append one operation-event to the working receipt (`.affi/working.json`).
 ///
 /// `objects` are `id:type` pairs (optionally `id:type:qualifier`). The payload
-/// is read from `payload` (a file path, or `-` for stdin) and its BLAKE3 digest
+/// is read from `payload` (a file path, or `-` for stdin) and its SHA-512 digest
 /// becomes the commitment — the raw payload is never stored in the receipt.
 /// Returns the new event's details.
 pub fn emit(
@@ -49,7 +49,7 @@ pub fn emit(
     let mut events = chain::load_working().context("loading working receipt")?;
     let mut counter = ocel::SeqCounter::starting_at(events.len() as u64);
 
-    // `ocel::build_event` computes the commitment (blake3 of payload bytes),
+    // `ocel::build_event` computes the commitment (sha512 of payload bytes),
     // assigns seq/id from the counter, and validates well-formedness.
     let event = ocel::build_event(event_type, object_refs, &payload_bytes, &mut counter)
         .context("building operation-event")?;
@@ -70,7 +70,7 @@ pub fn emit(
 }
 
 /// Finalize the working receipt into an immutable, content-addressed receipt
-/// file (name = BLAKE3 of canonical bytes), or to `out` if provided.
+/// file (name = SHA-512 of canonical bytes), or to `out` if provided.
 ///
 /// Builds the receipt through [`chain::ChainAssembler`] so the rolling chain
 /// hash and format version match exactly what [`crate::verifier`] expects, then
@@ -186,7 +186,7 @@ fn format_object(o: &ObjectRef) -> String {
 
 /// First 12 hex chars of a hash, for compact human display.
 #[allow(dead_code)]
-fn short_hash(h: &Blake3Hash) -> String {
+fn short_hash(h: &Sha512Hash) -> String {
     let hex = h.as_hex();
     let end = hex.len().min(12);
     hex[..end].to_string()

@@ -1,7 +1,7 @@
 # affidavit-wasm.yml — the WebAssembly module lane.
 #
-# affidavit-wasm/ is a standalone crate (not a root workspace member) that ships
-# affidavit's verifier as a .wasm with a JSON-over-linear-memory ABI. The lane
+# affidavit-wasm/ is a root workspace member (shared Cargo.lock and root target/ dir)
+# that ships affidavit's verifier as a .wasm with a JSON-over-linear-memory ABI. The lane
 # builds the real module, then drives it in a real wasm runtime (wasmi) against
 # fixtures produced by the real `affi` binary. Every step blocks.
 #
@@ -61,7 +61,7 @@ jobs:
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
-          workspaces: affidavit-wasm
+          # Workspace member: the target dir is the root `target/`.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Registry drift court (ggen sync must reproduce the committed projections)
@@ -102,14 +102,15 @@ jobs:
           set -euo pipefail
           cargo build --locked --lib --target wasm32-wasip1 --profile wasm \
             --target-dir "$RUNNER_TEMP/wasm-second"
-          cmp target/wasm32-wasip1/wasm/affidavit_wasm.wasm \
+          cmp "$GITHUB_WORKSPACE/target/wasm32-wasip1/wasm/affidavit_wasm.wasm" \
               "$RUNNER_TEMP/wasm-second/wasm32-wasip1/wasm/affidavit_wasm.wasm"
 
       - name: Drive the compiled module in a real wasm runtime (differential, registry, pin)
         env:
-          AFFIDAVIT_WASM: ${{ github.workspace }}/affidavit-wasm/target/wasm32-wasip1/wasm/affidavit_wasm.wasm
+          # Workspace member: artifacts land in the root target/, not affidavit-wasm/target/.
+          AFFIDAVIT_WASM: ${{ github.workspace }}/target/wasm32-wasip1/wasm/affidavit_wasm.wasm
         # wasm_abi (parity with affi), op_differential (native == wasm over every
-        # op example), registry_artifacts (registry == module, sha256 pin).
+        # op example), registry_artifacts (registry == module, SHA-512 pin).
         run: cargo test --locked --test wasm_abi --test op_differential --test registry_artifacts
 
       - name: Docs
@@ -117,22 +118,26 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --locked --no-deps
 
-      - name: Checksum (must equal the pin in registry/ARTIFACTS.sha256)
+      - name: Checksum (must equal the SHA-512 pin in registry/ARTIFACTS.sha256)
         run: |
           set -euo pipefail
-          cd target/wasm32-wasip1/wasm
+          reg="$GITHUB_WORKSPACE/affidavit-wasm/registry/ARTIFACTS.sha256"
+          cd "$GITHUB_WORKSPACE/target/wasm32-wasip1/wasm"
           cp affidavit_wasm.wasm affidavit.wasm
-          sha256sum affidavit.wasm | tee affidavit.wasm.sha256
-          pinned="$(awk '$1=="wasm" && length($2)==64 {print $2}' ../../../registry/ARTIFACTS.sha256)"
-          test -z "$pinned" || test "$pinned" = "$(cut -d' ' -f1 affidavit.wasm.sha256)"
+          sha512sum affidavit.wasm | tee affidavit.wasm.sha512
+          # A SHA-512 pin is 128 hex chars. A missing pin line is a hard failure: an
+          # unpinned or placeholder artifact must never ride a green lane.
+          pinned="$(awk '$1=="wasm" && length($2)==128 {print $2}' "$reg")"
+          test -n "$pinned"
+          test "$pinned" = "$(cut -d' ' -f1 affidavit.wasm.sha512)"
 
       - name: Upload WASI module
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: affidavit-wasm
           path: |
-            affidavit-wasm/target/wasm32-wasip1/wasm/affidavit.wasm
-            affidavit-wasm/target/wasm32-wasip1/wasm/affidavit.wasm.sha256
+            target/wasm32-wasip1/wasm/affidavit.wasm
+            target/wasm32-wasip1/wasm/affidavit.wasm.sha512
 
   attach:
     # Least privilege: only this job can write to the release, and it only runs
@@ -160,7 +165,7 @@ jobs:
           set -euo pipefail
           # The artifact keeps the workspace-relative layout; locate the files.
           wasm="$(find dist -name affidavit.wasm | head -n1)"
-          sum="$(find dist -name affidavit.wasm.sha256 | head -n1)"
+          sum="$(find dist -name affidavit.wasm.sha512 | head -n1)"
           test -n "$wasm" && test -n "$sum"
           gh release upload "${{ github.event.release.tag_name }}" "$wasm" "$sum" \
             --clobber --repo "$GITHUB_REPOSITORY"

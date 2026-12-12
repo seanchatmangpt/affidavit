@@ -74,7 +74,7 @@ pub mod exit_codes {
 #[repr(u16)]
 pub enum ErrorCode {
     // Chain / receipt errors: 1000–1099 ---------------------------------
-    /// The recomputed rolling BLAKE3 chain hash does not match the stored value.
+    /// The recomputed rolling SHA-512 chain hash does not match the stored value.
     ChainHashMismatch = 1001,
     /// The genesis (first-event) hash does not match expectations.
     GenesisHashMismatch = 1002,
@@ -82,7 +82,7 @@ pub enum ErrorCode {
     SeqGap = 1003,
     /// Two or more events carry the same `event_id`.
     DuplicateEventId = 1004,
-    /// An event's `payload_commitment` is not a valid BLAKE3 hex digest.
+    /// An event's `payload_commitment` is not a valid SHA-512 hex digest.
     InvalidCommitment = 1005,
     /// The receipt was modified after sealing (structural tampering detected).
     TamperedReceipt = 1006,
@@ -156,9 +156,65 @@ pub enum ErrorCode {
     ///
     /// Maps [`clap_noun_verb::NounVerbError::Generic`].
     CliGenericError = 1509,
+
+    // Trust-plane CLI errors: 1600–1699 -----------------------------------
+    /// A core layout/crypto refusal (see `affidavit_core::refuse::Refusal`).
+    TrustRefusal = 1600,
+    /// A signature failed verification.
+    TrustSignatureInvalid = 1601,
+    /// A key or key-id is malformed or not admitted.
+    TrustKeyInvalid = 1602,
+    /// Bad arguments to a trust-plane verb.
+    TrustUsage = 1603,
+    /// Trust-plane I/O failure (key, receipt, or lease file).
+    TrustIo = 1604,
+    /// Unexpected internal failure in a trust-plane verb.
+    TrustInternal = 1605,
+    /// A trust-plane budget or SLA threshold was exceeded.
+    TrustBudgetBreach = 1606,
 }
 
 impl ErrorCode {
+    /// Resolve a stable numeric code back to its [`ErrorCode`], if known.
+    pub fn from_code(code: u16) -> Option<ErrorCode> {
+        Some(match code {
+            1001 => ErrorCode::ChainHashMismatch,
+            1002 => ErrorCode::GenesisHashMismatch,
+            1003 => ErrorCode::SeqGap,
+            1004 => ErrorCode::DuplicateEventId,
+            1005 => ErrorCode::InvalidCommitment,
+            1006 => ErrorCode::TamperedReceipt,
+            1100 => ErrorCode::UnknownFormatVersion,
+            1101 => ErrorCode::MalformedReceipt,
+            1102 => ErrorCode::MissingEventType,
+            1200 => ErrorCode::UnknownProfile,
+            1201 => ErrorCode::ProfileViolation,
+            1300 => ErrorCode::ReceiptNotFound,
+            1301 => ErrorCode::ReceiptUnreadable,
+            1302 => ErrorCode::WorkingDirMissing,
+            1400 => ErrorCode::InvalidObjectId,
+            1401 => ErrorCode::InvalidEventType,
+            1500 => ErrorCode::CliCommandNotFound,
+            1501 => ErrorCode::CliVerbNotFound,
+            1502 => ErrorCode::CliArgumentError,
+            1503 => ErrorCode::CliInvalidStructure,
+            1504 => ErrorCode::CliExecutionError,
+            1505 => ErrorCode::CliPluginError,
+            1506 => ErrorCode::CliValidationFailed,
+            1507 => ErrorCode::CliMiddlewareError,
+            1508 => ErrorCode::CliTelemetryError,
+            1509 => ErrorCode::CliGenericError,
+            1600 => ErrorCode::TrustRefusal,
+            1601 => ErrorCode::TrustSignatureInvalid,
+            1602 => ErrorCode::TrustKeyInvalid,
+            1603 => ErrorCode::TrustUsage,
+            1604 => ErrorCode::TrustIo,
+            1605 => ErrorCode::TrustInternal,
+            1606 => ErrorCode::TrustBudgetBreach,
+            _ => return None,
+        })
+    }
+
     /// The stable numeric code for this error.
     ///
     /// # Examples
@@ -221,6 +277,15 @@ impl ErrorCode {
             | ErrorCode::CliMiddlewareError
             | ErrorCode::CliTelemetryError
             | ErrorCode::CliGenericError => (self.code() as i32) % 256,
+
+            // Trust-plane errors map onto the stable catalog (0,2,3,4,5,6).
+            ErrorCode::TrustRefusal
+            | ErrorCode::TrustSignatureInvalid
+            | ErrorCode::TrustKeyInvalid => exit_codes::REJECT,
+            ErrorCode::TrustUsage => exit_codes::USAGE_ERROR,
+            ErrorCode::TrustIo => exit_codes::IO_ERROR,
+            ErrorCode::TrustInternal => exit_codes::INTERNAL,
+            ErrorCode::TrustBudgetBreach => exit_codes::SLA_BREACH,
         }
     }
 
@@ -256,6 +321,13 @@ impl ErrorCode {
             ErrorCode::CliMiddlewareError => "CLI middleware error",
             ErrorCode::CliTelemetryError => "CLI telemetry error",
             ErrorCode::CliGenericError => "CLI framework error",
+            ErrorCode::TrustRefusal => "trust-plane refusal",
+            ErrorCode::TrustSignatureInvalid => "signature verification failed",
+            ErrorCode::TrustKeyInvalid => "key or key id invalid",
+            ErrorCode::TrustUsage => "trust-plane usage error",
+            ErrorCode::TrustIo => "trust-plane I/O failure",
+            ErrorCode::TrustInternal => "trust-plane internal error",
+            ErrorCode::TrustBudgetBreach => "trust-plane budget exceeded",
         }
     }
 
@@ -279,7 +351,7 @@ impl ErrorCode {
                  check for accidental double-emit in your pipeline",
             ),
             ErrorCode::InvalidCommitment => {
-                Some("commitments must be 64-character lowercase hex BLAKE3 digests")
+                Some("commitments must be 128-character lowercase hex SHA-512 digests")
             }
             ErrorCode::UnknownFormatVersion => {
                 Some("this version of affidavit supports `format_version = \"core/v1\"` only")
@@ -327,6 +399,13 @@ impl ErrorCode {
             ErrorCode::CliMiddlewareError => None,
             ErrorCode::CliTelemetryError => None,
             ErrorCode::CliGenericError => None,
+            ErrorCode::TrustRefusal
+            | ErrorCode::TrustSignatureInvalid
+            | ErrorCode::TrustKeyInvalid
+            | ErrorCode::TrustUsage
+            | ErrorCode::TrustIo
+            | ErrorCode::TrustInternal
+            | ErrorCode::TrustBudgetBreach => None,
         }
     }
 }
@@ -611,6 +690,27 @@ impl Diag {
         }
         d
     }
+
+    /// The process-exit code for this diagnostic (stable catalog values);
+    /// unknown codes exit with [`exit_codes::INTERNAL`].
+    pub fn exit_code(&self) -> i32 {
+        match ErrorCode::from_code(self.code) {
+            Some(c) => c.exit_code(),
+            None => exit_codes::INTERNAL,
+        }
+    }
+}
+
+impl From<affidavit_core::refuse::Refusal> for Diag {
+    /// A core refusal becomes a [`ErrorCode::TrustRefusal`] diagnostic whose
+    /// message carries the refusal code in hex; it exits with
+    /// [`exit_codes::REJECT`].
+    fn from(r: affidavit_core::refuse::Refusal) -> Self {
+        Diag::new(
+            ErrorCode::TrustRefusal,
+            format!("refused {:#06X} {}", r.code(), r.name()),
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -745,6 +845,29 @@ mod tests {
         assert_eq!(ErrorCode::CliCommandNotFound.exit_code(), 220);
         assert_eq!(ErrorCode::CliVerbNotFound.exit_code(), 221);
         assert_eq!(ErrorCode::CliArgumentError.exit_code(), 222);
+    }
+
+    #[test]
+    fn trust_band_maps_onto_stable_exit_codes() {
+        assert_eq!(ErrorCode::TrustRefusal.code(), 1600);
+        assert_eq!(ErrorCode::TrustBudgetBreach.code(), 1606);
+        assert_eq!(ErrorCode::TrustRefusal.exit_code(), exit_codes::REJECT);
+        assert_eq!(ErrorCode::TrustUsage.exit_code(), exit_codes::USAGE_ERROR);
+        assert_eq!(ErrorCode::TrustIo.exit_code(), exit_codes::IO_ERROR);
+        assert_eq!(ErrorCode::TrustInternal.exit_code(), exit_codes::INTERNAL);
+        assert_eq!(
+            ErrorCode::TrustBudgetBreach.exit_code(),
+            exit_codes::SLA_BREACH
+        );
+    }
+
+    #[test]
+    fn refusal_converts_to_reject_diag_with_hex_code() {
+        let r = affidavit_core::refuse::Refusal::BadSignature;
+        let d = Diag::from(r);
+        assert_eq!(d.code, 1600);
+        assert_eq!(d.exit_code(), exit_codes::REJECT);
+        assert!(d.message.contains("0xE517"), "{}", d.message);
     }
 
     #[test]

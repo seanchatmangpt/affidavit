@@ -8,7 +8,7 @@
 //! directories, or reads the wall clock. The self-tests derive their fixed
 //! seeds and messages from the graph-declared doctor domain
 //! (ctp:doctor-v1 ctp:checkDomain) through the canonical module's
-//! domain-separated BLAKE3 ([`crate::crypto_trust_canonical::digest`]), so
+//! domain-separated SHA-512 ([`crate::crypto_trust_canonical::digest`]), so
 //! doctor evidence is invalid in any other domain and the crypto-trust
 //! feature's liveness is re-proven on every `affi doctor` run.
 //!
@@ -22,24 +22,27 @@
 //! - envelope-law spot check — a fixed envelope judged by
 //!   [`crate::crypto_trust_envelope::SignatureEnvelope::window_live`] at
 //!   injected instants only (expired/not-yet boundaries are inclusive);
-//! - ML-DSA-65 self-test — deterministic seed + explicit randomizer →
+//! - ML-DSA-87 self-test — deterministic seed, deterministic signing →
 //!   sign → verify round-trip, with a foreign-message witness that must
 //!   NOT verify.
+//!
+//! Registration: the crate is `forbid(unsafe_code)`, so there is no linker-section
+//! registry; the four checks are exposed as the plain static
+//! [`CRYPTO_DOCTOR_CHECKS`] for `crate::doctor_check::DOCTOR_CHECKS` to splice.
 //!
 //! House law: refusal-as-value. Typed refusals surface verbatim in the
 //! [`Finding`] message; nothing here panics, coerces, or fakes.
 
-// linkme uses #[link_section] internally (required for distributed_slice).
-#![allow(unsafe_code)]
-
 use crate::crypto_trust_envelope::{EnvelopeError, SignatureEnvelope};
 use crate::crypto_trust_es256::{verify_es256, Es256SigningKey};
 use crate::crypto_trust_keys::{AlgorithmId, CryptoProfile, KeyId};
-use crate::crypto_trust_pqc::{ml_dsa65_from_seed, ml_dsa65_sign, ml_dsa65_verify};
 use crate::crypto_trust_store::{FileKeyStore, StoreError, STORE_FILE};
-use crate::doctor_check::{DoctorCheck, Finding, DOCTOR_CHECKS};
-use linkme::distributed_slice;
+use crate::doctor_check::{DoctorCheck, Finding};
+use affidavit_core::{mldsa87_keygen, mldsa87_sign, mldsa87_verify, Refusal, SignMode};
 use std::path::Path;
+
+/// Context string binding the doctor's ML-DSA-87 self-test signatures.
+const DOCTOR_PQC_CONTEXT: &[u8] = b"affidavit/doctor/v26.12.8";
 
 /// Doctor self-test domain (ctp:doctor-v1 ctp:checkDomain): every fixed
 /// self-test seed and message below is
@@ -56,14 +59,25 @@ pub const ES256_SELFTEST_CHECK_ID: &str = "crypto-es256-selftest";
 /// Check id of the envelope-law spot check.
 pub const ENVELOPE_LAW_CHECK_ID: &str = "crypto-envelope-law";
 
-/// Check id of the ML-DSA-65 self-test.
+/// Check id of the ML-DSA-87 self-test.
 pub const PQC_SELFTEST_CHECK_ID: &str = "crypto-pqc-selftest";
 
-/// Derives a fixed, domain-separated doctor fixture seed or message from a
+/// Derives a fixed, domain-separated doctor fixture (64-byte SHA-512) from a
 /// purpose tag. Deterministic across processes and runs — the doctor's
 /// evidence is a function of the graph, never of the environment.
-fn doctor_fixture(purpose: &str) -> [u8; 32] {
+fn doctor_fixture64(purpose: &str) -> [u8; 64] {
     crate::crypto_trust_canonical::digest(DOCTOR_CHECK_DOMAIN, &[purpose.as_bytes()])
+}
+
+/// The leading 32 bytes of [`doctor_fixture64`]: a fixed 32-byte seed or
+/// message (P-256 scalar seed, ML-DSA-87 seed, envelope subject digest).
+fn doctor_fixture(purpose: &str) -> [u8; 32] {
+    let full = doctor_fixture64(purpose);
+    let mut out = [0u8; 32];
+    for (dst, src) in out.iter_mut().zip(full.iter()) {
+        *dst = *src;
+    }
+    out
 }
 
 // ---------------------------------------------------------------------------
@@ -130,9 +144,6 @@ impl DoctorCheck for StoreIntegrityCheck {
     }
 }
 
-#[distributed_slice(DOCTOR_CHECKS)]
-static _STORE_INTEGRITY_CHECK: &dyn DoctorCheck = &StoreIntegrityCheck;
-
 // ---------------------------------------------------------------------------
 // (b) ES256 self-test
 // ---------------------------------------------------------------------------
@@ -183,9 +194,6 @@ impl DoctorCheck for Es256SelftestCheck {
     }
 }
 
-#[distributed_slice(DOCTOR_CHECKS)]
-static _ES256_SELFTEST_CHECK: &dyn DoctorCheck = &Es256SelftestCheck;
-
 // ---------------------------------------------------------------------------
 // (c) Envelope-law spot check
 // ---------------------------------------------------------------------------
@@ -205,7 +213,7 @@ fn fixed_envelope() -> SignatureEnvelope {
         nonce: [0x5D; 16],
         not_before: 1_000,
         expires_at: 2_000,
-        subject_digest: doctor_fixture("envelope-subject"),
+        subject_digest: doctor_fixture("envelope-subject").to_vec(),
         audience: "affidavit.cli".to_string(),
     }
 }
@@ -267,64 +275,61 @@ impl DoctorCheck for EnvelopeLawCheck {
     }
 }
 
-#[distributed_slice(DOCTOR_CHECKS)]
-static _ENVELOPE_LAW_CHECK: &dyn DoctorCheck = &EnvelopeLawCheck;
-
 // ---------------------------------------------------------------------------
-// (d) ML-DSA-65 self-test
+// (d) ML-DSA-87 self-test
 // ---------------------------------------------------------------------------
 
-/// ML-DSA-65 self-test finding: derives the fixed key pair from the doctor
-/// domain, signs a fixed message under a fixed explicit randomizer
-/// (reproducible per FIPS 204 ML-DSA.Sign_internal), verifies the round-trip,
-/// and witnesses that a foreign message does NOT verify.
+/// ML-DSA-87 self-test finding: derives the fixed key pair from the doctor
+/// domain, signs a fixed message deterministically (FIPS 204 deterministic
+/// mode), verifies the round-trip, and witnesses that a foreign message does
+/// NOT verify.
 pub fn pqc_selftest_finding() -> Finding {
-    let seed = doctor_fixture("ml-dsa-65-seed");
-    let msg = doctor_fixture("ml-dsa-65-message");
-    let rnd = doctor_fixture("ml-dsa-65-rnd");
-    let key = ml_dsa65_from_seed(&seed);
-    match ml_dsa65_sign(&seed, &msg, &rnd) {
-        Ok(sig) => {
-            // Round-trip: the exact (message, signature) pair must verify.
-            match ml_dsa65_verify(&key.public, &msg, &sig) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return Finding::fail(
-                        PQC_SELFTEST_CHECK_ID,
-                        "ML-DSA-65 self-test: a well-formed signature did NOT verify — the post-quantum profile is broken",
-                        "The crypto-trust feature is compromised or miscompiled; do not trust plane signatures until resolved",
-                    )
-                }
-                Err(e) => {
-                    return Finding::fail(
-                        PQC_SELFTEST_CHECK_ID,
-                        format!("ML-DSA-65 self-test round-trip refused: {e}"),
-                        "The crypto-trust feature is compromised or miscompiled; do not trust plane signatures until resolved",
-                    )
-                }
-            }
-            // Foreign-message witness: verification must bind the message.
-            match ml_dsa65_verify(&key.public, &doctor_fixture("foreign-message"), &sig) {
-                Ok(false) => Finding::ok(
-                    PQC_SELFTEST_CHECK_ID,
-                    "ML-DSA-65 sign→verify round-trip passed and a foreign message is refused (deterministic seed + explicit rnd) — post-quantum profile live",
-                ),
-                Ok(true) => Finding::fail(
-                    PQC_SELFTEST_CHECK_ID,
-                    "ML-DSA-65 self-test: foreign-message verify returned true, expected false — verification does not bind the message",
-                    "The post-quantum profile is broken; do not trust plane signatures until resolved",
-                ),
-                Err(e) => Finding::fail(
-                    PQC_SELFTEST_CHECK_ID,
-                    format!("ML-DSA-65 self-test foreign-message verify refused: {e}"),
-                    "The crypto-trust feature is compromised or miscompiled; do not trust plane signatures until resolved",
-                ),
-            }
+    const BROKEN: &str =
+        "The crypto-trust feature is compromised or miscompiled; do not trust plane signatures until resolved";
+    let seed = doctor_fixture("ml-dsa-87-seed");
+    let msg = doctor_fixture("ml-dsa-87-message");
+    let (sk, pk) = mldsa87_keygen(&seed);
+    let sig = match mldsa87_sign(&sk, &msg, DOCTOR_PQC_CONTEXT, SignMode::Deterministic) {
+        Ok(sig) => sig,
+        Err(e) => {
+            return Finding::fail(
+                PQC_SELFTEST_CHECK_ID,
+                format!("ML-DSA-87 self-test signing refused: {} ({:#06x})", e.name(), e.code()),
+                "Deterministic ML-DSA-87 signing must succeed for a valid 32-byte seed; a refusal means the profile is broken",
+            )
         }
+    };
+    // Round-trip: the exact (message, signature) pair must verify.
+    if let Err(e) = mldsa87_verify(&pk, &msg, DOCTOR_PQC_CONTEXT, &sig) {
+        return Finding::fail(
+            PQC_SELFTEST_CHECK_ID,
+            format!(
+                "ML-DSA-87 self-test: a well-formed signature did NOT verify ({} {:#06x}) — the post-quantum profile is broken",
+                e.name(),
+                e.code()
+            ),
+            BROKEN,
+        );
+    }
+    // Foreign-message witness: verification must bind the message.
+    match mldsa87_verify(&pk, &doctor_fixture("foreign-message"), DOCTOR_PQC_CONTEXT, &sig) {
+        Err(Refusal::BadSignature) => Finding::ok(
+            PQC_SELFTEST_CHECK_ID,
+            "ML-DSA-87 sign→verify round-trip passed and a foreign message is refused (deterministic seed + deterministic signing) — post-quantum profile live",
+        ),
+        Ok(()) => Finding::fail(
+            PQC_SELFTEST_CHECK_ID,
+            "ML-DSA-87 self-test: foreign-message verify succeeded, expected refusal — verification does not bind the message",
+            "The post-quantum profile is broken; do not trust plane signatures until resolved",
+        ),
         Err(e) => Finding::fail(
             PQC_SELFTEST_CHECK_ID,
-            format!("ML-DSA-65 self-test signing refused: {e}"),
-            "Deterministic ML-DSA-65 signing must succeed for a valid 32-byte seed; a refusal means the profile is broken",
+            format!(
+                "ML-DSA-87 self-test foreign-message verify refused with an unexpected refusal: {} {:#06x}",
+                e.name(),
+                e.code()
+            ),
+            BROKEN,
         ),
     }
 }
@@ -340,8 +345,14 @@ impl DoctorCheck for PqcSelftestCheck {
     }
 }
 
-#[distributed_slice(DOCTOR_CHECKS)]
-static _PQC_SELFTEST_CHECK: &dyn DoctorCheck = &PqcSelftestCheck;
+/// The four crypto-plane checks as a plain static slice (law order (a)-(d)); the
+/// `affi doctor` registry splices this in without any linker-section collection.
+pub static CRYPTO_DOCTOR_CHECKS: &[&dyn DoctorCheck] = &[
+    &StoreIntegrityCheck,
+    &Es256SelftestCheck,
+    &EnvelopeLawCheck,
+    &PqcSelftestCheck,
+];
 
 // ---------------------------------------------------------------------------
 // Subset runner
@@ -386,8 +397,8 @@ mod tests {
     }
 
     #[test]
-    fn crypto_checks_are_registered_in_doctor_slice() {
-        let registered: Vec<&str> = DOCTOR_CHECKS.iter().map(|c| c.id()).collect();
+    fn crypto_checks_are_listed_in_the_crypto_slice() {
+        let registered: Vec<&str> = CRYPTO_DOCTOR_CHECKS.iter().map(|c| c.id()).collect();
         for id in [
             STORE_INTEGRITY_CHECK_ID,
             ES256_SELFTEST_CHECK_ID,

@@ -1,11 +1,9 @@
-cargo-features = ["trim-paths"]
-
 [package]
 name = "affidavit-wasm"
-version = "26.10.17"
+version = "26.12.8"
 edition = "2021"
-rust-version = "1.78"
-description = "affidavit as a WebAssembly module: verify, assemble and mine receipt chains through a JSON-over-linear-memory ABI, byte-compatible with `affi`"
+rust-version = "1.88"
+description = "affidavit as a WebAssembly module: verify, assemble and seal receipts through a JSON-over-linear-memory ABI plus numeric PQC^2 ops"
 license = "MIT OR Apache-2.0"
 authors = ["Sean Chatman <xpointsh@gmail.com>"]
 repository = "https://github.com/seanchatmangpt/affidavit"
@@ -16,64 +14,34 @@ publish = false
 # cdylib is the deployable .wasm; rlib lets the safe ABI be unit-tested natively.
 crate-type = ["cdylib", "rlib"]
 
+# Workspace lint gates, restated: `workspace = true` would also inherit
+# unsafe_code = "deny", which the ABI/FFI surface (ffi.rs) cannot satisfy, so the
+# unsafe allowance is explicit and the clippy denies are inherited verbatim.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+
+[features]
+default = ["profile-cnsa2-nss"]
+profile-cnsa2-nss = ["affidavit-core/profile-cnsa2-nss"]
+profile-eu-nato-hybrid = ["affidavit-core/profile-eu-nato-hybrid"]
+
 [dependencies]
-# Process-mining primitives (DFG, footprint, token replay, log statistics).
-# Used as a library: the wasm module re-implements none of them.
-affidavit-core = { path = "../affidavit-core" }
-# `pure` = portable Rust only, no C/asm, so native and wasm32 agree bit-for-bit.
-blake3 = { version = "1", features = ["pure"] }
-serde = { version = "1", features = ["derive"] }
+affidavit-core = { path = "../affidavit-core", default-features = false }
+serde = { workspace = true, features = ["derive"] }
 # NOTE: do NOT enable serde_json's `preserve_order` feature. Canonical JSON
 # relies on `Map` being a BTreeMap (sorted keys); `receipt::tests` guards this.
-serde_json = "1"
-# Advanced witness verification ops (verifier-side): RFC 8785 canonical
-# bytes, sparse Merkle tree proof folding, bulletproofs range checks.
-serde_jcs = "0.1"
-monotree = "0.2"
-bulletproofs = "4"
-curve25519-dalek-ng = "4.1"
-merlin = "3"
-# Signature adjudication for `verify_signature` (verifier-side, pure Rust —
-# the same stacks the root crate's AG1 lanes use, so native and wasm32 agree).
-# ES256: P-256 ECDSA, DER, low-s. ES256K: secp256k1 ECDSA, fixed 64-byte, low-s.
-# Ed25519: raw 32-byte key, 64-byte signature.
-p256 = { version = "0.13", default-features = false, features = ["ecdsa", "alloc", "arithmetic"] }
-k256 = { version = "0.14", default-features = false, features = ["ecdsa", "alloc", "arithmetic"] }
-ed25519-dalek = { version = "2.1", default-features = false, features = ["alloc", "rand_core"] }
-# Force clear_on_drop's no_cc feature through the graph: its default C build
-# script cannot compile for wasm32-wasip1 (feature unification, no API change).
-clear_on_drop = { version = "0.2", features = ["no_cc"] }
+serde_json = { workspace = true }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 wasmi = "1"
 wasmi_wasi = "1"
-sha2 = "0.10"
-# Real FIPS 204 key generation/signing for the PQC ABI courts (host-side).
-ml-dsa = { version = "0.1.1", default-features = false }
-# Real FIPS 205 (SLH-DSA-SHA2-128s) key generation/signing for the PQC ABI
-# courts; same pin as affidavit-core.
-slh-dsa = "0.2.0-rc.5"
+sha2 = { workspace = true }
 
-[profile.wasm]
-inherits = "release"
-opt-level = "s"
-lto = true
-codegen-units = 1
-strip = true
-# Embedded source paths are checkout-independent so the pinned artifact hash
-# (registry/ARTIFACTS.sha256) is reproducible across machines.
-trim-paths = "all"
-panic = "abort"
-
-[profile.dev.package.wasmi]
-opt-level = 3
-[profile.dev.package.wasmi_core]
-opt-level = 3
-[profile.dev.package.wasmi_ir]
-opt-level = 3
-[profile.dev.package.wasmi_collections]
-opt-level = 3
-
-# Standalone workspace root, exactly like ../affidavit-core: this crate builds
-# and tests on its own and never inherits the root crate's [patch] fences.
-[workspace]
+# Profiles (including `[profile.wasm]`: opt-level "s", lto, codegen-units 1, strip, panic
+# "abort", trim-paths) live in the workspace root Cargo.toml; member profiles are ignored.

@@ -1,0 +1,66 @@
+DRAFT - PENDING OWNER SIGN-OFF (decision D8, affidavit v26.12.8)
+This text is not in force until the copyright owner signs off. Until then the
+repository remains available under the license stated in Cargo.toml.
+
+SPDX-License-Identifier: LicenseRef-P28-SIL-3.0-Universal
+
+P28 Sovereign Integrity License 3.0 (Universal) - Dual-Rail Core Wafer License
+
+Copyright (c) 2026 Sean Chatman. All rights reserved except as granted below.
+
+1. Definitions
+   "Wafer" means a versioned, self-contained module of the Software that
+   exposes a stable ABI (including the dual-rail core: classical-free,
+   post-quantum signature rail plus post-quantum key-establishment rail).
+   "Software" means affidavit, affidavit-core, affidavit-wasm,
+   affidavit-gatekeeper-wasm, and associated ontologies, schemas and
+   documentation in this repository.
+   "Licensee" means any person exercising rights under this license.
+   "Background IP" means material the Licensee owned or developed
+   independently of the Software.
+
+2. Grant
+   Subject to this license, the Licensor grants the Licensee a worldwide,
+   non-exclusive, royalty-free, irrevocable (except under Section 8) license
+   to use, reproduce, modify, and distribute the Software in source and
+   binary form, including embedding Wafers in the Licensee's products.
+
+3. Conditions
+   a. Retain this license text, copyright notice and the SPDX identifier in
+      all copies and substantial portions.
+   b. Modified Wafers must not present themselves as the original Wafer ID or
+      emit receipts carrying the original Wafer identity.
+   c. Receipts, signatures and digests produced by the Software must not be
+      altered to misrepresent their verification outcome.
+   d. Cryptographic algorithms in the Software are external implementations;
+      the Licensee must not substitute weaker algorithms while retaining the
+      Software's CNSA 2.0 conformance claims.
+
+4. Clean-Room Boundary
+   Each party retains its Background IP. Nothing in this license transfers
+   Background IP in either direction. See docs/DFARS_BOUNDARY.md.
+
+5. Patents
+   The Licensor grants a patent license limited to claims necessarily
+   infringed by the Software as contributed. This license terminates for a
+   Licensee who initiates patent litigation alleging the Software infringes.
+
+6. Export and Regulatory
+   The Licensee is responsible for compliance with applicable export-control
+   and procurement regulations for its use and distribution of the Software.
+
+7. Disclaimer of Warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+   NONINFRINGEMENT. The Software certifies receipts against a format
+   standard; it does not decide whether any work is honest or compliant.
+
+8. Limitation of Liability and Termination
+   IN NO EVENT SHALL THE LICENSOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY ARISING FROM THE SOFTWARE OR ITS USE. This license terminates
+   automatically upon material breach of Section 3 that is not cured within
+   30 days of notice.
+
+9. General
+   This license is the entire agreement concerning the Software. If a
+   provision is unenforceable, the remainder stays in effect.

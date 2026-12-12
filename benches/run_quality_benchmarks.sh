@@ -198,7 +198,7 @@ Red flags (if exceeded):
   • Rule detection > 2ms: Check rolling window size or rule complexity
   • Correlation > 20ms: HashMap contention or bad scaling
   • OCEL gen > 10ms per event: Validate admission gate overhead
-  • Chain > 100ms: Rolling hash computation, check BLAKE3 perf
+  • Chain > 100ms: Rolling hash computation, check SHA-512 perf
   • Object analysis > 100ms: Sorting or allocation issue
 
 EOF
@@ -244,7 +244,7 @@ Next Steps:
   3. Profile hotspots:
      - Rule detection: Check admission gate overhead
      - Correlation: Profile HashMap access patterns
-     - OCEL: Measure BLAKE3 commitment cost
+     - OCEL: Measure SHA-512 commitment cost
 
   4. Scaling analysis:
      - Plot latency vs. data size (should be ~linear)

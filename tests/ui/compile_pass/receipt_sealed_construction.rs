@@ -5,7 +5,7 @@
 
 use affidavit::chain::ChainAssembler;
 use affidavit::ocel::SeqCounter;
-use affidavit::types::{Blake3Hash, ObjectRef, OperationEvent};
+use affidavit::types::{ObjectRef, OperationEvent, Sha512Hash};
 
 fn main() {
     // Correct: use ChainAssembler (the sealed seam)
@@ -20,7 +20,7 @@ fn main() {
             obj_type: "artifact".to_string(),
             qualifier: None,
         }],
-        payload_commitment: Blake3Hash::from_bytes(b"test payload"),
+        payload_commitment: Sha512Hash::from_bytes(b"test payload"),
     };
 
     assembler.append(event).expect("append");

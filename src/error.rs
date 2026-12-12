@@ -239,7 +239,7 @@ pub enum AffidavitError {
     #[error("Working receipt error: {0}")]
     WorkingReceipt(String),
 
-    /// Failures in BLAKE3 content-addressing or chain hashing.
+    /// Failures in SHA-512 content-addressing or chain hashing.
     #[error("Content addressing error: {0}")]
     ContentAddressing(String),
 

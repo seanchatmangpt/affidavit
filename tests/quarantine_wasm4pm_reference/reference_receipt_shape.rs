@@ -10,8 +10,8 @@ use wasm4pm_compat::receipt::{Digest, ReceiptEnvelope, ReplayHint};
 
 #[test]
 fn digest_and_replay_hint_carry_their_strings() {
-    let d = Digest::new("blake3:abc");
-    assert_eq!(d.0, "blake3:abc");
+    let d = Digest::new("sha512:abc");
+    assert_eq!(d.0, "sha512:abc");
     let h = ReplayHint::new("run-7@step-3");
     assert_eq!(h.0, "run-7@step-3");
 }

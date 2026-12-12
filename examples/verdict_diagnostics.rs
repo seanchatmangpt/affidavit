@@ -18,7 +18,7 @@
 use affidavit::chain::{recompute_chain, FORMAT_VERSION};
 use affidavit::lsp::{verdict_to_diagnostics, DIAGNOSTIC_SOURCE};
 use affidavit::ocel::object_ref;
-use affidavit::types::{Blake3Hash, CheckOutcome, OperationEvent, ProfileId, Receipt, Verdict};
+use affidavit::types::{CheckOutcome, OperationEvent, ProfileId, Receipt, Sha512Hash, Verdict};
 use lsp_max::lsp_types::DiagnosticSeverity;
 
 fn main() {
@@ -28,7 +28,7 @@ fn main() {
         seq: 5, // continuity violation
         event_type: "create".to_string(),
         objects: vec![object_ref("o", "artifact")],
-        payload_commitment: Blake3Hash::from_bytes(b"x"),
+        payload_commitment: Sha512Hash::from_bytes(b"x"),
     };
     let chain_hash = recompute_chain(std::slice::from_ref(&forged_event)).expect("chain");
     let forged: Receipt = serde_json::from_value(serde_json::json!({

@@ -12,7 +12,7 @@
 //! exact required proof surface remains satisfied.
 
 use crate::standing::{Standing, StandingReceipt, SubjectIdentity};
-use crate::types::{AdmittedReceipt, Blake3Hash};
+use crate::types::{AdmittedReceipt, Sha512Hash};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -106,13 +106,13 @@ pub struct EcosystemObservation {
     /// Exact identity of the federation subject.
     pub subject: SubjectIdentity,
     /// Commitment to the admitted observation set O* for this composition.
-    pub observation_commitment: Blake3Hash,
+    pub observation_commitment: Sha512Hash,
     /// Explicit role/quorum crown criteria.
     pub requirements: Vec<RoleRequirement>,
     /// Exact sealed standing receipts to compose.
     pub members: Vec<EcosystemMember>,
     /// Optional predecessor for receipt-DAG lineage.
-    pub previous_receipt: Option<Blake3Hash>,
+    pub previous_receipt: Option<Sha512Hash>,
 }
 
 /// Sealed cross-repository evidence federation receipt.
@@ -128,9 +128,9 @@ pub struct EcosystemReceipt {
     /// Exact federation subject.
     pub subject: SubjectIdentity,
     /// O* commitment.
-    pub observation_commitment: Blake3Hash,
+    pub observation_commitment: Sha512Hash,
     /// Hash of the already-admitted source Affidavit receipt.
-    pub admitted_receipt_hash: Blake3Hash,
+    pub admitted_receipt_hash: Sha512Hash,
     /// Canonically ordered role requirements.
     pub requirements: Vec<RoleRequirement>,
     /// Canonically ordered member standing receipts.
@@ -140,9 +140,9 @@ pub struct EcosystemReceipt {
     /// Derived federation standing.
     pub standing: Standing,
     /// Optional predecessor receipt.
-    pub previous_receipt: Option<Blake3Hash>,
-    /// Canonical BLAKE3 identity over every field above.
-    pub receipt_hash: Blake3Hash,
+    pub previous_receipt: Option<Sha512Hash>,
+    /// Canonical SHA-512 identity over every field above.
+    pub receipt_hash: Sha512Hash,
     #[serde(skip)]
     _seal: (),
 }
@@ -176,8 +176,8 @@ pub enum EcosystemRefusal {
     NonCanonicalOrder(&'static str),
     /// A required text field was empty.
     EmptyField(&'static str),
-    /// A BLAKE3 commitment was malformed.
-    MalformedBlake3(&'static str),
+    /// A SHA-512 commitment was malformed.
+    MalformedSha512(&'static str),
     /// Profile identity changed.
     WrongProfile,
     /// Claim ceiling was broadened/changed.
@@ -222,7 +222,7 @@ impl core::fmt::Display for EcosystemRefusal {
                 write!(f, "ecosystem_non_canonical_order: {field}")
             }
             Self::EmptyField(field) => write!(f, "empty_field: {field}"),
-            Self::MalformedBlake3(field) => write!(f, "malformed_blake3: {field}"),
+            Self::MalformedSha512(field) => write!(f, "malformed_sha512: {field}"),
             Self::WrongProfile => f.write_str("wrong_ecosystem_profile"),
             Self::WrongClaimCeiling => f.write_str("wrong_ecosystem_claim_ceiling"),
             Self::WrongAuthorityCeiling => f.write_str("wrong_ecosystem_authority_ceiling"),
@@ -242,13 +242,13 @@ struct EcosystemMaterial<'a> {
     claim_ceiling: &'a str,
     authority_ceiling: &'a str,
     subject: &'a SubjectIdentity,
-    observation_commitment: &'a Blake3Hash,
-    admitted_receipt_hash: &'a Blake3Hash,
+    observation_commitment: &'a Sha512Hash,
+    admitted_receipt_hash: &'a Sha512Hash,
     requirements: &'a [RoleRequirement],
     members: &'a [EcosystemMember],
     coverage: &'a [RoleCoverage],
     standing: Standing,
-    previous_receipt: &'a Option<Blake3Hash>,
+    previous_receipt: &'a Option<Sha512Hash>,
 }
 
 impl EcosystemReceipt {
@@ -375,21 +375,21 @@ fn validate_fixed_fields(
 
 fn validate_material(
     subject: &SubjectIdentity,
-    observation_commitment: &Blake3Hash,
-    admitted_receipt_hash: &Blake3Hash,
+    observation_commitment: &Sha512Hash,
+    admitted_receipt_hash: &Sha512Hash,
     requirements: &[RoleRequirement],
     members: &[EcosystemMember],
-    previous_receipt: &Option<Blake3Hash>,
+    previous_receipt: &Option<Sha512Hash>,
     require_canonical_order: bool,
 ) -> Result<(), EcosystemRefusal> {
     require_text("subject.subject", &subject.subject)?;
     require_text("subject.base", &subject.base)?;
     require_text("subject.tree", &subject.tree)?;
     require_text("subject.candidate", &subject.candidate)?;
-    require_blake3("observation_commitment", observation_commitment)?;
-    require_blake3("admitted_receipt_hash", admitted_receipt_hash)?;
+    require_sha512("observation_commitment", observation_commitment)?;
+    require_sha512("admitted_receipt_hash", admitted_receipt_hash)?;
     if let Some(previous) = previous_receipt {
-        require_blake3("previous_receipt", previous)?;
+        require_sha512("previous_receipt", previous)?;
     }
 
     if requirements.is_empty() {
@@ -411,6 +411,7 @@ fn validate_material(
     }
 
     let mut member_keys = BTreeSet::new();
+    let mut member_receipt_hashes = BTreeSet::new();
     for member in members {
         member
             .standing_receipt
@@ -419,6 +420,16 @@ fn validate_material(
                 subject: member.standing_receipt.subject.subject.clone(),
                 reason: error.to_string(),
             })?;
+        validate_member_authority(member, admitted_receipt_hash)?;
+        // One sealed receipt is one witness: it may not be re-labelled under
+        // several roles to satisfy several quorums.
+        if !member_receipt_hashes.insert(member.standing_receipt.receipt_hash.clone()) {
+            return Err(EcosystemRefusal::DuplicateMember {
+                role: member.role,
+                subject: member.standing_receipt.subject.subject.clone(),
+                candidate: member.standing_receipt.subject.candidate.clone(),
+            });
+        }
         let key = (
             member.role,
             member.standing_receipt.subject.subject.clone(),
@@ -434,6 +445,57 @@ fn validate_material(
     }
 
     Ok(())
+}
+
+use crate::standing::KNOWN_AUTHORITY_CONSTRAINTS;
+
+/// Capability, pinned label and constraint-name check shared by ecosystem
+/// members and DfCM observation receipts. Returns the refusal reason.
+pub(crate) fn standing_authority_refusal(receipt: &StandingReceipt) -> Option<&'static str> {
+    let authority = &receipt.authority;
+    if authority.capability != crate::federation::STANDING_CAPABILITY {
+        return Some("authority.capability is not the standing capability");
+    }
+    if authority.capability_digest != crate::federation::STANDING_CAPABILITY_DIGEST {
+        return Some("authority.capability_digest does not match the pin");
+    }
+    if authority.constraints.is_empty()
+        || !authority
+            .constraints
+            .iter()
+            .all(|c| KNOWN_AUTHORITY_CONSTRAINTS.contains(&c.as_str()))
+    {
+        return Some("authority.constraints contain an unknown name");
+    }
+    None
+}
+
+/// A member's authority binding must be the standing-certification capability
+/// with its pinned digest and only known constraint names. A self-minted
+/// standing receipt with a bogus capability or constraint set does not join.
+///
+/// A member must also be derived from the federation's own admitted source
+/// receipt (`admitted_receipt_hash`): a standing receipt minted against some
+/// other chain does not count toward this federation's quorum. The standing
+/// format is unsigned content addressing, so this binds membership to the
+/// admitted chain the caller supplied; it is not an authenticator.
+fn validate_member_authority(
+    member: &EcosystemMember,
+    admitted_receipt_hash: &Sha512Hash,
+) -> Result<(), EcosystemRefusal> {
+    let invalid = |reason: &str| EcosystemRefusal::MemberInvalid {
+        subject: member.standing_receipt.subject.subject.clone(),
+        reason: reason.to_string(),
+    };
+    if member.standing_receipt.admitted_receipt_hash != *admitted_receipt_hash {
+        return Err(invalid(
+            "member admitted_receipt_hash is not the federation admitted receipt",
+        ));
+    }
+    match standing_authority_refusal(&member.standing_receipt) {
+        Some(reason) => Err(invalid(reason)),
+        None => Ok(()),
+    }
 }
 
 fn require_sorted_requirements(requirements: &[RoleRequirement]) -> Result<(), EcosystemRefusal> {
@@ -544,14 +606,14 @@ fn compute_receipt_hash(
     claim_ceiling: &str,
     authority_ceiling: &str,
     subject: &SubjectIdentity,
-    observation_commitment: &Blake3Hash,
-    admitted_receipt_hash: &Blake3Hash,
+    observation_commitment: &Sha512Hash,
+    admitted_receipt_hash: &Sha512Hash,
     requirements: &[RoleRequirement],
     members: &[EcosystemMember],
     coverage: &[RoleCoverage],
     standing: Standing,
-    previous_receipt: &Option<Blake3Hash>,
-) -> Result<Blake3Hash, EcosystemRefusal> {
+    previous_receipt: &Option<Sha512Hash>,
+) -> Result<Sha512Hash, EcosystemRefusal> {
     let material = EcosystemMaterial {
         profile,
         claim_ceiling,
@@ -571,7 +633,7 @@ fn compute_receipt_hash(
     bytes.extend_from_slice(ECOSYSTEM_PROFILE.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&canonical);
-    Ok(Blake3Hash::from_bytes(&bytes))
+    Ok(Sha512Hash::from_bytes(&bytes))
 }
 
 fn require_text(field: &'static str, value: &str) -> Result<(), EcosystemRefusal> {
@@ -582,21 +644,21 @@ fn require_text(field: &'static str, value: &str) -> Result<(), EcosystemRefusal
     }
 }
 
-fn require_blake3(field: &'static str, value: &Blake3Hash) -> Result<(), EcosystemRefusal> {
+fn require_sha512(field: &'static str, value: &Sha512Hash) -> Result<(), EcosystemRefusal> {
     let hex = value.as_hex();
     // Lowercase only. `is_ascii_hexdigit` also accepts A-F, which would let
     // the same digest appear as two distinct strings and therefore hash to
     // two distinct receipt identities — a canonicalisation hole under ADR-5.
-    // Every digest this crate produces is lowercase (`blake3::Hash::to_hex`),
+    // Every digest this crate produces is lowercase (`sha512` hex encoding),
     // so this narrows admission to what is already canonical.
-    if hex.len() == 64
+    if hex.len() == 128
         && hex
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         Ok(())
     } else {
-        Err(EcosystemRefusal::MalformedBlake3(field))
+        Err(EcosystemRefusal::MalformedSha512(field))
     }
 }
 
@@ -613,14 +675,14 @@ impl<'de> Deserialize<'de> for EcosystemReceipt {
             claim_ceiling: String,
             authority_ceiling: String,
             subject: SubjectIdentity,
-            observation_commitment: Blake3Hash,
-            admitted_receipt_hash: Blake3Hash,
+            observation_commitment: Sha512Hash,
+            admitted_receipt_hash: Sha512Hash,
             requirements: Vec<RoleRequirement>,
             members: Vec<EcosystemMember>,
             coverage: Vec<RoleCoverage>,
             standing: Standing,
-            previous_receipt: Option<Blake3Hash>,
-            receipt_hash: Blake3Hash,
+            previous_receipt: Option<Sha512Hash>,
+            receipt_hash: Sha512Hash,
         }
 
         let raw = RawEcosystemReceipt::deserialize(deserializer)?;
@@ -673,7 +735,7 @@ mod tests {
     fn authority(subject: &str) -> AuthorityEnvelope<RustTypestateLaw> {
         let capability = Capability::<RustTypestateLaw>::new(
             "affidavit.certify-standing",
-            Digest::new("blake3:affidavit-standing-v2"),
+            Digest::new("sha512:affidavit-standing-v2"),
         );
         AuthorityEnvelope::new(
             capability,
@@ -702,25 +764,25 @@ mod tests {
                     tree: format!("tree-{subject}"),
                     candidate: format!("candidate-{subject}"),
                 },
-                observation_commitment: Blake3Hash::from_bytes(subject.as_bytes()),
+                observation_commitment: Sha512Hash::from_bytes(subject.as_bytes()),
                 standing,
                 execution: complete.then(|| ExecutionEvidence {
                     command: format!("execute {subject}"),
                     exit_code: 0,
-                    result_commitment: Blake3Hash::from_bytes(
+                    result_commitment: Sha512Hash::from_bytes(
                         format!("execution-{subject}").as_bytes(),
                     ),
                 }),
                 verification: complete.then(|| VerificationEvidence {
                     command: format!("verify {subject}"),
                     exit_code: 0,
-                    report_commitment: Blake3Hash::from_bytes(
+                    report_commitment: Sha512Hash::from_bytes(
                         format!("verification-{subject}").as_bytes(),
                     ),
                 }),
                 replay: complete.then(|| ReplayEvidence {
                     command: format!("replay {subject}"),
-                    environment_commitment: Blake3Hash::from_bytes(
+                    environment_commitment: Sha512Hash::from_bytes(
                         format!("environment-{subject}").as_bytes(),
                     ),
                 }),
@@ -738,7 +800,7 @@ mod tests {
                 tree: "ecosystem-tree".to_string(),
                 candidate: "ecosystem-candidate".to_string(),
             },
-            observation_commitment: Blake3Hash::from_bytes(b"ecosystem-O-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"ecosystem-O-star"),
             requirements: vec![
                 RoleRequirement {
                     role: EcosystemRole::SemanticAuthority,
@@ -833,6 +895,92 @@ mod tests {
         assert!(matches!(
             certify_ecosystem(&admitted, observation),
             Err(EcosystemRefusal::DuplicateMember { .. })
+        ));
+    }
+
+    #[test]
+    fn one_receipt_cannot_satisfy_two_role_quorums() {
+        let admitted = admitted_receipt();
+        let mut observation = observation(&admitted);
+        let shared = observation.members[0].standing_receipt.clone();
+        observation.members[1] = EcosystemMember {
+            role: EcosystemRole::Manufacture,
+            standing_receipt: shared,
+        };
+        assert!(matches!(
+            certify_ecosystem(&admitted, observation),
+            Err(EcosystemRefusal::DuplicateMember { .. })
+        ));
+    }
+
+    #[test]
+    fn member_with_foreign_capability_is_refused() {
+        let admitted = admitted_receipt();
+        let mut observation = observation(&admitted);
+        let foreign = AuthorityEnvelope::new(
+            Capability::<RustTypestateLaw>::new(
+                "some.other-capability",
+                Digest::new("sha512:affidavit-standing-v2"),
+            ),
+            vec![AuthorityConstraint::RequiresWitness],
+            "repo:x".to_string(),
+        );
+        let receipt = certify_standing(
+            &admitted,
+            &foreign,
+            StandingObservation {
+                subject: SubjectIdentity {
+                    subject: "x".to_string(),
+                    base: "b".to_string(),
+                    tree: "t".to_string(),
+                    candidate: "c".to_string(),
+                },
+                observation_commitment: Sha512Hash::from_bytes(b"x"),
+                standing: Standing::Unknown,
+                execution: None,
+                verification: None,
+                replay: None,
+                previous_receipt: None,
+            },
+        )
+        .expect("foreign-capability standing is itself well-formed");
+        observation.members.push(EcosystemMember {
+            role: EcosystemRole::Replay,
+            standing_receipt: receipt,
+        });
+        assert!(matches!(
+            certify_ecosystem(&admitted, observation),
+            Err(EcosystemRefusal::MemberInvalid { .. })
+        ));
+    }
+
+    #[test]
+    fn member_minted_on_a_foreign_admitted_chain_is_refused() {
+        let admitted = admitted_receipt();
+        let mut other_chain = crate::chain::ChainAssembler::new();
+        let mut counter = SeqCounter::new();
+        let event = build_event(
+            "ecosystem-test-foreign",
+            vec![object_ref("ecosystem", "graph")],
+            b"a different admitted observation",
+            &mut counter,
+        )
+        .expect("event");
+        other_chain.append(event).expect("append");
+        let foreign_admitted =
+            crate::admission::admit(other_chain.finalize()).expect("foreign admitted");
+        assert_ne!(
+            admitted.value.chain_hash, foreign_admitted.value.chain_hash,
+            "fixture must produce a distinct admitted chain"
+        );
+        let mut observation = observation(&admitted);
+        observation.members[0] = EcosystemMember {
+            role: observation.members[0].role,
+            standing_receipt: member_receipt(&foreign_admitted, "forged/member", Standing::Alive),
+        };
+        assert!(matches!(
+            certify_ecosystem(&admitted, observation),
+            Err(EcosystemRefusal::MemberInvalid { .. })
         ));
     }
 

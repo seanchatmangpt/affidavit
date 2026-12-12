@@ -1,22 +1,28 @@
 {
-  "abi_version": 1,
+  "abi_version": 2,
   "bound_bytes": 256000,
   "build": {
     "locked": true,
-    "profile": "wasm",
+    "profile": "wasm-gate",
+    "reproduced_two_target_dirs": true,
     "target": "wasm32-unknown-unknown",
-    "toolchain": "nightly-2026-08-12",
-    "wasm_opt": "-Oz --enable-bulk-memory"
+    "toolchain": "rustc 1.99.0-nightly (3d6c19bb9 2026-08-11)",
+    "wasm_opt": "-Oz --enable-bulk-memory",
+    "wasm_opt_version": "wasm-opt version 112 (version_112)"
   },
-  "bytes": 28673,
+  "bytes": 76844,
   "crate": "affidavit-gatekeeper-wasm",
   "exports": [
     "gatekeeper_abi_version",
-    "verify_witness"
+    "verify_foundry_pqc2",
+    "verify_presence_es256"
   ],
   "imports": [],
+  "imports_verified": true,
   "name": "affidavit_gatekeeper_verify_witness.wasm",
-  "notes": "Pinned by scripts/gatekeeper_wasm_build.sh after size court. Fat affidavit-wasm (718736) untouched.",
-  "schema": "affidavit.gatekeeper-wasm-pin/1",
-  "sha256": "5faae4642ca23c503e96d2a2ab938c056caffdde14e77516054fe4492aed0c97"
+  "notes": "Pinned by scripts/gatekeeper_wasm_build.sh after size court. Digest is SHA-512 (128 hex). Built from the crate directory so affidavit-gatekeeper-wasm/.cargo/config.toml rustflags apply.",
+  "schema": "affidavit.gatekeeper-wasm-pin/2",
+  "sha512": "c3d41f6166828947e3afaa9902ad15d556956e04471ed33a6c8664928d95328487cbaf7c9bde332e1ade9b48a79337270201d7f7944d186b87ec5cd1d0f59de4",
+  "source_lib_sha512": "5b080c70faf8cf947a923f1f4721245b9c9a75d6da5eb4eead060d0f2107100f61e09d24cae718287d3e2b4059877f7324e9b4a246ff518875f7b0008cbe2397",
+  "source_manifest_sha512": "e130c35cc1921bf01404adbceb0d4e3d122647219cde1426cfc936b1398c06022b5ce15dbc7801fb36ea742464b4318a61f66df53dda943dc27737366c4a4500"
 }

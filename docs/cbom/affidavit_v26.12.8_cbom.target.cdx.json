@@ -1,0 +1,394 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:7c9482e0-2612-4008-9a87-102405120384",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-08T22:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "affi",
+          "version": "26.12.8",
+          "description": "Affidavit PQC² Sovereign State and Receipt CLI CBOM Emitter"
+        }
+      ]
+    },
+    "component": {
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-core@26.12.8",
+      "name": "affidavit-core",
+      "version": "26.12.8",
+      "description": "Zero-optionality #![no_std] Category-5 PQC² state-admission and receipt kernel",
+      "licenses": [
+        { "expression": "MIT AND LicenseRef-P28-SIL-3.0-Universal" }
+      ]
+    },
+    "properties": [
+      { "name": "affi:profile", "value": "PQC2-CATEGORY5-2027-2028" },
+      { "name": "affi:cargo_features_count", "value": "0" },
+      { "name": "affi:tri_runtime_targets", "value": "aarch64,x86_64,wasm32-unknown-unknown,wasm32-wasip1,beam-port" }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/ml-dsa-87",
+      "name": "ML-DSA-87",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.3.19",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "87",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keygen", "sign", "verify"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0204_0087" },
+        { "name": "affi:standard", "value": "NIST FIPS 204 / NSA CNSA 2.0" },
+        { "name": "affi:mode", "value": "Pure ML-DSA-87 with mandatory framed ctx and Section 6.2 EXTERNAL_MU" },
+        { "name": "affi:geometry_bytes", "value": "pk=2592,sk=4896,sig=4627" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/pqc.rs", "line": 1 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/lms-sha256-m24",
+      "name": "LMS-SHA256-M24",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.9.16.3.17",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "LMS_SHA256_M24_H5..H25 / LMOTS_SHA256_N24_W1..W8",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["verify"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0208_0024" },
+        { "name": "affi:standard", "value": "NIST SP 800-208 / NSA CNSA 2.0 (Single-Tree L=1)" },
+        { "name": "affi:signing_boundary", "value": "Offline air-gapped release HSM only; edge runtime verify-only" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/lms_sp800_208.rs", "line": 1 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/lms-sha256-m32",
+      "name": "LMS-SHA256-M32",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.9.16.3.17",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "LMS_SHA256_M32_H5..H25 / LMOTS_SHA256_N32_W1..W8",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["verify"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0208_0032" },
+        { "name": "affi:standard", "value": "NIST SP 800-208 / RFC 8554 (Single-Tree L=1)" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/lms_sp800_208.rs", "line": 140 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/slh-dsa-sha2-256s",
+      "name": "SLH-DSA-SHA2-256s",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.3.24",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "SHA2-256s",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keygen", "sign", "verify"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0205_0256" },
+        { "name": "affi:standard", "value": "NIST FIPS 205 / BSI TR-02102-1 / ENISA" },
+        { "name": "affi:geometry_bytes", "value": "pk=64,sk=128,sig=29792" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/alg.rs", "line": 42 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/ml-kem-1024",
+      "name": "ML-KEM-1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.4.3",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "1024",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0203_1024" },
+        { "name": "affi:standard", "value": "NIST FIPS 203 / NSA CNSA 2.0 / BSI TR-02102-1" },
+        { "name": "affi:geometry_bytes", "value": "pk=1568,ct=1568,ss=32" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/kem.rs", "line": 1 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/frodokem-1344-shake",
+      "name": "FrodoKEM-1344",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "1344",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0203_9024" },
+        { "name": "affi:standard", "value": "BSI TR-02102-1 / ENISA ECCG / ISO/IEC 18033-2" },
+        { "name": "affi:hardness_family", "value": "Unstructured Plain-LWE" },
+        { "name": "affi:geometry_bytes", "value": "pk=21520,ct=21632,ss=32" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/kem.rs", "line": 180 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/hqc-256",
+      "name": "HQC-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0203_9256" },
+        { "name": "affi:standard", "value": "NIST IR 8545 / ENISA ECCG" },
+        { "name": "affi:hardness_family", "value": "Hamming Quasi-Cyclic Syndrome Decoding" },
+        { "name": "affi:geometry_bytes", "value": "pk=7245,ct=14421,ss=32" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/kem.rs", "line": 230 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/classic-mceliece-8192128f",
+      "name": "Classic-McEliece-8192128f",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "8192128f",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0203_9819" },
+        { "name": "affi:standard", "value": "BSI TR-02102-1 / ISO/IEC 18033-2" },
+        { "name": "affi:hardness_family", "value": "Binary Goppa Code Syndrome Decoding" },
+        { "name": "affi:geometry_bytes", "value": "pk=1357824,ct=208,ss=32" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/kem.rs", "line": 275 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/aes-256-gmac",
+      "name": "AES-256-GMAC",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.1.46",
+        "algorithmProperties": {
+          "primitive": "mac",
+          "parameterSetIdentifier": "256",
+          "mode": "gcm",
+          "padding": "none",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["tag", "verify"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0197_0512" },
+        { "name": "affi:standard", "value": "NIST FIPS 197 / NIST SP 800-38D / NSA CNSA 2.0" },
+        { "name": "affi:iv_partition", "value": "lane_id_u32 (4B) || atomic_seq_u64 (8B); fail-closed 0xE514 pre-wrap" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/gmac.rs", "line": 1 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/hkdf-sha-512",
+      "name": "HKDF-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "1.2.840.113549.1.9.16.3.30",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "parameterSetIdentifier": "512",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keyderive"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:standard", "value": "NIST SP 800-56C Rev. 2 / RFC 8619" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/gmac.rs", "line": 44 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/sha-512",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "oid": "2.16.840.1.101.3.4.2.3",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "512",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["digest"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:standard", "value": "NIST FIPS 180-4 / NSA CNSA 2.0" },
+        { "name": "affi:truncation_policy", "value": "Forbidden; 64-byte untruncated digests enforced system-wide" }
+      ],
+      "evidence": {
+        "occurrences": [
+          { "location": "affidavit-core/src/digest.rs", "line": 1 },
+          { "location": "affidavit-core/src/pccf.rs", "line": 1 }
+        ]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/combiner/pqc2-foundry-lms-mldsa87",
+      "name": "PQC2-Foundry-And-Combiner-LMS-MLDSA87",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "combiner",
+          "parameterSetIdentifier": "LMS-SHA256-M24+ML-DSA-87",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["verify"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0204_8724" },
+        { "name": "affi:combiner_law", "value": "verify_lms(mu_64) AND verify_mldsa87(mu_64) with dual KeyId transcript binding" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/lms_sp800_208.rs", "line": 205 }]
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/combiner/pqc2-dual-kem-kdf",
+      "name": "PQC2-Dual-KEM-HKDF-SHA512-Combiner",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "combiner",
+          "parameterSetIdentifier": "ML-KEM-1024+Orthogonal-KEM-HKDF-SHA512",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": ["keyderive"],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        { "name": "affi:alg_id", "value": "0x0203_9024" },
+        { "name": "affi:combiner_law", "value": "IND-CCA2 dual-PRF extraction binding ss_A||ss_B and ct_A||ct_B||KeyId_A||KeyId_B||N_boot" }
+      ],
+      "evidence": {
+        "occurrences": [{ "location": "affidavit-core/src/gmac.rs", "line": 68 }]
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:cargo/affidavit-core@26.12.8",
+      "dependsOn": [
+        "crypto/alg/ml-dsa-87",
+        "crypto/alg/lms-sha256-m24",
+        "crypto/alg/lms-sha256-m32",
+        "crypto/alg/slh-dsa-sha2-256s",
+        "crypto/alg/ml-kem-1024",
+        "crypto/alg/frodokem-1344-shake",
+        "crypto/alg/hqc-256",
+        "crypto/alg/classic-mceliece-8192128f",
+        "crypto/alg/aes-256-gmac",
+        "crypto/alg/hkdf-sha-512",
+        "crypto/alg/sha-512",
+        "crypto/combiner/pqc2-foundry-lms-mldsa87",
+        "crypto/combiner/pqc2-dual-kem-kdf"
+      ]
+    },
+    {
+      "ref": "crypto/combiner/pqc2-foundry-lms-mldsa87",
+      "dependsOn": ["crypto/alg/lms-sha256-m24", "crypto/alg/ml-dsa-87", "crypto/alg/sha-512"]
+    },
+    {
+      "ref": "crypto/combiner/pqc2-dual-kem-kdf",
+      "dependsOn": [
+        "crypto/alg/ml-kem-1024",
+        "crypto/alg/frodokem-1344-shake",
+        "crypto/alg/hqc-256",
+        "crypto/alg/classic-mceliece-8192128f",
+        "crypto/alg/hkdf-sha-512"
+      ]
+    }
+  ]
+}

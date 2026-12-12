@@ -11,6 +11,7 @@
 //! hosts agree on the preimage of a commitment; it never decides whether the
 //! underlying document is truthful.
 
+use affidavit_core::digest::sha512;
 use serde::Serialize;
 use thiserror::Error;
 
@@ -24,13 +25,15 @@ pub enum JcsError {
 
 /// Serialize any serde value to RFC 8785 canonical JSON bytes.
 ///
+/// The canonical writer is the in-crate [`crate::crypto_trust_canonical::jcs`]
+/// (no external JCS crate).
+///
 /// # Errors
 ///
 /// Returns [`JcsError::Serialization`] if the value cannot be serialized.
 pub fn to_jcs<T: Serialize>(value: &T) -> Result<Vec<u8>, JcsError> {
-    serde_jcs::to_string(value)
-        .map(String::into_bytes)
-        .map_err(|e| JcsError::Serialization(e.to_string()))
+    let v = serde_json::to_value(value).map_err(|e| JcsError::Serialization(e.to_string()))?;
+    canonical_bytes(&v)
 }
 
 /// Canonicalize an already-parsed JSON value.
@@ -40,21 +43,21 @@ pub fn to_jcs<T: Serialize>(value: &T) -> Result<Vec<u8>, JcsError> {
 /// Returns [`JcsError::Serialization`] if the value contains non-finite
 /// numbers or is otherwise uncanonicalizable.
 pub fn canonical_bytes(value: &serde_json::Value) -> Result<Vec<u8>, JcsError> {
-    to_jcs(value)
+    crate::crypto_trust_canonical::jcs(value)
+        .map(String::into_bytes)
+        .map_err(|e| JcsError::Serialization(e.to_string()))
 }
 
-/// BLAKE3 commitment over the canonical bytes of a JSON value.
+/// SHA-512 commitment (64 bytes) over the canonical bytes of a JSON value.
 ///
 /// This is the byte-exact preimage any verifier must reproduce.
 ///
 /// # Errors
 ///
 /// See [`canonical_bytes`].
-pub fn canonical_commitment(
-    value: &serde_json::Value,
-) -> Result<crate::types::Blake3Hash, JcsError> {
+pub fn canonical_commitment(value: &serde_json::Value) -> Result<[u8; 64], JcsError> {
     let bytes = canonical_bytes(value)?;
-    Ok(crate::types::Blake3Hash::from_bytes(&bytes))
+    Ok(sha512(&bytes))
 }
 
 #[cfg(test)]

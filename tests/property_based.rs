@@ -7,7 +7,7 @@
 //! `tests/property_based.rs` in the `affidavit` crate's integration tests.
 
 use affidavit::chain::{recompute_chain, ChainAssembler, FORMAT_VERSION};
-use affidavit::types::{Blake3Hash, ObjectRef, OperationEvent, Receipt};
+use affidavit::types::{ObjectRef, OperationEvent, Receipt, Sha512Hash};
 use affidavit::verifier::verify;
 use quickcheck::{Arbitrary, Gen, TestResult};
 use quickcheck_macros::quickcheck;
@@ -43,7 +43,7 @@ impl Arbitrary for ArbitraryOperationEvent {
         }
 
         let payload: Vec<u8> = Arbitrary::arbitrary(g);
-        let payload_commitment = Blake3Hash::from_bytes(&payload);
+        let payload_commitment = Sha512Hash::from_bytes(&payload);
 
         ArbitraryOperationEvent(OperationEvent {
             id,
@@ -119,7 +119,7 @@ fn prop_tamper_detection_commitment_flip_breaks_chain(
 
     let idx = event_idx % receipt.events.len();
     // Mutate the commitment
-    receipt.events[idx].payload_commitment = Blake3Hash::from_bytes(&seed.to_le_bytes());
+    receipt.events[idx].payload_commitment = Sha512Hash::from_bytes(&seed.to_le_bytes());
 
     let verdict = verify(&receipt);
 

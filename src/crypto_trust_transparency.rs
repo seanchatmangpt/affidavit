@@ -3,7 +3,7 @@
 //! Rendered by ggen sync from affidavit-trust-plane-pack (the pack is authoritative; never edit this file).
 //!
 //! Law (RFC 9162 §2.1, Merkle Tree Hashes, with the RFC's SHA-256 HASH replaced
-//! by domain-separated BLAKE3 under ctp:merkleDomain so no digest is valid in
+//! by domain-separated SHA-512 under ctp:merkleDomain so no digest is valid in
 //! any other domain or plane):
 //! - MTH of the empty set = HASH()
 //! - MTH of a single leaf set containing d0 = HASH(0x00 || d0)
@@ -42,6 +42,63 @@ pub const INCLUSION_DOMAIN: &str = "affidavit.crypto-trust-plane.v1/inclusion";
 /// rendered constants to the shared domain-tag prefix.
 pub const CONSISTENCY_DOMAIN: &str = "affidavit.crypto-trust-plane.v1/consistency";
 
+/// Serde bridge for `Vec<[u8; 64]>`: serde has no array impls beyond 32, so
+/// 64-byte SHA-512 digests travel as lowercase hex strings (128 chars).
+mod digest_vec {
+    use serde::de::Error as _;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+
+    fn nibble(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            _ => None,
+        }
+    }
+
+    fn encode(d: &[u8; 64]) -> String {
+        let mut s = String::with_capacity(128);
+        for b in d {
+            s.push(char::from(
+                HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0'),
+            ));
+            s.push(char::from(
+                HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0'),
+            ));
+        }
+        s
+    }
+
+    fn decode(s: &str) -> Option<[u8; 64]> {
+        let bytes = s.as_bytes();
+        if bytes.len() != 128 {
+            return None;
+        }
+        let mut out = [0u8; 64];
+        for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+            let hi = nibble(*pair.first()?)?;
+            let lo = nibble(*pair.get(1)?)?;
+            *slot = (hi << 4) | lo;
+        }
+        Some(out)
+    }
+
+    pub fn serialize<S: Serializer>(v: &[[u8; 64]], ser: S) -> Result<S::Ok, S::Error> {
+        let hexes: Vec<String> = v.iter().map(encode).collect();
+        hexes.serialize(ser)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<[u8; 64]>, D::Error> {
+        let hexes = Vec::<String>::deserialize(de)?;
+        hexes
+            .iter()
+            .map(|h| decode(h).ok_or_else(|| D::Error::custom("expected 128 lowercase hex chars")))
+            .collect()
+    }
+}
+
 /// Typed refusal of an inadmissible proof request over the log.
 #[derive(Debug, thiserror::Error)]
 pub enum TransparencyError {
@@ -53,19 +110,19 @@ pub enum TransparencyError {
     SizeOutOfRange(u64, u64),
 }
 
-/// The log's HASH function (RFC 9162 §2.1.1): BLAKE3 over the
+/// The log's HASH function (RFC 9162 §2.1.1): SHA-512 over the
 /// [`MERKLE_DOMAIN`]-separated pre-image, via the canonical module.
-fn hash(parts: &[&[u8]]) -> [u8; 32] {
+fn hash(parts: &[&[u8]]) -> [u8; 64] {
     digest(MERKLE_DOMAIN, parts)
 }
 
 /// The RFC 9162 leaf tag: the one-leaf MTH clause, HASH(0x00 || d0).
-fn leaf_hash(leaf: &[u8; 32]) -> [u8; 32] {
+fn leaf_hash(leaf: &[u8; 64]) -> [u8; 64] {
     hash(&[&[0x00u8], leaf])
 }
 
 /// The RFC 9162 node tag: MTH(D[n]) = HASH(0x01 || left || right).
-fn node_hash(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
+fn node_hash(left: &[u8; 64], right: &[u8; 64]) -> [u8; 64] {
     hash(&[&[0x01u8], left, right])
 }
 
@@ -81,10 +138,10 @@ fn split_point(n: usize) -> usize {
 
 /// Merkle Tree Hash of `leaves[lo..hi]` (RFC 9162 §2.1.1) — exactly the
 /// three-clause MTH definition: empty, single leaf (0x00 tag), split at k.
-fn mth_range(leaves: &[[u8; 32]], lo: usize, hi: usize) -> [u8; 32] {
+fn mth_range(leaves: &[[u8; 64]], lo: usize, hi: usize) -> [u8; 64] {
     match hi - lo {
         0 => hash(&[]),
-        1 => leaf_hash(&leaves[lo]),
+        1 => leaves.get(lo).map_or_else(|| hash(&[]), leaf_hash),
         n => {
             let k = split_point(n);
             let left = mth_range(leaves, lo, lo + k);
@@ -96,7 +153,7 @@ fn mth_range(leaves: &[[u8; 32]], lo: usize, hi: usize) -> [u8; 32] {
 
 /// RFC 9162 §2.1.3.1 PATH(m, D[lo:hi]) recursion: sibling node hashes from the
 /// leaf up, ordered leaf-ward first.
-fn path_range(leaves: &[[u8; 32]], lo: usize, hi: usize, m: usize) -> Vec<[u8; 32]> {
+fn path_range(leaves: &[[u8; 64]], lo: usize, hi: usize, m: usize) -> Vec<[u8; 64]> {
     if hi - lo == 1 {
         return Vec::new();
     }
@@ -118,7 +175,7 @@ fn path_range(leaves: &[[u8; 32]], lo: usize, hi: usize, m: usize) -> Vec<[u8; 3
 /// proofs. `b` is the seed flag: the root of the first tree contributes
 /// nothing when reached exactly (`m == hi - lo`, `b` true) because the
 /// verifier re-supplies it as `first_hash`.
-fn subproof_range(leaves: &[[u8; 32]], lo: usize, hi: usize, m: usize, b: bool) -> Vec<[u8; 32]> {
+fn subproof_range(leaves: &[[u8; 64]], lo: usize, hi: usize, m: usize, b: bool) -> Vec<[u8; 64]> {
     if hi - lo == m {
         if b {
             Vec::new()
@@ -145,7 +202,8 @@ fn subproof_range(leaves: &[[u8; 32]], lo: usize, hi: usize, m: usize, b: bool) 
 /// time, so a stored leaf is always the caller's exact bytes.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TransparencyLog {
-    leaves: Vec<[u8; 32]>,
+    #[serde(with = "digest_vec")]
+    leaves: Vec<[u8; 64]>,
 }
 
 impl TransparencyLog {
@@ -155,7 +213,7 @@ impl TransparencyLog {
     }
 
     /// Append `commitment` and return its leaf index (the previous size).
-    pub fn append(&mut self, commitment: [u8; 32]) -> u64 {
+    pub fn append(&mut self, commitment: [u8; 64]) -> u64 {
         let index = self.leaves.len() as u64;
         self.leaves.push(commitment);
         index
@@ -172,14 +230,14 @@ impl TransparencyLog {
     }
 
     /// The leaves observed at construction (read-only access for auditors).
-    pub fn leaf(&self, index: u64) -> Option<&[u8; 32]> {
+    pub fn leaf(&self, index: u64) -> Option<&[u8; 64]> {
         self.leaves.get(index as usize)
     }
 
     /// The current Merkle Tree Hash (RFC 9162 §2.1.1). The empty log's head
     /// is HASH() — defined, deterministic, and the anchor every first proof
     /// is measured from.
-    pub fn head(&self) -> [u8; 32] {
+    pub fn head(&self) -> [u8; 64] {
         mth_range(&self.leaves, 0, self.leaves.len())
     }
 
@@ -222,13 +280,14 @@ impl TransparencyLog {
 pub struct InclusionProof {
     pub leaf_index: u64,
     pub tree_size: u64,
-    pub path: Vec<[u8; 32]>,
+    #[serde(with = "digest_vec")]
+    pub path: Vec<[u8; 64]>,
 }
 
 /// RFC 9162 §2.1.3.2 inclusion verification, with the RFC's SHA-256 HASH
 /// replaced by the [`MERKLE_DOMAIN`]-separated hash. Total: any malformed
 /// proof (bad index, short/long path) returns `false`, never panics.
-pub fn verify_inclusion(leaf: &[u8; 32], proof: &InclusionProof, head: &[u8; 32]) -> bool {
+pub fn verify_inclusion(leaf: &[u8; 64], proof: &InclusionProof, head: &[u8; 64]) -> bool {
     // Step 1: the leaf must exist in the claimed tree.
     if proof.leaf_index >= proof.tree_size {
         return false;
@@ -271,7 +330,8 @@ pub fn verify_inclusion(leaf: &[u8; 32], proof: &InclusionProof, head: &[u8; 32]
 pub struct ConsistencyProof {
     pub first: u64,
     pub second: u64,
-    pub path: Vec<[u8; 32]>,
+    #[serde(with = "digest_vec")]
+    pub path: Vec<[u8; 64]>,
 }
 
 /// RFC 9162 §2.1.4.2 consistency verification, with the RFC's SHA-256 HASH
@@ -280,8 +340,8 @@ pub struct ConsistencyProof {
 /// RFC's empty SUBPROOF case and succeeds exactly when both heads match.
 pub fn verify_consistency(
     proof: &ConsistencyProof,
-    first_head: &[u8; 32],
-    second_head: &[u8; 32],
+    first_head: &[u8; 64],
+    second_head: &[u8; 64],
 ) -> bool {
     let (first, second) = (proof.first, proof.second);
     // Only 0 < first <= second is a well-formed consistency claim
@@ -295,7 +355,7 @@ pub fn verify_consistency(
     }
     // Step 1+2: an exact power-of-two first tree is re-supplied by the
     // verifier — prepend first_hash to the path.
-    let mut path: Vec<[u8; 32]> = Vec::with_capacity(proof.path.len() + 1);
+    let mut path: Vec<[u8; 64]> = Vec::with_capacity(proof.path.len() + 1);
     if first.is_power_of_two() {
         path.push(*first_head);
     }
@@ -346,7 +406,7 @@ mod tests {
 
     /// Deterministic pseudo-commitments: digest of the index under the log's
     /// own merkle domain (distinct, reproducible test leaves).
-    fn leaf(i: u64) -> [u8; 32] {
+    fn leaf(i: u64) -> [u8; 64] {
         digest(MERKLE_DOMAIN, &[i.to_be_bytes().as_slice()])
     }
 
@@ -440,7 +500,7 @@ mod tests {
         let log = TransparencyLog::new();
         let expected = digest(MERKLE_DOMAIN, &[]);
         assert_eq!(log.head(), expected);
-        assert_ne!(expected, [0u8; 32]);
+        assert_ne!(expected, [0u8; 64]);
     }
 
     #[test]
@@ -529,7 +589,7 @@ mod tests {
         let mut proof = log.inclusion_proof(6).expect("proof exists");
         proof.path.pop();
         assert!(!verify_inclusion(&leaf(6), &proof, &head));
-        proof.path.push([0u8; 32]);
+        proof.path.push([0u8; 64]);
         assert!(!verify_inclusion(&leaf(6), &proof, &head));
     }
 

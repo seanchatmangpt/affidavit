@@ -16,7 +16,7 @@ fn write_reject_subject(tag: &str) -> (TempDir, PathBuf) {
     let path = dir.path().join(format!("subject-{tag}.json"));
     let body = format!(
         "{{\"format_version\":\"core/v1\",\"events\":[],\"chain_hash\":\"{}\"}}",
-        "a".repeat(64)
+        "a".repeat(128)
     );
     std::fs::write(&path, &body).expect("write subject");
     (dir, path)

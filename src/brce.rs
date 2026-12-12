@@ -10,7 +10,7 @@
 //!
 //! Three pieces, deliberately separate:
 //!
-//! * [`BrceLedger`] — an append-only, BLAKE3 hash-chained log of pipeline records,
+//! * [`BrceLedger`] — an append-only, SHA-512 hash-chained log of pipeline records,
 //!   optionally persisted as JSON lines (one record per line, fsync'd on append).
 //!   The ledger accepts *any* record through [`BrceLedger::append`]; it is a log,
 //!   not an authority.
@@ -39,9 +39,19 @@ pub const PROFILE_RECONCILIATION: &str = "affidavit/brce-reconciliation/v1";
 /// Consequence-free replay profile identifier.
 pub const PROFILE_REPLAY: &str = "affidavit/brce-replay/v1";
 /// Canonicalization used for every digest in this module.
-pub const CANONICALIZATION: &str = "serde_json-struct-order+blake3";
-/// Chain anchor for the first record.
-pub const GENESIS: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+pub const CANONICALIZATION: &str = "serde_json-struct-order+sha512";
+/// Chain anchor for the first record (128 hex zeros, one SHA-512 digest width).
+pub const GENESIS: &str = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
+
+/// Lowercase-hex SHA-512 (128 chars) of `bytes`.
+fn sha512_hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(128);
+    for b in affidavit_core::digest::sha512(bytes) {
+        s.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
+        s.push(char::from_digit(u32::from(b & 0x0f), 16).unwrap_or('0'));
+    }
+    s
+}
 
 /// Errors raised by the ledger or pipeline.
 #[derive(Debug, thiserror::Error)]
@@ -65,14 +75,14 @@ pub enum BrceError {
     Blocked(String),
 }
 
-/// Hex BLAKE3 digest of the canonical JSON encoding of `value`.
+/// Hex SHA-512 digest of the canonical JSON encoding of `value`.
 ///
 /// Struct fields serialize in declaration order and maps are `BTreeMap`, so the
 /// encoding is deterministic.
 #[must_use]
 pub fn digest<T: Serialize>(value: &T) -> String {
     let bytes = serde_json::to_vec(value).unwrap_or_default();
-    blake3::hash(&bytes).to_hex().to_string()
+    sha512_hex(&bytes)
 }
 
 /// RFC-0001 §5 request.
@@ -256,7 +266,7 @@ impl Actuator for FileActuator {
         }
         Ok(ActuationResult {
             result_class: "SUCCESS".to_string(),
-            result_digest: blake3::hash(content.as_bytes()).to_hex().to_string(),
+            result_digest: sha512_hex(content.as_bytes()),
             changed,
         })
     }
@@ -265,7 +275,7 @@ impl Actuator for FileActuator {
 impl Observer for FileActuator {
     fn observe(&self, consequence_id: &str) -> Observation {
         match std::fs::read(self.root.join(consequence_id)) {
-            Ok(bytes) => Observation::Effect(blake3::hash(&bytes).to_hex().to_string()),
+            Ok(bytes) => Observation::Effect(sha512_hex(&bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Observation::NoEffect,
             Err(_) => Observation::Unknown,
         }
@@ -1015,7 +1025,7 @@ impl BrcePipeline {
                 (None, Some(a)) => a
                     .parameters
                     .get("content")
-                    .map(|c| blake3::hash(c.as_bytes()).to_hex().to_string()),
+                    .map(|c| sha512_hex(c.as_bytes())),
                 (None, None) => None,
             };
             let observation = observer.observe(&cid);

@@ -1,7 +1,8 @@
 # affidavit
 
 `affidavit` is a deterministic cryptographic provenance engine. It assembles, seals, and
-certifies append-only, content-addressed BLAKE3 chains of operation-events, called receipts,
+certifies append-only, content-addressed SHA-512 chains (64-byte digests, 128 lowercase hex characters) of
+operation-events, called receipts,
 so a verifier can check a witness against a format standard rather than judge intent
 (`Cargo.toml` `[package] description`; `AGENTS.md` "Mission"). The crate version at HEAD is
 26.10.17 (`Cargo.toml` `[package] version`), dual-licensed MIT OR Apache-2.0
@@ -33,13 +34,14 @@ decoded by a separate court, `src/wire_ctrt.rs` (`CTRT_WIRE_SIZE = 352`), docume
 
 ## CLI surface
 
-The `affi` binary (`src/bin/affi.rs`) is a noun-verb CLI. At HEAD the registry holds 107 verbs
-across 14 nouns and 11 groups; the previous README's figure of 100 is stale. Evidence:
+The `affi` binary (`src/bin/affi.rs`) is a noun-verb CLI. At HEAD the registry holds 113 canonical verbs
+across 14 nouns and 11 groups; the previous README's figures of 100 and 107 are stale. Evidence:
 
-- `git show HEAD:src/registry.rs | sed -n '147,1290p' | awk '/VerbEntry::new\(/{c++} END{print c}'` -> 107.
-- `tests/docs_verb_parity.rs` (`docs_verb_parity_registry_is_100_verbs`) asserts `verb_count() == 107`.
-- `ontology/affi-cli.ttl` declares 107 `cnv:Verb` individuals (`grep -c 'a cnv:Verb'` -> 107).
-- `VerbGroup` in `src/registry.rs` has 11 variants; the second argument of the 107 entries spans 14 nouns.
+- `tests/docs_verb_parity.rs` (`docs_verb_parity_registry_is_100_verbs`) pins `verb_count() == 113`
+  (107 pre-v26.12.8 plus the aod verbs and six PQC^2 verbs). The test name still says 100; the pin is 113.
+- `ontology/affi-cli.ttl` is the authoritative input; its verb-individual count is re-derived by the parity
+  tests, not asserted by this README.
+- `VerbGroup` in `src/registry.rs` has 11 variants.
 
 Shell completions for bash, zsh, fish, PowerShell, and Nushell live in `completions/` and are held to
 the registry by `tests/completions_drift.rs`. The core loop as driven by `examples/golden_run.sh`:
@@ -72,11 +74,16 @@ The previous README pinned `affidavit-wasm` at 718,736 bytes. The pin at HEAD is
 sha256 `d7ef2615...b8798` (`affidavit-wasm/registry/ARTIFACTS.sha256`); the `assert_pin`
 harness described in that file's header panics on any size or digest mismatch.
 
-Post-quantum primitives (ML-DSA-65, SLH-DSA, ML-KEM-768 via the `ml-dsa`, `slh-dsa`, `ml-kem`
-crates) are unconditional dependencies of `affidavit-core` and `affidavit-wasm`
+Post-quantum primitives (ML-DSA-87, ML-KEM-1024, SLH-DSA via the `ml-dsa`, `slh-dsa`, `ml-kem`
+crates; LMS per SP 800-208, verified against RFC 8554 vectors) are unconditional dependencies of `affidavit-core` and `affidavit-wasm`
 (`affidavit-core/Cargo.toml`, `affidavit-wasm/Cargo.toml`). In the root crate they sit behind the
 `crypto-trust` feature (`Cargo.toml` `[features] crypto-trust`;
 `#[cfg(feature = "crypto-trust")]` in `src/lib.rs`). The design note is `docs/CRYPTO_TRUST_PLANE.md`.
+
+ML-DSA-87 signing in `affidavit-core/src/pqc.rs` is deterministic with external-mu; `SignMode::Hedged`
+returns a typed `Unsupported` refusal (the pinned `ml-dsa 0.1.2` has no caller-randomizer API), so no
+signer in this tree is hedged. The v26.12.8 receipt seal is made with an ephemeral ML-DSA-87 key: it
+attests integrity of the receipt file, not signer identity.
 
 ## Building
 
@@ -98,7 +105,7 @@ The full verification ladder is the `validate` recipe in the root `justfile`. It
 ## Documentation map
 
 - `docs/README.md`: hub for architecture, glossary, tutorials, how-to guides, and reference pages.
-- `docs/reference/VERB_REGISTRY.md`: per-verb reference. Its "100 Verbs" title lags the 107-entry registry.
+- `docs/reference/VERB_REGISTRY.md`: per-verb reference. Its "100 Verbs" title lags the 113-verb registry.
 - `docs/WASM.md`: host integration for the WASI module. Its 718736 B figure lags the 721883 B pin.
 - `docs/reference/CAPABILITY_REGISTER.md` and `docs/reference/CLI_VACUITY_AUDIT_26_10_17.md`: backlog.
 - `HANDWRITTEN.md`: the ledger admitting hand-written code outside the generator path.
@@ -120,6 +127,16 @@ active. HEAD is 59265667921cfe4de6525099aa7756a434f6d372 (`git rev-parse HEAD`),
 `STATUS.md` (dated 2026-11-09) records the full ladder as UNVERIFIED, the BLS rogue-key claim as
 BLOCKED (capability register row 82), and Secure Enclave live KATs as PARTIAL_ALIVE. `ROADMAP.md`
 carries the same open items; `CHANGELOG.md` is the release history, latest section 26.10.17.
+
+### v26.12.8 (Zero-BLAKE3 strict CNSA 2.0 PQC^2) measured status, 2026-12-08
+
+Working tree on top of HEAD e3f742d (uncommitted; the receipt is not bound to a clean SHA):
+`cargo test --workspace` -> 1850 passed, 0 failed, 8 ignored; DoD gates 18 of 20 pass (gates 17 and 18
+fail). Courts include real Wycheproof and RFC vectors. Not done: sibling-repo work (`ash_a2a`, `loupe`,
+BEAM leg of court 6, Affidavit-backed `:strict` broker); `PQC^2` CNSA mapping, 902(13)/(14) bundle and
+SBOM regeneration are not gated. The receipt is `receipts/affidavit_v26.12.8_dod_receipt.json`,
+sealed by an ephemeral key; it carries no gate exit code or log hash, and its replay log lived in
+`/tmp`. Overall standing of the release: PARTIAL.
 
 ## License
 

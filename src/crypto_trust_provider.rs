@@ -207,7 +207,7 @@ impl SigningProvider for SoftwareEs256Provider {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto_trust_keys::{InMemoryKeyRegistry, KeyRegistry};
+    use crate::crypto_trust_keys::{fingerprint_public_key, InMemoryKeyRegistry, KeyRegistry};
     use crate::crypto_trust_lifecycle::RevocationList;
     use crate::crypto_trust_verify::{CryptographicStanding, TrustPolicy, VerificationEngine};
 
@@ -228,7 +228,7 @@ mod tests {
             nonce: [9u8; 16],
             not_before: 10,
             expires_at: 1_000,
-            subject_digest: [3u8; 32],
+            subject_digest: vec![3u8; 64],
             audience: "affidavit.cli".to_string(),
         }
     }
@@ -242,33 +242,98 @@ mod tests {
         );
     }
 
-    #[test]
-    fn seam_round_trips_through_the_real_verification_engine() {
-        let p = provider();
-        let mut registry = InMemoryKeyRegistry::new();
-        registry
-            .register(p.key_record(
-                CustodianIdentity {
+    /// Hand-written real ML-DSA-87 provider over the plane's own PQC module:
+    /// the only algorithm the strict CNSA 2.0 engine admits.
+    struct TestMlDsa87Provider {
+        id: KeyId,
+        seed: [u8; 32],
+        public: Vec<u8>,
+    }
+
+    impl TestMlDsa87Provider {
+        fn from_seed(seed: [u8; 32]) -> Self {
+            let pair = crate::crypto_trust_pqc::ml_dsa87_from_seed(&seed);
+            let public = PublicKeyMaterial::MlDsa87(pair.public.clone());
+            let fingerprint = fingerprint_public_key(AlgorithmId::MlDsa87, &public);
+            TestMlDsa87Provider {
+                id: KeyId::from_fingerprint(&fingerprint),
+                seed,
+                public: pair.public.clone(),
+            }
+        }
+
+        fn key_record(&self) -> KeyRecord {
+            let public = PublicKeyMaterial::MlDsa87(self.public.clone());
+            KeyRecord {
+                id: self.id.clone(),
+                algorithm: AlgorithmId::MlDsa87,
+                fingerprint: fingerprint_public_key(AlgorithmId::MlDsa87, &public),
+                custodian: CustodianIdentity {
                     subject: "subject-seam".to_string(),
                     device: None,
                     org: None,
                 },
-                1,
-            ))
-            .expect("register provider key");
-        let engine = VerificationEngine::new(
+                origin: KeyOrigin::Generated,
+                public_key: public,
+                created_epoch: 1,
+            }
+        }
+    }
+
+    impl SigningProvider for TestMlDsa87Provider {
+        fn key_id(&self) -> KeyId {
+            self.id.clone()
+        }
+        fn algorithm(&self) -> AlgorithmId {
+            AlgorithmId::MlDsa87
+        }
+        fn sign(&self, message: &[u8]) -> Result<Vec<u8>, ProviderRefusal> {
+            crate::crypto_trust_pqc::ml_dsa87_sign(
+                &self.seed,
+                message,
+                crate::crypto_trust_verify::ENVELOPE_SIGN_CTX,
+            )
+            .map_err(|e| ProviderRefusal::Provider(e.to_string()))
+        }
+    }
+
+    fn engine_over(registry: InMemoryKeyRegistry) -> VerificationEngine {
+        VerificationEngine::new(
             registry,
             RevocationList::default(),
             crate::crypto_trust_envelope::NonceJournal::default(),
             TrustPolicy::from_graph_defaults().with_now(20),
-        );
+        )
+    }
 
-        let env = envelope_for(p.key_id());
+    #[test]
+    fn seam_round_trips_through_the_real_verification_engine() {
+        let p = TestMlDsa87Provider::from_seed([7u8; 32]);
+        let mut registry = InMemoryKeyRegistry::new();
+        registry
+            .register(p.key_record())
+            .expect("register provider key");
+        let engine = engine_over(registry);
+
+        let mut env = envelope_for(p.key_id());
+        env.algorithm = AlgorithmId::MlDsa87;
+        env.profile = crate::crypto_trust_keys::CryptoProfile::Pqc;
         let detached = sign_with_provider(&p, env).expect("sign via seam");
         let verdict = engine
             .verify_envelope(&detached.envelope, &detached.signature)
             .expect("adjudicate");
         assert_eq!(verdict.standing, CryptographicStanding::Valid);
+    }
+
+    #[test]
+    fn es256_provider_output_is_refused_by_the_strict_engine() {
+        let p = provider();
+        let engine = engine_over(InMemoryKeyRegistry::new());
+        let detached = sign_with_provider(&p, envelope_for(p.key_id())).expect("sign via seam");
+        match engine.verify_envelope(&detached.envelope, &detached.signature) {
+            Err(crate::crypto_trust_verify::VerifyRefusal::ProfileRefused(AlgorithmId::Es256)) => {}
+            other => panic!("expected ProfileRefused(Es256), got {other:?}"),
+        }
     }
 
     #[test]
@@ -283,7 +348,7 @@ mod tests {
 
         let env = envelope_for(p.key_id());
         let mut wrong_alg = env.clone();
-        wrong_alg.algorithm = AlgorithmId::MlDsa65;
+        wrong_alg.algorithm = AlgorithmId::MlDsa87;
         assert!(matches!(
             sign_with_provider(&p, wrong_alg),
             Err(ProviderRefusal::AlgorithmMismatch { .. })

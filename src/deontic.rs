@@ -1,20 +1,29 @@
 //! Deontic Context Parameter Binding & Machine Code Enforcement (FR-PQC-06).
 //!
-//! Enforces ML-DSA-65 deontic context parameter binding:
-//! `Ctx = "STRATA:" || Jurisdiction || DeonticConstraintHash || LeaseEpoch`
+//! Enforces ML-DSA-87 (CNSA 2.0) deontic context parameter binding:
+//! `Ctx = "STRATA:" || Jurisdiction || DeonticConstraintHash(SHA-512) || LeaseEpoch`
 //!
 //! Provides strict fail-closed verification rejecting context mismatches or
 //! signature invalidity, mapped to machine code `0xE301`.
 //!
 //! Also provides error mapping and verification primitives for:
-//! - ML-KEM decapsulation failure (`0xE302`)
+//! - ML-KEM-1024 decapsulation failure (`0xE302`)
 //! - Formal oracle divergence (`0xE303`)
 
-use serde::{Deserialize, Serialize};
+use affidavit_core::alg::{MLDSA87_PK_LEN, MLDSA87_SEED_LEN, MLDSA87_SIG_LEN};
+use affidavit_core::kem::{mlkem1024_decaps, mlkem1024_ss_eq, MlKem1024Secret};
+use affidavit_core::pqc::{mldsa87_keygen, mldsa87_sign, mldsa87_verify, SignMode};
+use affidavit_core::refuse::Refusal;
+use subtle::ConstantTimeEq;
 
-use crate::crypto_trust_pqc::{
-    PqcError, ML_DSA_65_PUBLIC_KEY_LEN, ML_DSA_65_SEED_LEN, ML_DSA_65_SIGNATURE_LEN,
-};
+/// ML-DSA-87 public key length in bytes.
+pub const ML_DSA_87_PUBLIC_KEY_LEN: usize = MLDSA87_PK_LEN;
+/// ML-DSA-87 seed length in bytes.
+pub const ML_DSA_87_SEED_LEN: usize = MLDSA87_SEED_LEN;
+/// ML-DSA-87 signature length in bytes.
+pub const ML_DSA_87_SIGNATURE_LEN: usize = MLDSA87_SIG_LEN;
+/// Deontic constraint digest length (SHA-512).
+pub const DEONTIC_HASH_LEN: usize = 64;
 
 /// Domain-separation context string prefix as defined in STRATA FR-PQC-06.
 pub const STRATA_CTX_PREFIX: &[u8] = b"STRATA:";
@@ -22,7 +31,7 @@ pub const STRATA_CTX_PREFIX: &[u8] = b"STRATA:";
 /// Maximum context string length permitted by FIPS 204 ML-DSA (Algorithm 2).
 pub const MAX_ML_DSA_CONTEXT_LEN: usize = 255;
 
-/// Machine code for ML-DSA-65 signature failure or context mismatch (`0xE301`).
+/// Machine code for ML-DSA-87 signature failure or context mismatch (`0xE301`).
 pub const CODE_DEONTIC_SIG_OR_CONTEXT_MISMATCH: u16 = 0xE301;
 
 /// Machine code for ML-KEM decapsulation failure (`0xE302`).
@@ -37,8 +46,8 @@ pub const CODE_CONTEXT_MISMATCH: u16 = 0xE304;
 /// Typed refusal errors for deontic context parameter binding and PQC verification.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DeonticError {
-    /// ML-DSA-65 signature failure or context mismatch (maps to `0xE301`).
-    #[error("ML-DSA-65 signature failure or context mismatch (0xE301): {0}")]
+    /// ML-DSA-87 signature failure or context mismatch (maps to `0xE301`).
+    #[error("ML-DSA-87 signature failure or context mismatch (0xE301): {0}")]
     SignatureOrContextMismatch(String),
 
     /// ML-KEM decapsulation failure (maps to `0xE302`).
@@ -88,27 +97,31 @@ impl DeonticError {
     }
 }
 
-impl From<PqcError> for DeonticError {
-    fn from(err: PqcError) -> Self {
+impl From<Refusal> for DeonticError {
+    fn from(err: Refusal) -> Self {
         match err {
-            PqcError::MalformedPublicKey => {
-                Self::MalformedPublicKey("invalid ML-DSA public key encoding".to_string())
+            Refusal::BadKey => {
+                Self::MalformedPublicKey("invalid ML-DSA-87 public key encoding".to_string())
             }
-            PqcError::MalformedSignature => {
-                Self::MalformedSignature("invalid ML-DSA signature encoding".to_string())
-            }
-            other => Self::SignatureOrContextMismatch(other.to_string()),
+            Refusal::BadLength => Self::MalformedSignature(
+                "invalid ML-DSA-87 signature or context length".to_string(),
+            ),
+            other => Self::SignatureOrContextMismatch(format!(
+                "{} (0x{:04X})",
+                other.name(),
+                other.code()
+            )),
         }
     }
 }
 
-/// Deontic context binding parameters scoping an ML-DSA-65 sovereign signature.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Deontic context binding parameters scoping an ML-DSA-87 sovereign signature.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct DeonticContext {
     /// Jurisdiction scoping the deontic obligation or permission.
     pub jurisdiction: String,
-    /// 32-byte cryptographic digest of the active deontic constraint set.
-    pub deontic_constraint_hash: [u8; 32],
+    /// 64-byte SHA-512 digest of the active deontic constraint set.
+    pub deontic_constraint_hash: [u8; DEONTIC_HASH_LEN],
     /// Monotonic lease epoch scoping authority validity.
     pub lease_epoch: u64,
 }
@@ -118,7 +131,7 @@ impl DeonticContext {
     #[must_use]
     pub fn new(
         jurisdiction: impl Into<String>,
-        deontic_constraint_hash: [u8; 32],
+        deontic_constraint_hash: [u8; DEONTIC_HASH_LEN],
         lease_epoch: u64,
     ) -> Self {
         Self {
@@ -252,12 +265,12 @@ pub fn construct_deontic_context_unframed(
     construct_deontic_context_raw(jurisdiction, deontic_constraint_hash, lease_epoch)
 }
 
-/// Deterministically signs `msg` with ML-DSA-65 bound to the given deontic context (FIPS 204).
+/// Deterministically signs `msg` with ML-DSA-87 bound to the given deontic context (FIPS 204).
 ///
 /// # Errors
 /// Returns [`DeonticError`] if context construction fails or ML-DSA signing refuses.
 pub fn sign_with_deontic_context(
-    seed: &[u8; ML_DSA_65_SEED_LEN],
+    seed: &[u8; ML_DSA_87_SEED_LEN],
     msg: &[u8],
     context: &DeonticContext,
 ) -> Result<Vec<u8>, DeonticError> {
@@ -265,29 +278,32 @@ pub fn sign_with_deontic_context(
     sign_with_context_raw(seed, msg, &ctx)
 }
 
-/// Deterministically signs `msg` with ML-DSA-65 bound to raw context bytes (FIPS 204).
+/// Deterministically signs `msg` with ML-DSA-87 bound to raw context bytes (FIPS 204),
+/// via `affidavit_core::pqc`. The transient secret is zeroized on drop.
 ///
 /// # Errors
 /// Returns [`DeonticError`] if context length exceeds 255 bytes or signing fails.
 pub fn sign_with_context_raw(
-    seed: &[u8; ML_DSA_65_SEED_LEN],
+    seed: &[u8; ML_DSA_87_SEED_LEN],
     msg: &[u8],
     ctx: &[u8],
 ) -> Result<Vec<u8>, DeonticError> {
     if ctx.len() > MAX_ML_DSA_CONTEXT_LEN {
         return Err(DeonticError::ContextTooLong(ctx.len()));
     }
-    let sk_seed: ml_dsa::Seed = crate::crypto_trust_pqc::canonical_seed(seed).into();
-    let esk = ml_dsa::ExpandedSigningKey::<ml_dsa::MlDsa65>::from_seed(&sk_seed);
-    let sig = esk.sign_deterministic(msg, ctx).map_err(|e| {
-        DeonticError::SignatureOrContextMismatch(format!("ML-DSA signing failed: {e:?}"))
-    })?;
-    Ok(sig.encode().as_slice().to_vec())
+    let (sk, _pk) = mldsa87_keygen(seed);
+    mldsa87_sign(&sk, msg, ctx, SignMode::Deterministic).map_err(|e| {
+        DeonticError::SignatureOrContextMismatch(format!(
+            "ML-DSA-87 signing failed: {} (0x{:04X})",
+            e.name(),
+            e.code()
+        ))
+    })
 }
 
-/// Enforces ML-DSA-65 deontic context binding verification.
+/// Enforces ML-DSA-87 deontic context binding verification.
 ///
-/// Verifies that `sig` is an authentic ML-DSA-65 signature over `msg` under public key `public`,
+/// Verifies that `sig` is an authentic ML-DSA-87 signature over `msg` under public key `public`,
 /// cryptographically bound to `context`:
 /// `Ctx = "STRATA:" || Jurisdiction || DeonticConstraintHash || LeaseEpoch`.
 ///
@@ -304,7 +320,7 @@ pub fn verify_with_deontic_context(
     verify_with_deontic_context_raw(public, msg, sig, &ctx)
 }
 
-/// Enforces ML-DSA-65 deontic context parameter binding directly from parameter fields.
+/// Enforces ML-DSA-87 deontic context parameter binding directly from parameter fields.
 ///
 /// # Errors
 /// Returns [`DeonticError`] mapping to machine code `0xE301` on signature failure or context mismatch.
@@ -320,7 +336,7 @@ pub fn verify_with_deontic_context_params(
     verify_with_deontic_context_raw(public, msg, sig, &ctx)
 }
 
-/// Verifies an ML-DSA-65 signature under raw context bytes.
+/// Verifies an ML-DSA-87 signature under raw context bytes.
 ///
 /// # Errors
 /// Returns [`DeonticError`] mapping to machine code `0xE301` on signature failure or context mismatch.
@@ -333,36 +349,26 @@ pub fn verify_with_deontic_context_raw(
     if ctx.len() > MAX_ML_DSA_CONTEXT_LEN {
         return Err(DeonticError::ContextTooLong(ctx.len()));
     }
-    if public.len() != ML_DSA_65_PUBLIC_KEY_LEN {
+    if public.len() != ML_DSA_87_PUBLIC_KEY_LEN {
         return Err(DeonticError::MalformedPublicKey(format!(
-            "expected {ML_DSA_65_PUBLIC_KEY_LEN} bytes, found {}",
+            "expected {ML_DSA_87_PUBLIC_KEY_LEN} bytes, found {}",
             public.len()
         )));
     }
-    if sig.len() != ML_DSA_65_SIGNATURE_LEN {
+    if sig.len() != ML_DSA_87_SIGNATURE_LEN {
         return Err(DeonticError::MalformedSignature(format!(
-            "expected {ML_DSA_65_SIGNATURE_LEN} bytes, found {}",
+            "expected {ML_DSA_87_SIGNATURE_LEN} bytes, found {}",
             sig.len()
         )));
     }
 
-    let pk = ml_dsa::EncodedVerifyingKey::<ml_dsa::MlDsa65>::try_from(public).map_err(|_| {
-        DeonticError::MalformedPublicKey("invalid ML-DSA public key encoding".to_string())
-    })?;
-    let vk = ml_dsa::VerifyingKey::<ml_dsa::MlDsa65>::decode(&pk);
-
-    let parsed_sig = ml_dsa::Signature::<ml_dsa::MlDsa65>::try_from(sig).map_err(|_| {
-        DeonticError::MalformedSignature("invalid ML-DSA signature encoding".to_string())
-    })?;
-
-    let verified = vk.verify_with_context(msg, ctx, &parsed_sig);
-    if !verified {
-        return Err(DeonticError::SignatureOrContextMismatch(
+    mldsa87_verify(public, msg, ctx, sig).map_err(|e| match e {
+        Refusal::BadSignature => DeonticError::SignatureOrContextMismatch(
             "cryptographic verification failed: invalid signature or deontic context mismatch"
                 .to_string(),
-        ));
-    }
-    Ok(())
+        ),
+        other => DeonticError::from(other),
+    })
 }
 
 /// Enforces structural and semantic equality between expected and actual deontic contexts.
@@ -381,7 +387,35 @@ pub fn enforce_deontic_context_match(
     Ok(())
 }
 
+/// Decapsulates an ML-KEM-1024 ciphertext via `affidavit_core::kem` and enforces
+/// agreement with the expected shared secret (constant-time compare).
+///
+/// # Errors
+/// Returns [`DeonticError::MlKemDecapsulationFailure`] (`0xE302`) if decapsulation
+/// refuses or yields a divergent (implicitly rejected) shared secret.
+pub fn verify_ml_kem_1024_decapsulation(
+    sk: &MlKem1024Secret,
+    ciphertext: &[u8],
+    expected_ss: &[u8; 32],
+) -> Result<(), DeonticError> {
+    let ss = mlkem1024_decaps(sk, ciphertext).map_err(|e| {
+        DeonticError::MlKemDecapsulationFailure(format!(
+            "ML-KEM-1024 decapsulation refused: {} (0x{:04X})",
+            e.name(),
+            e.code()
+        ))
+    })?;
+    if !mlkem1024_ss_eq(&ss, expected_ss) {
+        return Err(DeonticError::MlKemDecapsulationFailure(
+            "ML-KEM-1024 decapsulated shared secret diverges (implicit rejection or corrupted ciphertext)"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
 /// Enforces ML-KEM decapsulation integrity against an expected shared secret.
+/// The comparison is constant-time (`subtle`); a length mismatch is a mismatch.
 ///
 /// # Errors
 /// Returns [`DeonticError::MlKemDecapsulationFailure`] (`0xE302`) if decapsulation failed
@@ -390,7 +424,9 @@ pub fn verify_ml_kem_decapsulation(
     expected_ss: &[u8],
     decapsulated_ss: &[u8],
 ) -> Result<(), DeonticError> {
-    if expected_ss != decapsulated_ss {
+    let equal = expected_ss.len() == decapsulated_ss.len()
+        && bool::from(expected_ss.ct_eq(decapsulated_ss));
+    if !equal {
         return Err(DeonticError::MlKemDecapsulationFailure(
             "ML-KEM decapsulated shared secret does not match expected key material (implicit rejection triggered or corrupted ciphertext)"
                 .to_string(),
@@ -423,7 +459,8 @@ pub fn verify_formal_oracle_signature_agreement(
     primary_sig: &[u8],
     oracle_sig: &[u8],
 ) -> Result<(), DeonticError> {
-    if primary_sig != oracle_sig {
+    let equal = primary_sig.len() == oracle_sig.len() && bool::from(primary_sig.ct_eq(oracle_sig));
+    if !equal {
         return Err(DeonticError::FormalOracleDivergence(
             "formal oracle divergence: primary signature bytes differ from oracle output"
                 .to_string(),
@@ -435,12 +472,25 @@ pub fn verify_formal_oracle_signature_agreement(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::crypto_trust_pqc::ml_dsa65_from_seed;
+    use affidavit_core::kem::{mlkem1024_encaps, mlkem1024_keygen};
+
+    struct Kp {
+        seed: [u8; ML_DSA_87_SEED_LEN],
+        public: [u8; ML_DSA_87_PUBLIC_KEY_LEN],
+    }
+
+    fn ml_dsa87_from_seed(seed: &[u8; ML_DSA_87_SEED_LEN]) -> Kp {
+        let (_sk, public) = mldsa87_keygen(seed);
+        Kp {
+            seed: *seed,
+            public,
+        }
+    }
 
     #[test]
     fn test_context_string_construction() {
         let jurisdiction = "US-FED";
-        let constraint_hash = [0x5Au8; 32];
+        let constraint_hash = [0x5Au8; 64];
         let epoch = 42u64;
 
         let ctx = construct_deontic_context(jurisdiction, &constraint_hash, epoch)
@@ -450,11 +500,11 @@ mod tests {
         let mut expected = Vec::new();
         expected.extend_from_slice(b"STRATA:");
         expected.extend_from_slice(b"US-FED");
-        expected.extend_from_slice(&[0x5Au8; 32]);
+        expected.extend_from_slice(&[0x5Au8; 64]);
         expected.extend_from_slice(&42u64.to_be_bytes());
 
         assert_eq!(ctx, expected);
-        assert_eq!(ctx.len(), 7 + 6 + 32 + 8);
+        assert_eq!(ctx.len(), 7 + 6 + 64 + 8);
 
         // Framed variant stays available and differs from the wire form.
         let framed = construct_deontic_context_framed(
@@ -468,7 +518,7 @@ mod tests {
 
     #[test]
     fn test_deontic_context_struct_roundtrip() {
-        let constraint_hash = [0xDE; 32];
+        let constraint_hash = [0xDE; 64];
         let ctx_obj = DeonticContext::new("EU-GDPR-COURT", constraint_hash, 1024);
 
         let bytes = ctx_obj.to_context_bytes().expect("valid context bytes");
@@ -511,8 +561,8 @@ mod tests {
 
         // Cross-verification under the framed contexts must REFUSE: sign
         // under framed A, verify under framed B.
-        let seed = [0x77u8; ML_DSA_65_SEED_LEN];
-        let kp = ml_dsa65_from_seed(&seed);
+        let seed = [0x77u8; ML_DSA_87_SEED_LEN];
+        let kp = ml_dsa87_from_seed(&seed);
         let msg = b"sk3 collision repro";
         let sig = sign_with_context_raw(&kp.seed, msg, &ctx_a).expect("sign under framed A");
         let res = verify_with_deontic_context_raw(&kp.public, msg, &sig, &ctx_b);
@@ -525,15 +575,15 @@ mod tests {
 
     #[test]
     fn test_signature_validation_with_matching_context() {
-        let seed = [0x33u8; ML_DSA_65_SEED_LEN];
-        let kp = ml_dsa65_from_seed(&seed);
+        let seed = [0x33u8; ML_DSA_87_SEED_LEN];
+        let kp = ml_dsa87_from_seed(&seed);
         let msg = b"certified sovereign transaction log entry";
 
-        let context = DeonticContext::new("GLOBAL-DEFENSE-ZONE", [0x7Cu8; 32], 888);
+        let context = DeonticContext::new("GLOBAL-DEFENSE-ZONE", [0x7Cu8; 64], 888);
 
         // Sign with context
         let sig = sign_with_deontic_context(&kp.seed, msg, &context).expect("signing with context");
-        assert_eq!(sig.len(), ML_DSA_65_SIGNATURE_LEN);
+        assert_eq!(sig.len(), ML_DSA_87_SIGNATURE_LEN);
 
         // Verify with matching context succeeds
         let verdict = verify_with_deontic_context(&kp.public, msg, &sig, &context);
@@ -545,16 +595,16 @@ mod tests {
 
     #[test]
     fn test_fail_closed_rejection_on_mismatched_jurisdiction() {
-        let seed = [0x44u8; ML_DSA_65_SEED_LEN];
-        let kp = ml_dsa65_from_seed(&seed);
+        let seed = [0x44u8; ML_DSA_87_SEED_LEN];
+        let kp = ml_dsa87_from_seed(&seed);
         let msg = b"payload to test jurisdiction domain separation";
 
-        let sign_context = DeonticContext::new("JURISDICTION-ALPHA", [0xAAu8; 32], 500);
+        let sign_context = DeonticContext::new("JURISDICTION-ALPHA", [0xAAu8; 64], 500);
         let sig =
             sign_with_deontic_context(&kp.seed, msg, &sign_context).expect("signing succeeds");
 
         // Verify with mismatched jurisdiction
-        let verify_context = DeonticContext::new("JURISDICTION-BETA", [0xAAu8; 32], 500);
+        let verify_context = DeonticContext::new("JURISDICTION-BETA", [0xAAu8; 64], 500);
         let res = verify_with_deontic_context(&kp.public, msg, &sig, &verify_context);
 
         assert!(res.is_err());
@@ -565,13 +615,13 @@ mod tests {
 
     #[test]
     fn test_fail_closed_rejection_on_mismatched_constraint_hash() {
-        let seed = [0x55u8; ML_DSA_65_SEED_LEN];
-        let kp = ml_dsa65_from_seed(&seed);
+        let seed = [0x55u8; ML_DSA_87_SEED_LEN];
+        let kp = ml_dsa87_from_seed(&seed);
         let msg = b"payload to test deontic constraint hash domain separation";
 
-        let hash_a = [0x11u8; 32];
-        let mut hash_b = [0x11u8; 32];
-        hash_b[31] ^= 0x01; // 1-bit mutation in constraint hash
+        let hash_a = [0x11u8; 64];
+        let mut hash_b = [0x11u8; 64];
+        hash_b[63] ^= 0x01; // 1-bit mutation in constraint hash
 
         let sign_context = DeonticContext::new("JURISDICTION-SHARED", hash_a, 1200);
         let sig =
@@ -589,16 +639,16 @@ mod tests {
 
     #[test]
     fn test_fail_closed_rejection_on_mismatched_epoch() {
-        let seed = [0x66u8; ML_DSA_65_SEED_LEN];
-        let kp = ml_dsa65_from_seed(&seed);
+        let seed = [0x66u8; ML_DSA_87_SEED_LEN];
+        let kp = ml_dsa87_from_seed(&seed);
         let msg = b"payload to test lease epoch domain separation";
 
-        let sign_context = DeonticContext::new("JURISDICTION-SHARED", [0x99u8; 32], 100);
+        let sign_context = DeonticContext::new("JURISDICTION-SHARED", [0x99u8; 64], 100);
         let sig =
             sign_with_deontic_context(&kp.seed, msg, &sign_context).expect("signing succeeds");
 
         // Verify with mismatched epoch (epoch expired / rolled over)
-        let verify_context = DeonticContext::new("JURISDICTION-SHARED", [0x99u8; 32], 101);
+        let verify_context = DeonticContext::new("JURISDICTION-SHARED", [0x99u8; 64], 101);
         let res = verify_with_deontic_context(&kp.public, msg, &sig, &verify_context);
 
         assert!(res.is_err());
@@ -609,23 +659,23 @@ mod tests {
 
     #[test]
     fn test_enforce_deontic_context_match_rejections() {
-        let ctx_orig = DeonticContext::new("ZONE-1", [0x10u8; 32], 7);
+        let ctx_orig = DeonticContext::new("ZONE-1", [0x10u8; 64], 7);
         assert!(enforce_deontic_context_match(&ctx_orig, &ctx_orig).is_ok());
 
         // Differing jurisdiction
-        let ctx_diff_jur = DeonticContext::new("ZONE-2", [0x10u8; 32], 7);
+        let ctx_diff_jur = DeonticContext::new("ZONE-2", [0x10u8; 64], 7);
         let res = enforce_deontic_context_match(&ctx_orig, &ctx_diff_jur);
         assert!(res.is_err());
         assert_eq!(res.unwrap_err().machine_code(), 0xE301);
 
         // Differing hash
-        let ctx_diff_hash = DeonticContext::new("ZONE-1", [0x20u8; 32], 7);
+        let ctx_diff_hash = DeonticContext::new("ZONE-1", [0x20u8; 64], 7);
         let res = enforce_deontic_context_match(&ctx_orig, &ctx_diff_hash);
         assert!(res.is_err());
         assert_eq!(res.unwrap_err().machine_code(), 0xE301);
 
         // Differing epoch
-        let ctx_diff_epoch = DeonticContext::new("ZONE-1", [0x10u8; 32], 8);
+        let ctx_diff_epoch = DeonticContext::new("ZONE-1", [0x10u8; 64], 8);
         let res = enforce_deontic_context_match(&ctx_orig, &ctx_diff_epoch);
         assert!(res.is_err());
         assert_eq!(res.unwrap_err().machine_code(), 0xE301);
@@ -643,7 +693,7 @@ mod tests {
     fn test_context_length_overflow_rejection() {
         // ML-DSA limits context to 255 bytes
         let huge_jurisdiction = "A".repeat(260);
-        let res = construct_deontic_context(&huge_jurisdiction, &[0u8; 32], 1);
+        let res = construct_deontic_context(&huge_jurisdiction, &[0u8; 64], 1);
         assert!(res.is_err());
         let err = res.unwrap_err();
         assert_eq!(err.machine_code(), 0xE301);
@@ -666,6 +716,27 @@ mod tests {
         assert!(res.is_err());
         let err = res.unwrap_err();
         assert_eq!(err.machine_code(), CODE_ML_KEM_DECAPSULATION_FAILURE);
+        assert_eq!(err.machine_code(), 0xE302);
+    }
+
+    #[test]
+    fn test_ml_kem_1024_core_decapsulation_roundtrip_and_divergence() {
+        let (sk, pk) = mlkem1024_keygen(&[0x09u8; 64]);
+        let (ct, ss) = mlkem1024_encaps(&pk, &[0x21u8; 32]).expect("encaps");
+        assert!(verify_ml_kem_1024_decapsulation(&sk, &ct, &ss).is_ok());
+
+        let mut wrong = *ss;
+        wrong[0] ^= 0x01;
+        let err = verify_ml_kem_1024_decapsulation(&sk, &ct, &wrong).unwrap_err();
+        assert_eq!(err.machine_code(), CODE_ML_KEM_DECAPSULATION_FAILURE);
+
+        let err = verify_ml_kem_1024_decapsulation(&sk, &ct[..10], &ss).unwrap_err();
+        assert_eq!(err.machine_code(), 0xE302);
+    }
+
+    #[test]
+    fn test_ml_kem_length_mismatch_is_refused() {
+        let err = verify_ml_kem_decapsulation(&[1u8; 32], &[1u8; 31]).unwrap_err();
         assert_eq!(err.machine_code(), 0xE302);
     }
 

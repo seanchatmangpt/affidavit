@@ -1,14 +1,21 @@
-//! Court: `affi receipt proof-carrying` (+ optional seal/verify under crypto-trust).
+//! Court: `affi receipt proof-carrying` / `proof-carrying-verify` (v26.12.8).
+//!
+//! The OCEL DFG conformance courts (mining/flatten/import) were removed with
+//! the legacy core modules, so the subject mint is a typed
+//! `REFUSED_UNSUPPORTED` — it must fail closed, never mint a subject, never
+//! write `--out`. The seal/v2 verifier is still live (ML-DSA-87, SHA-512
+//! subject digest, 128-hex) and keeps its typed shape/decode/seal refusals.
 //!
 //! Law:
-//! 1. Receipt → grounded DFG subject JSON (non-zero digest, fitness/precision).
-//! 2. Empty --log-ref → typed REFUSED_OCEL_CONFORMANCE_UNGROUNDED.
-//! 3. Missing input → REFUSED_INPUT_MISSING.
-//! 4. Tempering the normative model moves the subject digest.
-//! 5. (crypto-trust) --seal-seed embeds ML-DSA-65; proof-carrying-verify ACCEPT.
+//! 1. Mint with any input shape → REFUSED_UNSUPPORTED, no `--out` file.
+//! 2. Verify: digest missing / not hex / seal missing / sig not hex are typed
+//!    refusals naming the cause.
+//! 3. Verify: a well-formed subject whose seal does not verify under the
+//!    supplied key is REFUSED_SEAL_V2 (REJECT), never ACCEPT.
+//! 4. Positive control: the REFUSED_UNSUPPORTED court fires on a real
+//!    admitted receipt (the refusal is not an artifact of bad input).
 
 use assert_cmd::Command;
-use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use tempfile::TempDir;
@@ -53,34 +60,29 @@ fn mint_receipt(dir: &Path) -> std::path::PathBuf {
     out
 }
 
-fn run_json(dir: &Path, args: &[&str]) -> (i32, Value, String) {
+/// Run `affi receipt <args>`; return (exit code, stdout+stderr).
+fn run(dir: &Path, args: &[&str]) -> (i32, String) {
     let out = affi(dir)
-        .args(["receipt"])
+        .arg("receipt")
         .args(args)
         .output()
-        .expect("spawn");
-    let code = out.status.code().unwrap_or(-1);
-    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
-    let combined = format!("{stdout}{stderr}");
-    let v: Value = serde_json::from_str(stdout.trim())
-        .or_else(|_| {
-            // human mode may mix prose; find the JSON object
-            let start = stdout.find('{').unwrap_or(0);
-            serde_json::from_str(&stdout[start..])
-        })
-        .unwrap_or(Value::Null);
-    (code, v, combined)
+        .expect("spawn affi");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.code().unwrap_or(-1), text)
 }
 
 #[test]
-fn proof_carrying_mints_subject_from_receipt() {
+fn mint_from_admitted_receipt_is_typed_unsupported_and_writes_nothing() {
     let dir = TempDir::new().unwrap();
     let receipt = mint_receipt(dir.path());
     let model = dir.path().join("model.json");
     fs::write(&model, r#"[["create","pay"],["pay","ship"]]"#).unwrap();
     let subject = dir.path().join("subject.json");
-    let (code, v, err) = run_json(
+    let (code, text) = run(
         dir.path(),
         &[
             "proof-carrying",
@@ -98,159 +100,98 @@ fn proof_carrying_mints_subject_from_receipt() {
             subject.to_str().unwrap(),
         ],
     );
-    assert_eq!(code, 0, "mint must succeed: {err}");
-    assert_eq!(v["profile"], "affidavit/ocel-conformance-subject/v1");
-    assert_eq!(v["fitness"], 1.0);
-    assert_eq!(v["precision"], 1.0);
-    let dig = v["subject_digest"].as_str().expect("digest");
-    assert_eq!(dig.len(), 64);
-    assert_ne!(dig, &"0".repeat(64));
-    assert!(subject.exists());
-}
-
-#[test]
-fn empty_log_ref_refuses_before_mint() {
-    let dir = TempDir::new().unwrap();
-    let receipt = mint_receipt(dir.path());
-    let out = affi(dir.path())
-        .args([
-            "receipt",
-            "proof-carrying",
-            "--receipt",
-            receipt.to_str().unwrap(),
-            "--object-type",
-            "order",
-            "--log-ref",
-            "",
-            "--format",
-            "json",
-        ])
-        .output()
-        .unwrap();
-    assert_ne!(out.status.code(), Some(0));
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
+    assert_ne!(code, 0, "removed court must fail closed: {text}");
+    assert!(text.contains("REFUSED_UNSUPPORTED"), "got: {text}");
     assert!(
-        text.contains("REFUSED_OCEL_CONFORMANCE_UNGROUNDED") || text.contains("log-ref"),
-        "got: {text}"
+        !subject.exists(),
+        "a refused mint must not write a subject file"
     );
 }
 
 #[test]
-fn missing_input_is_typed_refusal() {
+fn mint_without_input_is_also_typed_unsupported() {
     let dir = TempDir::new().unwrap();
-    let out = affi(dir.path())
-        .args([
-            "receipt",
+    let (code, text) = run(
+        dir.path(),
+        &[
             "proof-carrying",
             "--object-type",
             "order",
             "--format",
             "json",
-        ])
-        .output()
-        .unwrap();
-    assert_ne!(out.status.code(), Some(0));
-    let text = format!(
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+        ],
     );
-    assert!(text.contains("REFUSED_INPUT_MISSING"), "got: {text}");
+    assert_ne!(code, 0, "got: {text}");
+    assert!(text.contains("REFUSED_UNSUPPORTED"), "got: {text}");
+}
+
+fn write_subject(dir: &Path, body: &str) -> std::path::PathBuf {
+    let p = dir.join("subject.json");
+    fs::write(&p, body).unwrap();
+    p
 }
 
 #[test]
-fn model_temper_moves_subject_digest() {
+fn verify_refuses_subject_without_digest() {
     let dir = TempDir::new().unwrap();
-    let receipt = mint_receipt(dir.path());
-    let honest = dir.path().join("honest.json");
-    let tempered = dir.path().join("tempered.json");
-    fs::write(&honest, r#"[["create","pay"],["pay","ship"]]"#).unwrap();
-    fs::write(&tempered, r#"[["create","pay"],["pay","CANCEL"]]"#).unwrap();
-
-    let (_, a, _) = run_json(
+    let p = write_subject(dir.path(), r#"{"profile":"x"}"#);
+    let (code, text) = run(
         dir.path(),
-        &[
-            "proof-carrying",
-            "--receipt",
-            receipt.to_str().unwrap(),
-            "--object-type",
-            "order",
-            "--model",
-            honest.to_str().unwrap(),
-            "--format",
-            "json",
-        ],
+        &["proof-carrying-verify", p.to_str().unwrap(), "--pk", "00"],
     );
-    let (_, b, _) = run_json(
-        dir.path(),
-        &[
-            "proof-carrying",
-            "--receipt",
-            receipt.to_str().unwrap(),
-            "--object-type",
-            "order",
-            "--model",
-            tempered.to_str().unwrap(),
-            "--format",
-            "json",
-        ],
-    );
-    assert_ne!(
-        a["subject_digest"], b["subject_digest"],
-        "temper must move the seal subject"
-    );
+    assert_ne!(code, 0, "got: {text}");
+    assert!(text.contains("REFUSED_SUBJECT_SHAPE"), "got: {text}");
+    assert!(text.contains("subject_digest"), "got: {text}");
 }
 
-#[cfg(feature = "crypto-trust")]
 #[test]
-fn seal_and_verify_round_trip() {
+fn verify_refuses_non_hex_digest() {
     let dir = TempDir::new().unwrap();
-    let receipt = mint_receipt(dir.path());
-    let model = dir.path().join("model.json");
-    fs::write(&model, r#"[["create","pay"],["pay","ship"]]"#).unwrap();
-    let subject = dir.path().join("subject.json");
-    let seed = "a5".repeat(32);
-    let (code, v, err) = run_json(
+    let p = write_subject(dir.path(), r#"{"subject_digest":"zz","seal":{"sig":"00"}}"#);
+    let (code, text) = run(
+        dir.path(),
+        &["proof-carrying-verify", p.to_str().unwrap(), "--pk", "00"],
+    );
+    assert_ne!(code, 0, "got: {text}");
+    assert!(text.contains("REFUSED_HEX_DECODE"), "got: {text}");
+}
+
+#[test]
+fn verify_refuses_subject_without_seal() {
+    let dir = TempDir::new().unwrap();
+    let digest = "ab".repeat(64);
+    let p = write_subject(dir.path(), &format!(r#"{{"subject_digest":"{digest}"}}"#));
+    let (code, text) = run(
+        dir.path(),
+        &["proof-carrying-verify", p.to_str().unwrap(), "--pk", "00"],
+    );
+    assert_ne!(code, 0, "got: {text}");
+    assert!(text.contains("REFUSED_SUBJECT_SHAPE"), "got: {text}");
+    assert!(text.contains("seal.sig"), "got: {text}");
+}
+
+#[test]
+fn verify_rejects_a_seal_that_does_not_verify() {
+    // Well-formed 128-hex SHA-512 digest and hex sig/pk, but the sig is not an
+    // ML-DSA-87 signature (wrong length) and the key is not a real key: the
+    // verifier must REJECT with a typed seal refusal, never ACCEPT.
+    let dir = TempDir::new().unwrap();
+    let digest = "ab".repeat(64);
+    let p = write_subject(
+        dir.path(),
+        &format!(r#"{{"subject_digest":"{digest}","seal":{{"sig":"00ff"}}}}"#),
+    );
+    let (code, text) = run(
         dir.path(),
         &[
-            "proof-carrying",
-            "--receipt",
-            receipt.to_str().unwrap(),
-            "--object-type",
-            "order",
-            "--model",
-            model.to_str().unwrap(),
-            "--seal-seed",
-            &seed,
-            "--format",
-            "json",
-            "--out",
-            subject.to_str().unwrap(),
-        ],
-    );
-    assert_eq!(code, 0, "seal mint: {err}");
-    let pk = v["seal"]["pk"].as_str().expect("pk embedded");
-    let out = affi(dir.path())
-        .args([
-            "receipt",
             "proof-carrying-verify",
-            subject.to_str().unwrap(),
+            p.to_str().unwrap(),
             "--pk",
-            pk,
-            "--format",
-            "json",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "verify: {}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+            &"11".repeat(2592),
+        ],
     );
+    assert_ne!(code, 0, "bad seal must not ACCEPT: {text}");
+    assert!(text.contains("REFUSED_SEAL_V2"), "got: {text}");
+    assert!(text.contains("REJECT"), "got: {text}");
+    assert!(!text.contains("ACCEPT (seal/v2)"), "got: {text}");
 }

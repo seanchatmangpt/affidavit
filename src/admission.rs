@@ -7,9 +7,10 @@
 //!
 //! 1. re-runs the structural certify pipeline ([`crate::verifier::verify`]),
 //!    which checks chain integrity, continuity, commitment well-formedness, and
-//!    the conformance profile, and
-//! 2. mints `Admitted` **only** if the verdict is ACCEPT, otherwise returns a
-//!    named [`AffidavitRefusal`].
+//!    the conformance profile (this court runs first),
+//! 2. runs the wasm4pm-compat OCEL structural law over the projected log, and
+//! 3. mints `Admitted` **only** if both pass, otherwise returns a named
+//!    [`AffidavitRefusal`].
 //!
 //! This is the load-bearing law of the whole project: a receipt that did not
 //! pass the court has no path to the `Admitted` type. Minting `Admitted` by
@@ -91,13 +92,15 @@ fn project_to_ocel(receipt: &Receipt) -> OcelLog {
 
 /// The Layer 2 transition: `Receipt` → `Evidence<Receipt, Admitted, AffidavitReceiptChain>`.
 ///
-/// Mints `Admitted` ONLY after BOTH courts pass, atomically (ARDPRD §4):
+/// Mints `Admitted` ONLY after BOTH courts pass, atomically (ARDPRD §4), in
+/// this order:
 ///
-/// 1. the **wasm4pm-compat OCEL structural law** ([`OcelLog::validate`]) — the
+/// 1. the **affidavit certify pipeline** ([`crate::verifier::verify`]) — chain
+///    integrity (recompute, not trust the stored hash), continuity, commitments
+///    (plus a single-type-per-object-id check);
+/// 2. the **wasm4pm-compat OCEL structural law** ([`OcelLog::validate`]) — the
 ///    receipt's event/object graph is non-empty and link-consistent, refusing
-///    by name (`EmptyEventObjectLinks` / `DanglingEventObjectLink`) otherwise;
-/// 2. the **affidavit certify pipeline** ([`crate::verifier::verify`]) — chain
-///    integrity (recompute, not trust the stored hash), continuity, commitments.
+///    by name (`EmptyEventObjectLinks` / `DanglingEventObjectLink`) otherwise.
 ///
 /// On any refusal, `Admitted` is never produced. This is the ONLY honest path to
 /// the admitted carrier; `show`/`load` deliberately do not mint it. The witnesses
@@ -122,14 +125,9 @@ fn project_to_ocel(receipt: &Receipt) -> OcelLog {
 /// ```
 pub fn admit(receipt: Receipt) -> Result<AdmittedReceipt, AffidavitRefusal> {
     Admission::<Receipt, AffidavitReceiptChain>::check(receipt, |r| {
-        // Court 1 — the wasm4pm-compat OCEL structural law. Runs from outside the
-        // producer; a receipt with no event-object structure cannot satisfy it.
-        project_to_ocel(r)
-            .validate()
-            .map_err(AffidavitRefusal::OcelLawViolation)?;
-
-        // Court 2 — affidavit's chain/continuity/commitment law. Re-runs the
-        // irreproducible BLAKE3 chain rather than trusting the stored hash.
+        // Court 1 — affidavit's chain/continuity/commitment law. Re-runs the
+        // irreproducible SHA-512 chain rather than trusting the stored hash.
+        // It runs first so a tampered chain is never masked by an OCEL refusal.
         let verdict = crate::verifier::verify(r);
         if !verdict.accepted {
             let first_fail = verdict
@@ -143,6 +141,27 @@ pub fn admit(receipt: Receipt) -> Result<AdmittedReceipt, AffidavitRefusal> {
                 reason: verdict.reason,
             });
         }
+
+        // An object id must carry one type across the whole receipt: the
+        // admitted OCEL log and the verifier's per-event laws must agree on
+        // what an object is.
+        let mut typed: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+        for o in r.events.iter().flat_map(|ev| ev.objects.iter()) {
+            if let Some(prev) = typed.insert(o.id.as_str(), o.obj_type.as_str()) {
+                if prev != o.obj_type.as_str() {
+                    return Err(AffidavitRefusal::StructuralLawViolation {
+                        stage: "object_typing".to_string(),
+                        reason: format!("object {} is typed both {prev} and {}", o.id, o.obj_type),
+                    });
+                }
+            }
+        }
+
+        // Court 2 — the wasm4pm-compat OCEL structural law. Runs from outside the
+        // producer; a receipt with no event-object structure cannot satisfy it.
+        project_to_ocel(r)
+            .validate()
+            .map_err(AffidavitRefusal::OcelLawViolation)?;
         Ok(())
     })
     .map(Admission::into_evidence)
@@ -153,7 +172,7 @@ pub fn admit(receipt: Receipt) -> Result<AdmittedReceipt, AffidavitRefusal> {
 mod tests {
     use super::*;
     use crate::ocel::{build_event, object_ref, SeqCounter};
-    use crate::types::{Blake3Hash, OperationEvent};
+    use crate::types::{OperationEvent, Sha512Hash};
 
     /// Build an honest, court-passing receipt.
     fn honest_receipt() -> Receipt {
@@ -194,7 +213,7 @@ mod tests {
             seq: 0,
             event_type: "create".to_string(),
             objects: vec![], // <- the empty room
-            payload_commitment: Blake3Hash::from_bytes(b"content"),
+            payload_commitment: Sha512Hash::from_bytes(b"content"),
         };
         let chain_hash = crate::chain::recompute_chain(std::slice::from_ref(&objectless))
             .expect("recompute chain");
@@ -222,6 +241,45 @@ mod tests {
     }
 
     #[test]
+    fn one_object_id_with_two_types_is_refused() {
+        let mut asm = crate::chain::ChainAssembler::new();
+        let mut counter = SeqCounter::new();
+        for (kind, payload) in [("artifact", b"a".as_slice()), ("seal", b"b".as_slice())] {
+            let event = build_event("create", vec![object_ref("o", kind)], payload, &mut counter)
+                .expect("build event");
+            asm.append(event).expect("append");
+        }
+        match admit(asm.finalize()).err() {
+            Some(AffidavitRefusal::StructuralLawViolation { stage, .. }) => {
+                assert_eq!(stage, "object_typing");
+            }
+            other => panic!("expected object_typing refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tampered_and_objectless_receipt_reports_the_chain_failure() {
+        let objectless = OperationEvent {
+            id: "evt-0".to_string(),
+            seq: 0,
+            event_type: "create".to_string(),
+            objects: vec![],
+            payload_commitment: Sha512Hash::from_bytes(b"content"),
+        };
+        let receipt = Receipt::sealed(
+            crate::chain::FORMAT_VERSION.to_string(),
+            vec![objectless],
+            Sha512Hash::from_bytes(b"not the chain hash"),
+        );
+        match admit(receipt).err() {
+            Some(AffidavitRefusal::StructuralLawViolation { stage, .. }) => {
+                assert_eq!(stage, "chain_integrity");
+            }
+            other => panic!("expected chain_integrity refusal, got {other:?}"),
+        }
+    }
+
+    #[test]
     fn forged_receipt_cannot_be_admitted() {
         // THE load-bearing witness (ARDPRD §9): a structurally-invalid receipt
         // is REFUSED by name and never reaches Admitted. If this test passes
@@ -238,7 +296,7 @@ mod tests {
             seq: 5, // illegal: continuity requires contiguous-from-0
             event_type: "create".to_string(),
             objects: vec![object_ref("file-1", "artifact")],
-            payload_commitment: Blake3Hash::from_bytes(b"content"),
+            payload_commitment: Sha512Hash::from_bytes(b"content"),
         };
         // Recompute a matching chain so the failure is structural, not a hash mismatch.
         let chain_hash = crate::chain::recompute_chain(std::slice::from_ref(&forged_event))

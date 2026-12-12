@@ -7,7 +7,7 @@
 //! Value assertions under test:
 //! 1. `sbom-attest`       — real SLSA provenance over a CycloneDX fixture
 //!    with bom-refs: attested dependency edge count equals the fixture's 4
-//!    declared edges; primary component and BLAKE3 content address are read
+//!    declared edges; primary component and SHA-512 content address are read
 //!    structurally; the event lands in the working chain.
 //! 2. `sbom-scan`         — real component/VEX counts: 4 components, 2
 //!    advisory matches (purl + cpe coordinates), one suppressed by a VEX
@@ -186,8 +186,8 @@ fn sbom_attest_attests_the_real_dependency_edges() {
         "primary component must be read structurally from the fixture"
     );
     assert!(
-        att["sbom_address"].as_str().is_some_and(|s| s.len() == 64),
-        "sbom_address must be a BLAKE3 hex content address; got {att}"
+        att["sbom_address"].as_str().is_some_and(|s| s.len() == 128),
+        "sbom_address must be a SHA-512 hex content address; got {att}"
     );
     assert!(
         parsed["event_seq"].is_u64(),

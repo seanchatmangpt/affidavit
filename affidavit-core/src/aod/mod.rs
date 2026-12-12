@@ -10,14 +10,13 @@
 //! * **Historical Witness** ([`verify_witness`]): shared envelope only; returns
 //!   inert [`WitnessAttestation`] with **zero** pointers into Region 3.
 //!
-//! Numeric refusals occupy `0xE501..=0xE50D` (see [`AodRefusal`]).
+//! Numeric refusals occupy `0xE501..=0xE50E` plus `0xE529` (see [`AodRefusal`]).
 
 mod envelope;
 mod layout;
 mod live;
 mod refuse;
 mod witness;
-#[cfg(feature = "alloc")]
 mod writer;
 
 pub use envelope::{shared_envelope_check, EnvelopeOk};
@@ -25,12 +24,10 @@ pub use layout::{
     align64, pad64, AodHeader, AodShadow, BufferEntry, AOD_DIR_ENTRY_LEN, AOD_HEADER_LEN,
     AOD_MAGIC, AOD_MIN_FILE_LEN, AOD_PQC_SEAL_LEN, AOD_SHADOW_LEN, DOMAIN_AOD_SEAL,
 };
-#[cfg(feature = "alloc")]
 pub use live::InMemoryLeaseRegistry;
 pub use live::{map_live, AodView, CompiledOntology, LeaseRegistry};
 pub use refuse::AodRefusal;
 pub use witness::{verify_witness, WitnessAttestation};
-#[cfg(feature = "alloc")]
 pub use writer::{
     fold_aod_tips, rematerialize_pages, rotate_aod, seal_aod, AodBufferSpec, SealParams,
 };

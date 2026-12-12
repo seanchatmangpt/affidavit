@@ -3,7 +3,7 @@
 //! Maps receipt event_type values to the source file and line number
 //! of their corresponding Rust handler functions.
 
-use lsp_max::lsp_types_max::{Location, Position, Range, Url};
+use super::types::{Location, Position, Range};
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -32,11 +32,8 @@ fn handler_map() -> &'static BTreeMap<&'static str, (&'static str, u32)> {
 pub fn goto_definition_for_event_type(event_type: &str) -> Option<Location> {
     let (path, line) = handler_map().get(event_type)?;
 
-    let workspace_root = std::env::current_dir()
-        .map(|p| p.display().to_string())
-        .unwrap_or_default();
-    let uri_str = format!("file://{}/{}", workspace_root, path);
-    let uri = uri_str.parse().ok()?;
+    let workspace_root = std::env::current_dir().ok()?.display().to_string();
+    let uri = format!("file://{}/{}", workspace_root, path);
 
     Some(Location {
         uri,

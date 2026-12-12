@@ -8,11 +8,11 @@
 //! object:
 //!
 //! 1. **The base receipt's own law is untouched.** `affidavit`'s `Receipt` is
-//!    a BLAKE3 hash chain whose `Deserialize` recomputes the chain hash, so a
+//!    a SHA-512 hash chain whose `Deserialize` recomputes the chain hash, so a
 //!    tampered base cannot even become a `Receipt` value — the derived
 //!    `Deserialize` on [`SealedReceipt`] inherits that door-slam for free.
 //! 2. **The seal binds WHO attests it.** The envelope's `subject_digest` must
-//!    equal the domain-separated BLAKE3 digest of the receipt's content
+//!    equal the domain-separated SHA-512 digest of the receipt's content
 //!    address ([`subject_digest_of`]); [`seal_receipt`] refuses a mismatch and
 //!    [`verify_sealed`] re-checks the binding before spending any verifier
 //!    effort.
@@ -43,7 +43,7 @@ pub const ENVELOPE_VERSION: &str = "CTP-ENVELOPE-v1";
 
 /// Digest algorithm over the domain-separated subject pre-image
 /// (ctp:canon-JCS ctp:digestAlgorithm).
-pub const DIGEST_ALGORITHM: &str = "BLAKE3";
+pub const DIGEST_ALGORITHM: &str = "SHA-512";
 
 /// A provenance receipt bound to the signature envelope that attests it.
 ///
@@ -96,9 +96,9 @@ impl From<serde_json::Error> for SealError {
 /// differing by a single event byte diverges.
 ///
 /// The digest is over the receipt's canonical content address — itself a
-/// BLAKE3 of the receipt's sorted-key canonical JSON — under the trust-plane
+/// SHA-512 of the receipt's sorted-key canonical JSON — under the trust-plane
 /// domain tag; [`DIGEST_ALGORITHM`] names the algorithm of this outer digest.
-pub fn subject_digest_of(receipt: &Receipt) -> Result<[u8; 32], SealError> {
+pub fn subject_digest_of(receipt: &Receipt) -> Result<[u8; 64], SealError> {
     let address = content_address(receipt).map_err(|err| SealError::Chain(err.to_string()))?;
     Ok(digest(DOMAIN_TAG, &[address.as_hex().as_bytes()]))
 }
@@ -118,7 +118,7 @@ pub fn seal_receipt(
     envelope: SignatureEnvelope,
     signature: Vec<u8>,
 ) -> Result<SealedReceipt, SealError> {
-    if envelope.subject_digest != subject_digest_of(receipt)? {
+    if envelope.subject_digest.as_slice() != subject_digest_of(receipt)?.as_slice() {
         return Err(SealError::SubjectMismatch);
     }
     Ok(SealedReceipt {
@@ -139,7 +139,7 @@ pub fn verify_sealed(
     sealed: &SealedReceipt,
     engine: &VerificationEngine,
 ) -> Result<CryptographicVerdict, SealError> {
-    if sealed.envelope.subject_digest != subject_digest_of(&sealed.base)? {
+    if sealed.envelope.subject_digest.as_slice() != subject_digest_of(&sealed.base)?.as_slice() {
         return Err(SealError::SubjectMismatch);
     }
     engine
@@ -153,7 +153,6 @@ mod tests {
     use super::*;
     use crate::chain::ChainAssembler;
     use crate::crypto_trust_envelope::NonceJournal;
-    use crate::crypto_trust_es256::Es256SigningKey;
     use crate::crypto_trust_keys::{
         fingerprint_public_key, AlgorithmId, CryptoProfile, CustodianIdentity, InMemoryKeyRegistry,
         KeyId, KeyOrigin, KeyRecord, KeyRegistry, PublicKeyMaterial,
@@ -162,6 +161,21 @@ mod tests {
     use crate::crypto_trust_verify::{CryptographicStanding, TrustPolicy};
     use crate::ocel::{build_event, object_ref, SeqCounter};
     use crate::verifier::verify;
+    use affidavit_core::pqc::{mldsa87_keygen, mldsa87_sign, MlDsa87Secret, SignMode};
+
+    /// Signs the envelope's canonical pre-image under the envelope context.
+    fn sign_envelope(signing: &MlDsa87Secret, envelope: &SignatureEnvelope) -> Vec<u8> {
+        let input = envelope
+            .signing_input_checked()
+            .expect("canonical pre-image");
+        mldsa87_sign(
+            signing,
+            &input,
+            crate::crypto_trust_verify::ENVELOPE_SIGN_CTX,
+            SignMode::Deterministic,
+        )
+        .expect("fixture signature")
+    }
 
     /// A real one-event receipt from the canonical assembler — never a
     /// hand-built struct (external construction is unconstructable anyway).
@@ -179,15 +193,17 @@ mod tests {
         assembler.finalize()
     }
 
-    /// A real ES256 signing key and its registry record (the same fixture
-    /// shape the verification module's court uses).
-    fn es256_fixture(tag: u8) -> (Es256SigningKey, KeyRecord) {
-        let signing = Es256SigningKey::from_seed(&[tag; 32]).expect("valid fixture scalar");
-        let public = PublicKeyMaterial::Es256Sec1(signing.public_key_sec1());
-        let fingerprint = fingerprint_public_key(AlgorithmId::Es256, &public);
+    /// A real ML-DSA-87 signing key and its registry record (the same
+    /// fixture shape the verification module's court uses).
+    fn mldsa87_fixture(tag: u8) -> (MlDsa87Secret, KeyRecord) {
+        let mut seed = [0x5Cu8; 32];
+        seed[0] = tag;
+        let (signing, pk) = mldsa87_keygen(&seed);
+        let public = PublicKeyMaterial::MlDsa87(pk.to_vec());
+        let fingerprint = fingerprint_public_key(AlgorithmId::MlDsa87, &public);
         let record = KeyRecord {
             id: KeyId::from_fingerprint(&fingerprint),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             fingerprint,
             custodian: CustodianIdentity {
                 subject: "subject-a".to_string(),
@@ -206,22 +222,22 @@ mod tests {
     /// real domain-separated document, never the empty fallback). The
     /// signature is applied by the caller over its pre-image.
     fn envelope_bound_to(
-        subject: [u8; 32],
+        subject: [u8; 64],
         nonce_tag: u8,
         kid: crate::crypto_trust_keys::KeyId,
     ) -> SignatureEnvelope {
         SignatureEnvelope {
             version: ENVELOPE_VERSION.to_string(),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             key_id: kid,
-            profile: CryptoProfile::Classical,
+            profile: CryptoProfile::Pqc,
             policy_epoch: 1,
             revocation_epoch: 0,
             generation: 1,
             nonce: [nonce_tag; 16],
             not_before: 0,
             expires_at: 4_102_444_800, // 2100-01-01T00:00:00Z, JCS-safe
-            subject_digest: subject,
+            subject_digest: subject.to_vec(),
             audience: "affidavit.seal".to_string(),
         }
     }
@@ -245,12 +261,12 @@ mod tests {
     /// envelope pre-image.
     fn seal_real(
         receipt: &Receipt,
-        signing: &Es256SigningKey,
+        signing: &MlDsa87Secret,
         kid: crate::crypto_trust_keys::KeyId,
     ) -> Result<SealedReceipt, SealError> {
         let subject = subject_digest_of(receipt)?;
         let envelope = envelope_bound_to(subject, 0x5E, kid);
-        let signature = signing.sign(&envelope.signing_input());
+        let signature = sign_envelope(signing, &envelope);
         seal_receipt(receipt, envelope, signature)
     }
 
@@ -259,7 +275,7 @@ mod tests {
         assert_eq!(SEALED_RECEIPT_FORMAT, "PQ-SEAL-v1");
         assert_eq!(DOMAIN_TAG, "affidavit.crypto-trust-plane.v1");
         assert_eq!(ENVELOPE_VERSION, "CTP-ENVELOPE-v1");
-        assert_eq!(DIGEST_ALGORITHM, "BLAKE3");
+        assert_eq!(DIGEST_ALGORITHM, "SHA-512");
     }
 
     #[test]
@@ -283,7 +299,7 @@ mod tests {
         let receipt = real_receipt(b"round-trip");
         assert!(verify(&receipt).accepted, "base receipt must certify");
 
-        let (signing, record) = es256_fixture(1);
+        let (signing, record) = mldsa87_fixture(1);
         let sealed = seal_real(&receipt, &signing, record.id.clone()).expect("lawful seal");
 
         assert_eq!(SEALED_RECEIPT_FORMAT, "PQ-SEAL-v1");
@@ -302,13 +318,13 @@ mod tests {
     fn wrong_subject_digest_refused_by_variant() {
         let receipt = real_receipt(b"binding-test");
         let other = real_receipt(b"a-different-receipt");
-        let (signing, record) = es256_fixture(2);
+        let (signing, record) = mldsa87_fixture(2);
         let engine = engine_with(&record);
 
         // Envelope bound to `other`, offered with `receipt`: refused at seal.
         let subject_other = subject_digest_of(&other).expect("digest other");
         let envelope = envelope_bound_to(subject_other, 0x5F, record.id.clone());
-        let signature = signing.sign(&envelope.signing_input());
+        let signature = sign_envelope(&signing, &envelope);
         match seal_receipt(&receipt, envelope, signature) {
             Err(SealError::SubjectMismatch) => {}
             other => panic!("expected SubjectMismatch, got {other:?}"),
@@ -333,7 +349,7 @@ mod tests {
     #[test]
     fn tampered_base_bytes_fail_deserialization() {
         let receipt = real_receipt(b"tamper-base");
-        let (signing, record) = es256_fixture(3);
+        let (signing, record) = mldsa87_fixture(3);
         let sealed = seal_real(&receipt, &signing, record.id.clone()).expect("lawful seal");
 
         let json = serde_json::to_string(&sealed).expect("sealed serializes");
@@ -366,7 +382,7 @@ mod tests {
     #[test]
     fn tampered_signature_is_a_decided_invalid_verdict() {
         let receipt = real_receipt(b"tamper-sig");
-        let (signing, record) = es256_fixture(4);
+        let (signing, record) = mldsa87_fixture(4);
         let mut sealed = seal_real(&receipt, &signing, record.id.clone()).expect("lawful seal");
         assert!(!sealed.signature.is_empty());
         let last = sealed.signature.len() - 1;
@@ -382,7 +398,7 @@ mod tests {
     #[test]
     fn serde_round_trip_preserves_the_seal() {
         let receipt = real_receipt(b"round-trip-wire");
-        let (signing, record) = es256_fixture(5);
+        let (signing, record) = mldsa87_fixture(5);
         let sealed = seal_real(&receipt, &signing, record.id.clone()).expect("lawful seal");
         let bytes = serde_json::to_vec(&sealed).expect("serializes");
         let back: SealedReceipt =

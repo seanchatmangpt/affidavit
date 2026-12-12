@@ -110,13 +110,15 @@ affidavit/
 - `lsp-max` — Language server extensions
 
 **External crates**:
-- `blake3` — Content addressing & chain hashing
-- `ml-dsa` — FIPS 204 ML-DSA-65 signatures (RustCrypto). Operator law: no
+- `sha2` — SHA-512 content addressing & chain hashing (no BLAKE3, v26.12.8)
+- `ml-dsa` — FIPS 204 ML-DSA-87 signatures (RustCrypto). Operator law: no
   crypto algorithm is implemented in this project; every algorithm is an
-  external dependency. The signature surface in `affidavit-core` and the WASM artifact is PQC (ML-DSA-65,
-  SLH-DSA-SHA2-128s, ML-KEM-768), ships unconditionally — no PQC feature
+  external dependency. The v26.12.8 surface in `affidavit-core` and the WASM
+  artifact is CNSA 2.0 PQC^2 (ML-DSA-87, ML-KEM-1024, SHA-512, AES-256-GMAC,
+  LMS verify per SP 800-208), ships unconditionally — no PQC feature
   flag — and includes the WASM artifact. Zero hand-implemented cryptography;
-  KAT validation runs through the external implementation.
+  KAT validation runs through the external implementation. See the
+  Zero-BLAKE3 PQC^2 law section below.
 - `serde` / `serde_json` — Serialization
 - `anyhow` / `thiserror` — Error handling
 - `linkme` — Plugin discovery
@@ -128,7 +130,7 @@ affidavit/
 
 ### 1. The Receipt Chain
 
-A receipt is a **BLAKE3 chain of operation-events**:
+A receipt is a **SHA-512 chain of operation-events** (v26.12.8; digests shown below are illustrative and shorter than the real 64 B values):
 
 ```json
 {
@@ -154,7 +156,7 @@ A receipt is a **BLAKE3 chain of operation-events**:
 }
 ```
 
-Each event's content-address (`blake3(payload)`) is stored as `commitment`. The rolling chain hash folds each event's bytes into the next, so **any edit propagates through all later links**.
+Each event's content-address (`sha512(payload)`) is stored as `commitment`. The rolling chain hash folds each event's bytes into the next, so **any edit propagates through all later links**.
 
 ### 2. Sealing & Immutability
 
@@ -176,9 +178,9 @@ The verifier maps 1:1 to a C4 Level-3 component view:
 |---|-------|-----------|-------|
 | 1 | `decode` | decode | Receipt is present & version field parses |
 | 2 | `check_format` | check_format | `format_version == "core/v1"` |
-| 3 | `chain_integrity` | check_chain_integrity | Recompute rolling BLAKE3; must match stored `chain_hash` |
+| 3 | `chain_integrity` | check_chain_integrity | Recompute rolling SHA-512; must match stored `chain_hash` |
 | 4 | `continuity` | resolve_continuity | `seq` contiguous from 0; event IDs unique |
-| 5 | `verify_commitments` | verify_commitments | Each commitment is a well-formed BLAKE3 digest |
+| 5 | `verify_commitments` | verify_commitments | Each commitment is a well-formed SHA-512 digest |
 | 6 | `evaluate_profile` | evaluate_profile | Profile `core/v1`: each event has `event_type` & commitment |
 | 7 | `emit_verdict` | emit Verdict | ACCEPT iff all stages pass; else REJECT with first failure reason |
 
@@ -288,7 +290,7 @@ Output shows:
 
 **Unit tests** (`src/lib.rs`):
 - Chain construction & sealing
-- BLAKE3 commitment verification
+- SHA-512 commitment verification
 - Event admission gates
 
 **Dispatch tests** (`src/handlers.rs`):
@@ -369,7 +371,7 @@ pub static MY_HANDLER: EventHandler = EventHandler::new("my-type", handle_my_eve
 - **Event types:** lowercase + dash (`build`, `test`, `audit-log`)
 - **Object IDs:** `id:type[:qualifier]` format (`repo:main`, `suite:unit:fast`)
 - **Commitment digests:** lowercase hex, no prefix
-- **Receipt files:** blake3 hash of canonical bytes OR named `.json`
+- **Receipt files:** SHA-512 hash of canonical bytes OR named `.json`
 
 ### Error Handling
 
@@ -398,11 +400,45 @@ fail if you skip step 1 or step 4.
    wrapper delegating to `crate::handlers::my_verb`
 3. Add the `pub mod` line to `src/verbs/mod.rs` and the handler to
    `src/handlers.rs`
-4. Add a `VerbEntry` to `REGISTRY` in `src/registry.rs` and bump the count in
-   `registry_entry_count_matches_constant`
-5. Add a test that fails if the wiring is removed
-6. Update `completions/affi.{bash,zsh,fish}`
-7. (Optional) Add an example in `examples/`
+4. Add a `VerbEntry` to `REGISTRY` in `src/registry.rs`, add the new file to
+   `VERB_SOURCES` (must stay exhaustive over `src/verbs/mod.rs`), and bump the
+   pinned counts (`registry_entry_count_matches_constant`, the pinned
+   `verb_count()` in `tests/docs_verb_parity.rs`)
+5. Update all five completion files `completions/affi.{bash,zsh,fish,ps1,nu}`
+   including each `Registry verbs: N` header (`tests/completions_drift.rs`)
+6. Render `docs/reference/verbs/<verb>.md` with
+   `python3 scripts/render_verb_docs.py` (`tests/docs_verb_parity.rs`)
+7. Add a test that fails if the wiring is removed
+8. Gates: `tests/completions_drift.rs`, `tests/docs_verb_parity.rs`,
+   `tests/release_identity.rs`, then `just validate`
+9. (Optional) Add an example in `examples/`
+
+### Zero-BLAKE3 strict CNSA 2.0 PQC^2 law (v26.12.8)
+
+- Root package stays `affidavit` (bin `affi`); root `Cargo.toml` is the
+  `[workspace]` root with members `affidavit-core`, `affidavit-wasm`,
+  `affidavit-gatekeeper-wasm`. Dependencies pin in `[workspace.dependencies]`
+  (default-features off); nested `Cargo.lock` files are retired.
+- No BLAKE3 in any crate. Digests are SHA-512, untruncated (64 B), via
+  `digest::sha512` / `sha512_domain` (preimage = u64be(len(domain)) || domain
+  || each part as u64be(len) || part). Merkle: leaf `sha512(0x00||d)`, node
+  `sha512(0x01||l||r)`.
+- SHA-256 only in `lms_sp800_208.rs`, `hc2_webauthn.rs`, `crypto_trust_sa2a.rs`.
+- Removed surface: FROST, BLS aggregate, ZK range, X-Wing, SLH-DSA (reserved
+  id only), ed25519, k256, bulletproofs. Do not reintroduce.
+- `affidavit-core` (`no_std` + `alloc`, zero `[features]`, zero optional deps):
+  `refuse` (closed `Refusal` E501..E529), `alg` (AlgId, key_id), `digest`,
+  `gmac` (AES-256 GMAC, HKDF-SHA-512 epoch keys, `IvCounter`), `pqc`
+  (ML-DSA-87: hedged/deterministic/external-mu), `kem` (ML-KEM-1024 with
+  caller-supplied entropy), `lms_sp800_208` (LMS verify, `verify_foundry_pqc2`
+  dual LMS + ML-DSA-87), `ctrt_v2` (384 B), `phi_lease` (192 B lease, lock-free
+  `LeaseTable`, `ReplayWindow`), `meter` (256 B `FMUM`), `pccf` (768 B
+  `PCCF0002`), `aoq1_v4` (192 B prefix), `hc2_webauthn` (AFFI-HC2 v1), `jcs`
+  (duplicate keys refused, E524), `erase` (AFFI-ERASE-v1). Layouts: see
+  `docs/PRD_ARD_AFFIDAVIT_V26_12_8.md`.
+- Code rules: no unwrap/expect/indexing in non-test code; secrets are
+  `ZeroizeOnDrop` with no `Clone`/`Copy`/`Debug`; compares via `subtle`; no
+  hand-rolled crypto; public items documented.
 
 ### Extend the Verifier
 
@@ -499,7 +535,7 @@ cargo test receipt_determinism -- --test-threads=1
 ### Benchmarked Operations (see `benches/receipt_operations.rs`)
 
 - **Emit event:** ~100µs (JSON parse + admission + sealing)
-- **Assemble 100 events:** ~50ms (rolling BLAKE3 computation)
+- **Assemble 100 events:** ~50ms (rolling SHA-512 computation)
 - **Verify 100-event receipt:** ~75ms (full 7-stage pipeline)
 - **Memory (100 events):** ~500KB (typical)
 
@@ -535,7 +571,7 @@ affi diagnose receipt.json --suggest-fixes
 ```bash
 affi diagnose receipt.json --verbose
 # Check object IDs are "id:type[:qualifier]"
-# Check commitments are valid BLAKE3 digests (hex, 64 chars)
+# Check commitments are valid SHA-512 digests (hex, 128 chars)
 ```
 
 ### Receipt Doesn't Verify in LSP Hover
@@ -568,7 +604,7 @@ MIT OR Apache-2.0
 
 ## References
 
-- [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) — Content addressing
+- [FIPS 180-4 SHA-512](https://csrc.nist.gov/pubs/fips/180-4/upd1/final) — Content addressing
 - [Serde](https://serde.rs/) — Serialization framework
 - [OpenTelemetry](https://opentelemetry.io/) — Observability standards
 - [OCEL](https://www.ocel-standard.org/) — Object-Centric Event Logs
@@ -583,7 +619,7 @@ MIT OR Apache-2.0
 
 Global law: [[entropic-annealing-doctrine]]. Repo-specific clauses:
 
-- **Affi is the sovereign CLI** — the CTRT wire codec, ML-DSA-65 signing,
+- **Affi is the sovereign CLI** — the CTRT wire codec, ML-DSA-87 signing,
   dossier emit/inspect, and all court-receipt verbs live here; CTT stays
   lib-only. No clap/bin surface returns to chicago-tdd-tools.
 - **Every court needs a vacuity sweep** — no receipt without a positive

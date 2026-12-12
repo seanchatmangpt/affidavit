@@ -17,7 +17,7 @@ Deontic logic formalizes modal notions of obligation, permission, and prohibitio
 
 ## 2. Silicon Enforcement
 
-By embedding deontic status into the signed pre-image of the BLAKE3 rolling hash:
+By embedding deontic status into the signed pre-image of the SHA-512 rolling hash:
 - An enterprise cannot alter its legal classification without breaking the cryptographic signature.
 - An auditor can mechanically evaluate compliance without evaluating prose contracts.
 - A smart contract or autonomous agent can branch execution deterministically based on verified deontic bits.

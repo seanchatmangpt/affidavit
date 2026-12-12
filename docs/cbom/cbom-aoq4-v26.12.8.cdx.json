@@ -1,0 +1,509 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.6",
+  "serialNumber": "urn:uuid:4a0c8e1d-2b6f-4d57-9c31-a04012080001",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-08T22:00:00Z",
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "aoq4-cbom",
+          "version": "26.12.8",
+          "description": "AOQ4 v26.12.8 CBOM, lane L03"
+        }
+      ]
+    },
+    "component": {
+      "type": "library",
+      "bom-ref": "pkg:cargo/fmam-aoq4@26.12.8",
+      "name": "fmam-aoq4",
+      "version": "26.12.8",
+      "description": "AOQ4 wire protocol: CNSA 2.0 Category-5 profiles 0xC2A0 and 0xC2A1"
+    },
+    "properties": [
+      {
+        "name": "aoq4:profile",
+        "value": "AOQ4-CATEGORY5-2027-2028"
+      }
+    ]
+  },
+  "components": [
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/ml-dsa-87",
+      "name": "ML-DSA-87",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "87",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "keygen",
+            "sign",
+            "verify"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.3.19"
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "NIST FIPS 204 / NSA CNSA 2.0"
+        },
+        {
+          "name": "aoq4:geometry_bytes",
+          "value": "pk=2592,sk=4896,sig=4627"
+        },
+        {
+          "name": "aoq4:role",
+          "value": "identity and quorum signatures"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/ml-kem-1024",
+      "name": "ML-KEM-1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kem",
+          "parameterSetIdentifier": "1024",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "keygen",
+            "encapsulate",
+            "decapsulate"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.4.3"
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "NIST FIPS 203 / NSA CNSA 2.0"
+        },
+        {
+          "name": "aoq4:geometry_bytes",
+          "value": "pk=1568,ct=1568,ss=32"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/ecdh-secp384r1",
+      "name": "ECDH-secp384r1",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "key-agree",
+          "parameterSetIdentifier": "secp384r1",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "keygen",
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 192,
+          "nistQuantumSecurityLevel": 0
+        },
+        "oid": "1.3.132.0.34"
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "NIST SP 800-56A Rev. 3 / FIPS 186-5 P-384"
+        },
+        {
+          "name": "aoq4:geometry_bytes",
+          "value": "share=97 (uncompressed point),ss=48"
+        },
+        {
+          "name": "aoq4:note",
+          "value": "classical-only component of the hybrid; no quantum security claimed alone"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/combiner/secp384r1mlkem1024",
+      "name": "SecP384r1MLKEM1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "combiner",
+          "parameterSetIdentifier": "SecP384r1MLKEM1024",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "encapsulate",
+            "decapsulate",
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "RFC 10024 / IANA TLS group 0x11ED"
+        },
+        {
+          "name": "aoq4:geometry_bytes",
+          "value": "share=1665 (97+1568),raw_ss=80 (48||32)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/aes-256-gmac",
+      "name": "AES-256-GMAC",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "mac",
+          "parameterSetIdentifier": "256",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "tag",
+            "verify"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5,
+          "mode": "gcm"
+        },
+        "oid": "2.16.840.1.101.3.4.1.46"
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "NIST FIPS 197 / SP 800-38D"
+        },
+        {
+          "name": "aoq4:tag_bytes",
+          "value": "16"
+        },
+        {
+          "name": "aoq4:iv_derivation",
+          "value": "base_iv XOR sequence_no in last 8 bytes"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/sha-512",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "512",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "digest"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "2.16.840.1.101.3.4.2.3"
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "NIST FIPS 180-4"
+        },
+        {
+          "name": "aoq4:truncation_policy",
+          "value": "anchors use [0..32] of SHA-512 by explicit field width; slab and ladder digests are 64 bytes"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/hkdf-sha-512",
+      "name": "HKDF-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "kdf",
+          "parameterSetIdentifier": "512",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "keyderive"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "RFC 5869 over HMAC-SHA-512"
+        },
+        {
+          "name": "aoq4:info_format",
+          "value": "AOQ4-v26.12.8/ || label || profile_id_be2 || transcript_hash(64)"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/lms-sha256-m32",
+      "name": "LMS-SHA256-M32",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "signature",
+          "parameterSetIdentifier": "LMS_SHA256_M32_H10..H25 / LMOTS_SHA256_N32_W1..W8",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        },
+        "oid": "1.2.840.113549.1.9.16.3.17"
+      },
+      "properties": [
+        {
+          "name": "aoq4:standard",
+          "value": "RFC 8554 / NIST SP 800-208"
+        },
+        {
+          "name": "aoq4:role",
+          "value": "cold witness only; N24 typecodes refused with 0xE589"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/alg/pccf-v2-sha512-ladder",
+      "name": "AOQ4-PCCF-V2-SHA512-Ladder",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "hash",
+          "parameterSetIdentifier": "8x255 single-block SHA-512 ladder, 768 bytes",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "digest",
+            "verify"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        {
+          "name": "aoq4:domain_strings",
+          "value": "AOQ4-HL2-V2\\0 / AOQ4-HL2-ROOT-V2 / AOQ4-HL2-SEAL-V2"
+        },
+        {
+          "name": "aoq4:refusal",
+          "value": "0xE58C"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/combiner/mldsa87-quorum-kofn",
+      "name": "ML-DSA-87-Quorum-KofN",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {
+          "primitive": "combiner",
+          "parameterSetIdentifier": "k-of-n over distinct SHA-512(pubkey)",
+          "executionEnvironment": "software-plain-ram",
+          "cryptoFunctions": [
+            "verify"
+          ],
+          "classicalSecurityLevel": 256,
+          "nistQuantumSecurityLevel": 5
+        }
+      },
+      "properties": [
+        {
+          "name": "aoq4:dedupe",
+          "value": "SHA-512(signer_pubkey)"
+        },
+        {
+          "name": "aoq4:refusal",
+          "value": "0xE58A"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "aoq4/profile/cnsa2-pure-l5",
+      "name": "CNSA2_PURE_L5",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "version": "4",
+          "cipherSuites": [
+            {
+              "name": "CNSA2_PURE_L5",
+              "algorithms": [
+                "crypto/alg/ml-kem-1024",
+                "crypto/alg/ml-dsa-87",
+                "crypto/alg/aes-256-gmac",
+                "crypto/alg/sha-512",
+                "crypto/alg/hkdf-sha-512",
+                "crypto/alg/lms-sha256-m32",
+                "crypto/alg/pccf-v2-sha512-ladder",
+                "crypto/combiner/mldsa87-quorum-kofn"
+              ],
+              "identifiers": [
+                "0xC2",
+                "0xA0"
+              ]
+            }
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "aoq4:profile_id",
+          "value": "0xC2A0"
+        },
+        {
+          "name": "aoq4:key_share_bytes",
+          "value": "1568/1568"
+        },
+        {
+          "name": "aoq4:raw_ss_bytes",
+          "value": "32"
+        },
+        {
+          "name": "aoq4:kem",
+          "value": "ML-KEM-1024 only"
+        },
+        {
+          "name": "aoq4:fallback",
+          "value": "none; unpinned downgrade refused 0xE587"
+        }
+      ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "aoq4/profile/nato-eu-hybrid-l5",
+      "name": "NATO_EU_HYBRID_L5",
+      "cryptoProperties": {
+        "assetType": "protocol",
+        "protocolProperties": {
+          "type": "other",
+          "version": "4",
+          "cipherSuites": [
+            {
+              "name": "NATO_EU_HYBRID_L5",
+              "algorithms": [
+                "crypto/combiner/secp384r1mlkem1024",
+                "crypto/alg/ecdh-secp384r1",
+                "crypto/alg/ml-kem-1024",
+                "crypto/alg/ml-dsa-87",
+                "crypto/alg/aes-256-gmac",
+                "crypto/alg/sha-512",
+                "crypto/alg/hkdf-sha-512",
+                "crypto/alg/lms-sha256-m32",
+                "crypto/alg/pccf-v2-sha512-ladder",
+                "crypto/combiner/mldsa87-quorum-kofn"
+              ],
+              "identifiers": [
+                "0xC2",
+                "0xA1"
+              ]
+            }
+          ]
+        }
+      },
+      "properties": [
+        {
+          "name": "aoq4:profile_id",
+          "value": "0xC2A1"
+        },
+        {
+          "name": "aoq4:key_share_bytes",
+          "value": "1665"
+        },
+        {
+          "name": "aoq4:raw_ss_bytes",
+          "value": "80"
+        },
+        {
+          "name": "aoq4:kem",
+          "value": "RFC 10024 SecP384r1MLKEM1024, IANA group 0x11ED"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:cargo/fmam-aoq4@26.12.8",
+      "dependsOn": [
+        "aoq4/profile/cnsa2-pure-l5",
+        "aoq4/profile/nato-eu-hybrid-l5"
+      ]
+    },
+    {
+      "ref": "aoq4/profile/cnsa2-pure-l5",
+      "dependsOn": [
+        "crypto/alg/ml-kem-1024",
+        "crypto/alg/ml-dsa-87",
+        "crypto/alg/aes-256-gmac",
+        "crypto/alg/sha-512",
+        "crypto/alg/hkdf-sha-512",
+        "crypto/alg/lms-sha256-m32",
+        "crypto/alg/pccf-v2-sha512-ladder",
+        "crypto/combiner/mldsa87-quorum-kofn"
+      ]
+    },
+    {
+      "ref": "aoq4/profile/nato-eu-hybrid-l5",
+      "dependsOn": [
+        "crypto/combiner/secp384r1mlkem1024",
+        "crypto/alg/ml-dsa-87",
+        "crypto/alg/aes-256-gmac",
+        "crypto/alg/sha-512",
+        "crypto/alg/hkdf-sha-512",
+        "crypto/alg/lms-sha256-m32",
+        "crypto/alg/pccf-v2-sha512-ladder",
+        "crypto/combiner/mldsa87-quorum-kofn"
+      ]
+    },
+    {
+      "ref": "crypto/combiner/secp384r1mlkem1024",
+      "dependsOn": [
+        "crypto/alg/ecdh-secp384r1",
+        "crypto/alg/ml-kem-1024",
+        "crypto/alg/hkdf-sha-512"
+      ]
+    },
+    {
+      "ref": "crypto/alg/hkdf-sha-512",
+      "dependsOn": [
+        "crypto/alg/sha-512"
+      ]
+    },
+    {
+      "ref": "crypto/alg/pccf-v2-sha512-ladder",
+      "dependsOn": [
+        "crypto/alg/sha-512"
+      ]
+    },
+    {
+      "ref": "crypto/combiner/mldsa87-quorum-kofn",
+      "dependsOn": [
+        "crypto/alg/ml-dsa-87",
+        "crypto/alg/sha-512"
+      ]
+    }
+  ]
+}

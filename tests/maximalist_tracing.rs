@@ -20,12 +20,12 @@ use std::collections::BTreeSet;
 /// The format version this verifier knows how to certify.
 const STANDARD_VERSION: &str = FORMAT_VERSION;
 
-/// Expected hex length of a BLAKE3-256 digest (32 bytes → 64 hex chars).
-const BLAKE3_HEX_LEN: usize = 64;
+/// Expected hex length of a SHA-512 digest (64 bytes → 128 hex chars).
+const SHA512_HEX_LEN: usize = 128;
 
-/// Whether a hex string is a well-formed lowercase BLAKE3-256 digest.
+/// Whether a hex string is a well-formed lowercase SHA-512 digest.
 fn is_well_formed_hash(hex: &str) -> bool {
-    hex.len() == BLAKE3_HEX_LEN
+    hex.len() == SHA512_HEX_LEN
         && hex
             .chars()
             .all(|c| c.is_ascii_hexdigit() && !c.is_uppercase())
@@ -244,7 +244,7 @@ fn stage_verify_commitments(receipt: &Receipt) -> CheckOutcome {
                 stage: "verify_commitments".to_string(),
                 passed: false,
                 detail: format!(
-                    "event {} has a malformed commitment (expected {BLAKE3_HEX_LEN} lowercase hex chars)",
+                    "event {} has a malformed commitment (expected {SHA512_HEX_LEN} lowercase hex chars)",
                     event.id
                 ),
             };
@@ -253,7 +253,7 @@ fn stage_verify_commitments(receipt: &Receipt) -> CheckOutcome {
     CheckOutcome {
         stage: "verify_commitments".to_string(),
         passed: true,
-        detail: "all commitments are well-formed BLAKE3 digests".to_string(),
+        detail: "all commitments are well-formed SHA-512 digests".to_string(),
     }
 }
 
@@ -285,7 +285,7 @@ fn stage_evaluate_profile(receipt: &Receipt) -> CheckOutcome {
 mod tests {
     use super::*;
     use affidavit::chain::ChainAssembler;
-    use affidavit::types::{Blake3Hash, ObjectRef, OperationEvent};
+    use affidavit::types::{ObjectRef, OperationEvent, Sha512Hash};
     use opentelemetry_sdk::trace::{Sampler, SdkTracerProvider};
 
     fn event(id: &str, seq: u64, event_type: &str, payload: &[u8]) -> OperationEvent {
@@ -298,7 +298,7 @@ mod tests {
                 obj_type: "artifact".to_string(),
                 qualifier: None,
             }],
-            payload_commitment: Blake3Hash::from_bytes(payload),
+            payload_commitment: Sha512Hash::from_bytes(payload),
         }
     }
 

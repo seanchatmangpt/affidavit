@@ -388,7 +388,7 @@ Standing is scoped to what `tests/brce_ledger.rs` and `examples/brce_court.rs` e
 
 Components:
 
-- `BrceLedger`: append-only JSON-lines ledger; each record is BLAKE3-chained
+- `BrceLedger`: append-only JSON-lines ledger; each record is SHA-512-chained
   (`H(seq, prev, entry)`) and fsync'd on append. The ledger accepts any entry; it is not an
   authority.
 - `BrcePipeline`: parse -> route -> admit/refuse -> construct -> DO (`prepare` writes the

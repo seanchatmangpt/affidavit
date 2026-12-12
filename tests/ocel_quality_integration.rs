@@ -438,7 +438,7 @@ fn test_quality_measurement_event_structure() -> Result<(), Box<dyn std::error::
 
     // Verify payload commitment is well-formed
     let hex = event.payload_commitment.as_hex();
-    assert_eq!(hex.len(), 64, "BLAKE3 hash should be 64 hex chars");
+    assert_eq!(hex.len(), 128, "SHA-512 digest should be 128 hex chars");
     assert!(
         hex.chars().all(|c| c.is_ascii_hexdigit()),
         "Hash should be valid hex"

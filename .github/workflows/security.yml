@@ -25,3 +25,18 @@ jobs:
         run: cargo audit
         # Only fail on actual vulnerabilities, not warnings
         continue-on-error: false
+
+  deny:
+    name: cargo deny (advisories, licenses, bans, sources)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      # deny.toml is the single policy: documented advisory ignores, permissive
+      # licenses, zero-BLAKE3 / no C crypto / no weak digests bans.
+      - name: cargo deny check
+        run: cargo deny check

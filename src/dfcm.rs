@@ -5,7 +5,7 @@
 //! the graph. This module certifies evidence only; it grants no actuation authority.
 
 use crate::standing::{Standing, StandingReceipt};
-use crate::types::Blake3Hash;
+use crate::types::Sha512Hash;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +13,17 @@ pub const DFCM_PROFILE: &str = "affidavit/dfcm/v1";
 pub const DFCM_CLAIM_CEILING: &str =
     "EXACT_SUBJECT_RELEASE_CLOSURE_ONLY_NO_RUNTIME_MERGE_PUBLICATION_OR_DEPLOYMENT_INFERENCE";
 pub const DFCM_AUTHORITY_CEILING: &str = "EVIDENCE_ONLY_NO_SELECT_CONSTRUCT_OR_DO_AUTHORITY";
+
+/// Hard ceiling on `DfcmProfile::frontier_budget`. The budget is attacker
+/// controlled on the verify/deserialize path, so it is bounded before any
+/// frontier expansion allocates.
+pub const MAX_FRONTIER_BUDGET: usize = 4096;
+/// Hard ceiling on obligations in one profile (bounds `minimize` CPU on untrusted input).
+pub const MAX_OBLIGATIONS: usize = 256;
+/// Hard ceiling on proof paths per obligation.
+pub const MAX_PATHS_PER_OBLIGATION: usize = 64;
+/// Hard ceiling on subject requirements per proof path.
+pub const MAX_SUBJECTS_PER_PATH: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
@@ -41,7 +52,7 @@ pub struct EvidenceKey {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EvidenceWitness {
     pub key: EvidenceKey,
-    pub commitment: Blake3Hash,
+    pub commitment: Sha512Hash,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,7 +148,7 @@ pub struct DfcmReceipt {
     pub obligations: Vec<ObligationEvaluation>,
     pub minimal_frontiers: Vec<MinimalFrontier>,
     pub closed: bool,
-    pub receipt_hash: Blake3Hash,
+    pub receipt_hash: Sha512Hash,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,11 +164,24 @@ pub enum DfcmRefusal {
     DuplicateEvidenceRequirement(ExactSubject, EvidenceKey),
     DuplicateObservation(ExactSubject),
     DuplicateEvidenceWitness(ExactSubject, EvidenceKey),
-    MalformedBlake3(&'static str),
+    MalformedSha512(&'static str),
     StandingReceiptInvalid(ExactSubject, String),
     StandingReceiptSubjectMismatch(ExactSubject, ExactSubject),
     StandingReceiptStandingMismatch(ExactSubject, String, String),
-    FrontierBudgetExceeded { budget: usize, required: usize },
+    /// The observation's standing receipt does not carry the pinned standing
+    /// capability / known constraint names (a self-minted receipt shape).
+    StandingReceiptAuthority(ExactSubject, String),
+    /// A profile dimension exceeds its hard ceiling (untrusted-input CPU guard).
+    ProfileTooLarge(&'static str),
+    FrontierBudgetExceeded {
+        budget: usize,
+        required: usize,
+    },
+    /// The caller-supplied budget exceeds [`MAX_FRONTIER_BUDGET`] (untrusted-input DoS guard).
+    FrontierBudgetAboveCeiling {
+        budget: usize,
+        ceiling: usize,
+    },
     NonCanonicalOrder(&'static str),
     WrongProfile,
     WrongClaimCeiling,
@@ -309,7 +333,13 @@ fn evaluate(
                         });
                     }
                 }
-                if req.require_standing_receipt && obs.standing_receipt.is_none() {
+                // A required ALIVE standing is never closed by the observation's
+                // self-declared `standing` alone: a profile that demands ALIVE
+                // implies the sealed standing receipt, whatever the caller-set
+                // `require_standing_receipt` flag says.
+                let receipt_required = req.require_standing_receipt
+                    || matches!(req.required_standing, Some(Standing::Alive));
+                if receipt_required && obs.standing_receipt.is_none() {
                     gaps.insert(ClosureGap::MissingStandingReceipt {
                         subject: req.subject.clone(),
                     });
@@ -355,7 +385,7 @@ fn minimal_frontiers(
         if required > budget {
             return Err(DfcmRefusal::FrontierBudgetExceeded { budget, required });
         }
-        let mut next = Vec::with_capacity(required);
+        let mut next = Vec::new();
         for existing in &frontiers {
             for path in &paths {
                 let mut combined = existing.clone();
@@ -392,8 +422,32 @@ fn validate_profile(profile: &DfcmProfile) -> Result<(), DfcmRefusal> {
     if profile.frontier_budget == 0 {
         return Err(DfcmRefusal::ZeroFrontierBudget);
     }
+    if profile.frontier_budget > MAX_FRONTIER_BUDGET {
+        return Err(DfcmRefusal::FrontierBudgetAboveCeiling {
+            budget: profile.frontier_budget,
+            ceiling: MAX_FRONTIER_BUDGET,
+        });
+    }
     if profile.obligations.is_empty() {
         return Err(DfcmRefusal::NoObligations);
+    }
+    if profile.obligations.len() > MAX_OBLIGATIONS {
+        return Err(DfcmRefusal::ProfileTooLarge("obligations"));
+    }
+    if profile
+        .obligations
+        .iter()
+        .any(|o| o.paths.len() > MAX_PATHS_PER_OBLIGATION)
+    {
+        return Err(DfcmRefusal::ProfileTooLarge("paths_per_obligation"));
+    }
+    if profile
+        .obligations
+        .iter()
+        .flat_map(|o| o.paths.iter())
+        .any(|p| p.subjects.len() > MAX_SUBJECTS_PER_PATH)
+    {
+        return Err(DfcmRefusal::ProfileTooLarge("subjects_per_path"));
     }
     let mut obligation_ids = BTreeSet::new();
     for o in &profile.obligations {
@@ -468,6 +522,12 @@ fn validate_observations(observations: &[SubjectObservation]) -> Result<(), Dfcm
                     nested,
                 ));
             }
+            if let Some(reason) = crate::ecosystem::standing_authority_refusal(receipt) {
+                return Err(DfcmRefusal::StandingReceiptAuthority(
+                    o.subject.clone(),
+                    reason.to_string(),
+                ));
+            }
             if receipt.standing != o.standing {
                 return Err(DfcmRefusal::StandingReceiptStandingMismatch(
                     o.subject.clone(),
@@ -523,7 +583,7 @@ fn hash_material(
     obligations: &[ObligationEvaluation],
     minimal_frontiers: &[MinimalFrontier],
     closed: bool,
-) -> Result<Blake3Hash, DfcmRefusal> {
+) -> Result<Sha512Hash, DfcmRefusal> {
     let material = Material {
         profile,
         claim_ceiling,
@@ -540,7 +600,7 @@ fn hash_material(
     bytes.extend_from_slice(DFCM_PROFILE.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&canonical);
-    Ok(Blake3Hash::from_bytes(&bytes))
+    Ok(Sha512Hash::from_bytes(&bytes))
 }
 
 fn text(field: &'static str, value: &str) -> Result<(), DfcmRefusal> {
@@ -557,12 +617,16 @@ fn exact(field: &'static str, value: &ExactSubject) -> Result<(), DfcmRefusal> {
         Ok(())
     }
 }
-fn hash(field: &'static str, value: &Blake3Hash) -> Result<(), DfcmRefusal> {
+fn hash(field: &'static str, value: &Sha512Hash) -> Result<(), DfcmRefusal> {
     let value = value.as_hex();
-    if value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if value.len() == 128
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
         Ok(())
     } else {
-        Err(DfcmRefusal::MalformedBlake3(field))
+        Err(DfcmRefusal::MalformedSha512(field))
     }
 }
 fn standing_name(value: Standing) -> &'static str {
@@ -592,7 +656,7 @@ impl<'de> Deserialize<'de> for DfcmReceipt {
             obligations: Vec<ObligationEvaluation>,
             minimal_frontiers: Vec<MinimalFrontier>,
             closed: bool,
-            receipt_hash: Blake3Hash,
+            receipt_hash: Sha512Hash,
         }
         let raw = Raw::deserialize(deserializer)?;
         let receipt = DfcmReceipt {
@@ -608,6 +672,165 @@ impl<'de> Deserialize<'de> for DfcmReceipt {
         };
         receipt.verify().map_err(D::Error::custom)?;
         Ok(receipt)
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::items_after_test_module)]
+mod tests {
+    use super::*;
+
+    fn subject() -> ExactSubject {
+        ExactSubject {
+            repository: "r".into(),
+            candidate: "c".into(),
+        }
+    }
+
+    fn profile(budget: usize, standing: Option<Standing>) -> DfcmProfile {
+        DfcmProfile {
+            release: "t".into(),
+            certifier: subject(),
+            frontier_budget: budget,
+            obligations: vec![Obligation {
+                id: "O".into(),
+                description: "d".into(),
+                paths: vec![ProofPath {
+                    name: "p".into(),
+                    subjects: vec![SubjectRequirement {
+                        subject: subject(),
+                        required_evidence: vec![],
+                        required_standing: standing,
+                        require_standing_receipt: false,
+                    }],
+                }],
+            }],
+        }
+    }
+
+    fn observation(standing: Standing) -> SubjectObservation {
+        SubjectObservation {
+            subject: subject(),
+            standing,
+            evidence: vec![],
+            standing_receipt: None,
+        }
+    }
+
+    #[test]
+    fn budget_above_ceiling_is_refused_before_expansion() {
+        let result = certify_dfcm(
+            profile(usize::MAX, None),
+            vec![observation(Standing::Unknown)],
+        );
+        assert_eq!(
+            result.err(),
+            Some(DfcmRefusal::FrontierBudgetAboveCeiling {
+                budget: usize::MAX,
+                ceiling: MAX_FRONTIER_BUDGET
+            })
+        );
+    }
+
+    #[test]
+    fn required_alive_without_standing_receipt_does_not_close() {
+        let receipt = certify_dfcm(
+            profile(1, Some(Standing::Alive)),
+            vec![observation(Standing::Alive)],
+        )
+        .expect("certifies with a gap, not a refusal");
+        assert!(!receipt.closed, "self-declared ALIVE must not close");
+        let gaps: Vec<&ClosureGap> = receipt
+            .minimal_frontiers
+            .iter()
+            .flat_map(|f| f.gaps.iter())
+            .collect();
+        assert!(gaps
+            .iter()
+            .any(|g| matches!(g, ClosureGap::MissingStandingReceipt { .. })));
+    }
+
+    #[test]
+    fn oversized_profile_dimensions_are_refused() {
+        let mut p = profile(1, None);
+        let path = p.obligations[0].paths[0].clone();
+        p.obligations[0].paths = (0..=MAX_PATHS_PER_OBLIGATION)
+            .map(|i| ProofPath {
+                name: format!("p{i}"),
+                subjects: path.subjects.clone(),
+            })
+            .collect();
+        assert_eq!(
+            certify_dfcm(p, vec![observation(Standing::Unknown)]).err(),
+            Some(DfcmRefusal::ProfileTooLarge("paths_per_obligation"))
+        );
+        let mut p = profile(1, None);
+        let ob = p.obligations[0].clone();
+        p.obligations = (0..=MAX_OBLIGATIONS)
+            .map(|i| Obligation {
+                id: format!("O{i}"),
+                ..ob.clone()
+            })
+            .collect();
+        assert_eq!(
+            certify_dfcm(p, vec![observation(Standing::Unknown)]).err(),
+            Some(DfcmRefusal::ProfileTooLarge("obligations"))
+        );
+    }
+
+    #[test]
+    fn standing_receipt_with_foreign_capability_is_refused() {
+        use crate::ocel::{build_event, object_ref, SeqCounter};
+        use crate::standing::SubjectIdentity;
+        use crate::standing::{certify_standing, StandingObservation};
+        use wasm4pm_compat::authority::{AuthorityConstraint, AuthorityEnvelope, Capability};
+        use wasm4pm_compat::receipt::Digest;
+        use wasm4pm_compat::witness::RustTypestateLaw;
+
+        let mut assembler = crate::chain::ChainAssembler::new();
+        let mut counter = SeqCounter::new();
+        let event = build_event(
+            "dfcm-test",
+            vec![object_ref("dfcm", "graph")],
+            b"admitted dfcm observation",
+            &mut counter,
+        )
+        .expect("event");
+        assembler.append(event).expect("append");
+        let admitted = crate::admission::admit(assembler.finalize()).expect("admitted");
+        let foreign = AuthorityEnvelope::new(
+            Capability::<RustTypestateLaw>::new(
+                "some.other-capability",
+                Digest::new("sha512:affidavit-standing-v2"),
+            ),
+            vec![AuthorityConstraint::RequiresWitness],
+            "repo:x".to_string(),
+        );
+        let receipt = certify_standing(
+            &admitted,
+            &foreign,
+            StandingObservation {
+                subject: SubjectIdentity {
+                    subject: "r".to_string(),
+                    base: "b".to_string(),
+                    tree: "t".to_string(),
+                    candidate: "c".to_string(),
+                },
+                observation_commitment: Sha512Hash::from_bytes(b"x"),
+                standing: Standing::Unknown,
+                execution: None,
+                verification: None,
+                replay: None,
+                previous_receipt: None,
+            },
+        )
+        .expect("well-formed standing");
+        let mut o = observation(Standing::Unknown);
+        o.standing_receipt = Some(receipt);
+        assert!(matches!(
+            certify_dfcm(profile(1, None), vec![o]),
+            Err(DfcmRefusal::StandingReceiptAuthority(..))
+        ));
     }
 }
 

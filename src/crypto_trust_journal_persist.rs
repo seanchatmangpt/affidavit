@@ -23,7 +23,7 @@
 //!
 //! ATOMICITY LAW: `record` and `prune` never write the live path in place.
 //! The next file image is written to a same-directory tmp sibling
-//! `.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>` (same filesystem, so
+//! `.<name>.tmp-<pid>-<sha512(time, pid, path)[..8] hex>` (same filesystem, so
 //! rename is atomic; unique per attempt, so two processes never stage into
 //! one temporary and a pre-placed name cannot be predicted), created with
 //! `create_new(true)` — a pre-placed symlink (or any leftover) at the staged
@@ -173,8 +173,14 @@ fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
+        out.push(
+            HEX.get((byte >> 4) as usize)
+                .map_or('0', |b| char::from(*b)),
+        );
+        out.push(
+            HEX.get((byte & 0x0f) as usize)
+                .map_or('0', |b| char::from(*b)),
+        );
     }
     out
 }
@@ -196,9 +202,9 @@ fn hex_decode_nonce(s: &str) -> Option<[u8; 16]> {
         return None;
     }
     let mut out = [0u8; 16];
-    for (i, pair) in out.iter_mut().enumerate() {
-        let hi = hex_val(bytes[2 * i])?;
-        let lo = hex_val(bytes[2 * i + 1])?;
+    for (pair, chunk) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let hi = hex_val(*chunk.first()?)?;
+        let lo = hex_val(*chunk.get(1)?)?;
         *pair = (hi << 4) | lo;
     }
     Some(out)
@@ -206,7 +212,7 @@ fn hex_decode_nonce(s: &str) -> Option<[u8; 16]> {
 
 /// The tmp sibling used by the atomic flush: same directory as the live path
 /// (same filesystem, so `rename` is atomic), name
-/// `.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>`. Unique per attempt —
+/// `.<name>.tmp-<pid>-<sha512(time, pid, path)[..8] hex>`. Unique per attempt —
 /// two processes (or two attempts of one process) never stage into the same
 /// temporary, and the name is not predictable in advance, so an attacker
 /// cannot pre-plant the path the next flush will stage at. A nanos-clock tie
@@ -221,12 +227,9 @@ fn tmp_sibling(path: &Path) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     let seed = format!("{nanos}|{}|{}", std::process::id(), path.display());
-    let digest = blake3::hash(seed.as_bytes()).to_hex();
-    path.with_file_name(format!(
-        ".{name}.tmp-{}-{}",
-        std::process::id(),
-        &digest[..16]
-    ))
+    let digest = affidavit_core::digest::sha512(seed.as_bytes());
+    let suffix = hex_encode(digest.get(..8).unwrap_or(&[]));
+    path.with_file_name(format!(".{name}.tmp-{}-{suffix}", std::process::id()))
 }
 
 /// Seconds after which a lock file's stamp (or its mtime, for an

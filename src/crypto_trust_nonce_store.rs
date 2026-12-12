@@ -24,7 +24,7 @@
 //
 // ATOMICITY LAW (mirrors `crypto_trust_journal_persist` exactly): `prune`
 // never writes the live path in place. The next file image is written to a
-// same-directory tmp sibling `.<name>.tmp-<pid>-<blake3(time, pid, path)
+// same-directory tmp sibling `.<name>.tmp-<pid>-<sha512(time, pid, path)
 // [..16]>` (same filesystem, so rename is atomic; unique per attempt, so two
 // processes never stage into one temporary and a pre-placed name cannot be
 // predicted), created with `create_new(true)` — a pre-placed symlink (or any
@@ -189,7 +189,7 @@ fn parse_nonce_hex(s: &str) -> Result<[u8; 16], String> {
 
 /// The tmp sibling used by the atomic prune rewrite: same directory as the
 /// live path (same filesystem, so `rename` is atomic), name
-/// `.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>`. Unique per attempt —
+/// `.<name>.tmp-<pid>-<sha512(time, pid, path)[..16 hex]>`. Unique per attempt —
 /// two processes (or two attempts of one process) never stage into the same
 /// temporary, and the name is not predictable in advance, so an attacker
 /// cannot pre-plant the path the next rewrite will stage at. A nanos-clock
@@ -205,12 +205,9 @@ fn tmp_sibling(path: &Path) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     let seed = format!("{nanos}|{}|{}", std::process::id(), path.display());
-    let digest = blake3::hash(seed.as_bytes()).to_hex();
-    path.with_file_name(format!(
-        ".{name}.tmp-{}-{}",
-        std::process::id(),
-        &digest[..16]
-    ))
+    let digest = affidavit_core::digest::sha512(seed.as_bytes());
+    let suffix: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    path.with_file_name(format!(".{name}.tmp-{}-{suffix}", std::process::id()))
 }
 
 /// Seconds after which a lock file's stamp (or its mtime, for an

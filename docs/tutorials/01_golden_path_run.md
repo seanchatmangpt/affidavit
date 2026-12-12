@@ -44,6 +44,6 @@ affi receipt verify receipt.json
 Output:
 ```text
 VERDICT: ACCEPT
-Chain Hash: [32-byte BLAKE3 Root]
+Chain Hash: [64-byte SHA-512 Root]
 Stages Passed: 7/7
 ```

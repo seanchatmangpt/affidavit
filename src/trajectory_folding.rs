@@ -42,7 +42,7 @@
 //!
 //! Court/receipt identity is the raw byte rendering of the name field. No Unicode
 //! normalization is applied: the NFC and NFD encodings of the same visual identity are
-//! DISTINCT courts by design (their BLAKE3 subject hashes differ — measured in SX3).
+//! DISTINCT courts by design (their SHA-512 subject hashes differ — measured in SX3).
 //! Canonicalization is the issuer's duty, performed before encoding, never at fold time.
 //! - `subject_hash`, `metadata_digest`, `positive_control` = XOR accumulators
 //!   (associative combining; ordering/mandate enforcement lives in the linkage gate)
@@ -118,7 +118,7 @@ pub enum TrajectoryFoldError {
     DigestMismatch,
     #[error("zero trailer violation in name field")]
     ZeroTrailerViolation,
-    #[error("parent hash linkage violation: B.parent_receipt_hash ({found}) does not match BLAKE3(A) ({expected})")]
+    #[error("parent hash linkage violation: B.parent_receipt_hash ({found}) does not match SHA-512(A) ({expected})")]
     ParentLinkageMismatch { expected: String, found: String },
     #[error("incompatible verdict: outcome or verdict status mismatch during folding")]
     IncompatibleVerdict,
@@ -168,12 +168,19 @@ pub struct CtrtReceipt {
 }
 
 impl CtrtReceipt {
-    /// Compute the chain hash: `BLAKE3(parent_receipt_hash ‖ encoded_bytes[0..304])`.
+    /// Compute the chain hash: the first 32 bytes of
+    /// `SHA-512(domain ‖ parent_receipt_hash ‖ encoded_bytes[0..304])` (wire field is 32 B).
     pub fn compute_chain_hash(parent: &[u8; 32], encoded: &[u8; COURT_RECEIPT_V1_LEN]) -> [u8; 32] {
-        let mut hasher = blake3::Hasher::new();
-        hasher.update(parent);
-        hasher.update(&encoded[..304]);
-        *hasher.finalize().as_bytes()
+        let body = encoded.get(..304).unwrap_or(&[]);
+        let full = affidavit_core::digest::sha512_domain(
+            b"affidavit/ctrt-chain/v2",
+            &[parent.as_slice(), body],
+        );
+        let mut out = [0u8; 32];
+        for (dst, src) in out.iter_mut().zip(full.iter()) {
+            *dst = *src;
+        }
+        out
     }
 
     /// Decode and verify a 352-byte CTRT receipt slice.
@@ -406,7 +413,7 @@ pub fn fold_outcome(a: u8, b: u8) -> u8 {
 /// Associative binary operator (R_A ⊕ R_B) for folding trajectory receipts.
 ///
 /// 1. Checks parent hash linkage: `b.parent_receipt_hash == a.chain_hash`
-///    (where `a.chain_hash == BLAKE3(A.parent || A.encoded[..304])`).
+///    (where `a.chain_hash == SHA-512(A.parent || A.encoded[..304])`).
 /// 2. Monotonically sums total ticks and wall_ms (saturating; see module limitations).
 /// 3. XOR-accumulates subject, metadata, and positive-control digests (associative).
 /// 4. Anchors at the root (`parent = a.parent`) and speaks for the tip
@@ -505,7 +512,14 @@ mod tests {
     fn create_test_receipt(parent: [u8; 32], ticks: u64, wall: u64, name: &str) -> CtrtReceipt {
         let mut r = CtrtReceipt {
             flags: FLAG_FAIL_CLOSED,
-            subject_hash: *blake3::hash(name.as_bytes()).as_bytes(),
+            subject_hash: {
+                let full = affidavit_core::digest::sha512(name.as_bytes());
+                let mut h = [0u8; 32];
+                for (dst, src) in h.iter_mut().zip(full.iter()) {
+                    *dst = *src;
+                }
+                h
+            },
             parent_receipt_hash: parent,
             timestamp_ms: 1700000000000,
             run_id: 1,

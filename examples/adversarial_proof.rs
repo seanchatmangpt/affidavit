@@ -12,7 +12,7 @@
 
 use affidavit::chain::{recompute_chain, ChainAssembler};
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::Blake3Hash;
+use affidavit::types::Sha512Hash;
 use affidavit::verifier::verify;
 
 fn honest_receipt() -> affidavit::types::Receipt {
@@ -52,7 +52,7 @@ fn main() {
     // Flip the first hex nibble (a→b or anything→a).
     chars[0] = if chars[0] == 'a' { 'b' } else { 'a' };
     let tampered_hex: String = chars.into_iter().collect();
-    r1.events[1].payload_commitment = Blake3Hash::from_hex(tampered_hex);
+    r1.events[1].payload_commitment = Sha512Hash::from_hex(tampered_hex);
     // We do NOT recompute chain_hash — the mismatch is what the stage catches.
     let v1 = verify(&r1);
     assert!(!v1.accepted, "flipped commitment must be rejected");

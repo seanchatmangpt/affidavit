@@ -24,7 +24,7 @@
 //!   chain links, and answers "current qualified SBB by ABB" as
 //!   machine-readable JSON.
 //!
-//! Integrity is not authenticity: `receipt_digest` is an unkeyed blake3
+//! Integrity is not authenticity: `receipt_digest` is an unkeyed SHA-512
 //! self-digest, so anyone may recompute it after editing fields. Forged
 //! evidence is refused by re-deriving evidence digests from the observed
 //! evidence bytes ([`QualificationEvidence`], [`verify_evidence`]); producer
@@ -85,7 +85,7 @@ pub struct QualificationEvidence {
     pub source: EvidenceSource,
     /// Digest of the producer that emitted the evidence.
     pub producer_digest: String,
-    /// `blake3:` digest of the observed evidence bytes.
+    /// `sha512:` digest of the observed evidence bytes.
     pub content_digest: String,
 }
 
@@ -105,20 +105,20 @@ impl QualificationEvidence {
         Ok(Self {
             source,
             producer_digest,
-            content_digest: blake3_digest(bytes),
+            content_digest: sha512_digest(bytes),
         })
     }
 
     /// Digest binding source, producer and content; recorded in receipts.
     pub fn binding_digest(&self) -> String {
         let bytes = serde_json::to_vec(self).expect("evidence is serializable");
-        blake3_digest(&bytes)
+        sha512_digest(&bytes)
     }
 
     /// Refuse unless `bytes` are exactly the observed evidence.
     pub fn verify_bytes(&self, bytes: &[u8]) -> Result<(), ArchitectureRefusal> {
         validate_digest("evidence.producer_digest", &self.producer_digest)?;
-        if bytes.is_empty() || self.content_digest != blake3_digest(bytes) {
+        if bytes.is_empty() || self.content_digest != sha512_digest(bytes) {
             return Err(ArchitectureRefusal::ForgedEvidence);
         }
         Ok(())
@@ -154,7 +154,7 @@ pub struct ArchitectureQualificationReceipt {
     pub prior_receipt_digest: Option<String>,
     /// For a SUPERSEDED retirement record: the successor receipt.
     pub superseded_by_receipt_digest: Option<String>,
-    /// blake3 digest over the receipt with this field cleared.
+    /// SHA-512 digest over the receipt with this field cleared.
     pub receipt_digest: String,
 }
 
@@ -224,8 +224,11 @@ impl core::fmt::Display for ArchitectureRefusal {
 
 impl std::error::Error for ArchitectureRefusal {}
 
-fn blake3_digest(bytes: &[u8]) -> String {
-    format!("blake3:{}", blake3::hash(bytes).to_hex())
+fn sha512_digest(bytes: &[u8]) -> String {
+    format!(
+        "sha512:{}",
+        crate::types::hex_lower(&affidavit_core::digest::sha512(bytes))
+    )
 }
 
 fn split_digest(value: &str) -> Option<(&str, &str)> {
@@ -246,10 +249,10 @@ fn validate_digest(field: &'static str, value: &str) -> Result<(), ArchitectureR
         .ok_or(ArchitectureRefusal::MalformedDigest { field })
 }
 
-/// A receipt link must be a well-formed `blake3:<64 lowercase hex>` digest.
+/// A receipt link must be a well-formed `sha512:<128 lowercase hex>` digest.
 fn validate_receipt_link(field: &'static str, value: &str) -> Result<(), ArchitectureRefusal> {
-    let ok = value.strip_prefix("blake3:").is_some_and(|hex| {
-        hex.len() == 64
+    let ok = value.strip_prefix("sha512:").is_some_and(|hex| {
+        hex.len() == 128
             && hex
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
@@ -615,7 +618,7 @@ fn digest_without_receipt(receipt: &ArchitectureQualificationReceipt) -> String 
     let mut projection = receipt.clone();
     projection.receipt_digest.clear();
     let bytes = serde_json::to_vec(&projection).expect("architecture receipt is serializable");
-    blake3_digest(&bytes)
+    sha512_digest(&bytes)
 }
 
 /// Admitted architecture receipts with chain enforcement and standing queries

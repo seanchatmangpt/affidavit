@@ -289,7 +289,7 @@ fn soc2_audit_reports_type_ii_and_chain_backed_security() {
         "value: the report names its type; out={stdout}"
     );
     assert!(
-        stdout.contains("BLAKE3"),
+        stdout.contains("SHA-512"),
         "value: the security criterion is backed by the real chain hash; out={stdout}"
     );
 }

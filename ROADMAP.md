@@ -9,7 +9,7 @@
   `tests/docs_verb_parity.rs` (passes) against `src/registry.rs`.
 - 7-stage certify pipeline, sealed receipts, determinism guarantees: see `README.md`.
 - Evidence federation (`standing`, `ecosystem`, `errc`): `docs/FEDERATION.md`.
-- Crypto trust plane (ML-DSA-65, SLH-DSA, hybrid): `docs/CRYPTO_TRUST_PLANE.md`.
+- Crypto trust plane (ES256 + ML-DSA-87; SLH-DSA is a reserved id only, retired from signing): `docs/CRYPTO_TRUST_PLANE.md`.
 - `affidavit-wasm` JSON-ABI verifier; pin in `affidavit-wasm/registry/ARTIFACTS.sha256`.
 - Release history and receipts: `CHANGELOG.md`.
 

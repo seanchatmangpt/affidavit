@@ -1,7 +1,7 @@
 //! Adversarial integration suite: proves the anti-forgery property end-to-end.
 //!
 //! Each tamper test recomputes nothing for the forged event, so the rolling
-//! BLAKE3 chain (or the format/continuity stage) must reject it. Every test
+//! SHA-512 chain (or the format/continuity stage) must reject it. Every test
 //! also demonstrates teeth: the same construction without the tamper ACCEPTs,
 //! so a passing tamper test cannot be a false positive.
 
@@ -68,7 +68,7 @@ fn tamper_commitment_rejects_at_chain_integrity() {
     let mut chars: Vec<char> = hex.chars().collect();
     chars[0] = if chars[0] == 'a' { 'b' } else { 'a' };
     let forged: String = chars.into_iter().collect();
-    receipt.events[1].payload_commitment = affidavit::types::Blake3Hash::from_hex(forged);
+    receipt.events[1].payload_commitment = affidavit::types::Sha512Hash::from_hex(forged);
 
     let verdict = verify(&receipt);
     assert!(!verdict.accepted, "tampered commitment must REJECT");

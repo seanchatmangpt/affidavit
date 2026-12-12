@@ -27,13 +27,28 @@
 //!
 //! # Determinism
 //!
-//! [`Sbom::content_address`] folds the canonical JSON encoding through BLAKE3, so
+//! [`Sbom::content_address`] folds the canonical JSON encoding through SHA-512, so
 //! the same logical SBOM always yields the same address regardless of source
 //! format. Components and dependencies are sorted into a canonical order first.
 
-use crate::types::Blake3Hash;
+use crate::types::Sha512Hash;
+use affidavit_core::digest::sha512;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+/// Lowercase-hex SHA-512 (128 chars) of `bytes`.
+fn sha512_hex(bytes: &[u8]) -> String {
+    hex_lower(&sha512(bytes))
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
+        s.push(char::from_digit(u32::from(b & 0x0f), 16).unwrap_or('0'));
+    }
+    s
+}
 
 /// A source SBOM document format that normalizes into the canonical [`Sbom`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -144,7 +159,7 @@ impl ComponentType {
 /// A cryptographic hash of a component's content.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Hash {
-    /// Algorithm name, normalized (e.g. "SHA-256", "BLAKE3", "SHA3-512").
+    /// Algorithm name, normalized (e.g. "SHA-256", "SHA-512", "SHA3-512").
     pub algorithm: String,
     /// Lowercase hex digest.
     pub value: String,
@@ -171,7 +186,6 @@ fn normalize_hash_algorithm(raw: &str) -> String {
         "SHA3-256" => "SHA3-256".to_string(),
         "SHA3-512" => "SHA3-512".to_string(),
         "BLAKE2B-256" | "BLAKE2B-512" => "BLAKE2b".to_string(),
-        "BLAKE3" => "BLAKE3".to_string(),
         "MD5" => "MD5".to_string(),
         other => other.to_string(),
     }
@@ -468,15 +482,16 @@ impl Sbom {
             .sort_by(|a, b| a.dependent.cmp(&b.dependent));
     }
 
-    /// Content-address the canonical SBOM with BLAKE3 over its canonical JSON.
+    /// Content-address the canonical SBOM with SHA-512 (128 lowercase hex chars)
+    /// over its canonical JSON.
     ///
     /// Clones-then-canonicalizes so the address is order-independent even if the
     /// caller has not canonicalized in place.
-    pub fn content_address(&self) -> Blake3Hash {
+    pub fn content_address(&self) -> Sha512Hash {
         let mut canon = self.clone();
         canon.canonicalize();
         let bytes = serde_json::to_vec(&canon).unwrap_or_default();
-        Blake3Hash::from_bytes(&bytes)
+        Sha512Hash::from_hex(sha512_hex(&bytes))
     }
 
     /// Build the transitive set of `bom_ref`s reachable from `root` via the
@@ -525,15 +540,6 @@ pub enum SbomError {
     /// Filesystem I/O failure while hashing an artifact file.
     #[error("artifact hash io error: {0}")]
     Io(String),
-    /// Typed identical-or-refuse violation: the mmap+rayon fast path produced a
-    /// digest that does not match the streaming path. Never silently tolerated.
-    #[error("fast-path digest divergence: mmap-rayon {fast} != streaming {streaming}")]
-    FastPathDivergence {
-        /// Digest produced by the mmap+rayon fast path.
-        fast: String,
-        /// Digest produced by the streaming fallback path.
-        streaming: String,
-    },
 }
 
 /// Detect the SBOM format from a parsed JSON document.
@@ -928,87 +934,57 @@ pub fn parse_sbom_json(json: &str) -> Result<Sbom, SbomError> {
     }
 }
 
-/// Size threshold (bytes) above which [`hash_artifact_file`] takes the
-/// mmap+rayon fast path (register row 24). Files at or above this size hash via
-/// `blake3::Hasher::update_mmap_rayon` when the `sbom-rayon-hash` feature is
-/// enabled; everything else takes the streaming fallback.
-pub const LARGE_FILE_MMAP_RAYON_THRESHOLD: u64 = 8 * 1024 * 1024;
-
 /// Which code path [`hash_artifact_file`] used to produce a digest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileHashPath {
-    /// Chunked streaming update through `std::io::copy` into a BLAKE3 hasher.
+    /// Chunked streaming update into a SHA-512 hasher.
     Streaming,
-    /// `blake3::Hasher::update_mmap_rayon` (mmap + multithreaded SIMD).
-    MmapRayon,
 }
 
-/// A digest produced by [`hash_artifact_file`], tagged with the path taken so
-/// courts can assert the branch decision, not just the value.
+/// A digest produced by [`hash_artifact_file`], tagged with the path taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileDigest {
-    /// BLAKE3 digest of the bytes actually hashed (lowercase hex).
-    pub digest: Blake3Hash,
-    /// Branch taken (`Streaming` or `MmapRayon`).
+    /// SHA-512 digest of the bytes actually hashed (128 lowercase hex chars).
+    pub digest: Sha512Hash,
+    /// Branch taken.
     pub path: FileHashPath,
 }
 
-/// BLAKE3-hash a file with a parallel fast path for large artifacts.
+/// SHA-512-hash a file by streaming it in fixed-size chunks.
 ///
-/// Identical-or-refuse law: when the fast path is taken, its digest is
-/// cross-checked against the streaming path in tested (`debug_assertions`)
-/// builds and any divergence is a typed [`SbomError::FastPathDivergence`],
-/// never a silent value. Release builds rely on BLAKE3's tree-hash invariance
-/// (both paths are the same hash function over the same bytes).
-///
-/// TOCTOU (stat vs. hash): the path decision and the hashing both re-observe
-/// the file at open time; a file truncated, mutated, or removed between the
-/// size check and the read yields a digest of the bytes actually hashed — or a
-/// typed [`SbomError::Io`] refusal (e.g. file removed), never a stale digest.
+/// TOCTOU: the hashing re-observes the file at open time; a file truncated,
+/// mutated, or removed concurrently yields a digest of the bytes actually
+/// read, or a typed [`SbomError::Io`] refusal (e.g. file removed), never a
+/// stale digest.
 pub fn hash_artifact_file(path: &std::path::Path) -> Result<FileDigest, SbomError> {
-    // Fast-path admission: feature on AND large enough to amortize the mmap +
-    // thread-pool setup. A stat failure here is a typed Io refusal.
-    let meta = std::fs::metadata(path).map_err(|e| SbomError::Io(e.to_string()))?;
-    #[cfg(feature = "sbom-rayon-hash")]
-    if meta.len() >= LARGE_FILE_MMAP_RAYON_THRESHOLD {
-        let mut hasher = blake3::Hasher::new();
-        hasher
-            .update_mmap_rayon(path)
-            .map_err(|e| SbomError::Io(e.to_string()))?;
-        let fast = hasher.finalize();
-        // Identical-or-refuse: in every build we test, prove the fast path
-        // agrees with the streaming path over the same bytes.
-        if cfg!(debug_assertions) {
-            let streaming = streaming_blake3_hex(path)?;
-            if fast.to_hex().as_str() != streaming {
-                return Err(SbomError::FastPathDivergence {
-                    fast: fast.to_hex().to_string(),
-                    streaming,
-                });
-            }
-        }
-        return Ok(FileDigest {
-            digest: Blake3Hash::from_hex(fast.to_hex().to_string()),
-            path: FileHashPath::MmapRayon,
-        });
-    }
-    #[cfg(not(feature = "sbom-rayon-hash"))]
-    let _ = meta;
-    let digest = streaming_blake3_hex(path)?;
+    let digest = streaming_sha512_hex(path)?;
     Ok(FileDigest {
-        digest: Blake3Hash::from_hex(digest),
+        digest: Sha512Hash::from_hex(digest),
         path: FileHashPath::Streaming,
     })
 }
 
-/// Streaming BLAKE3 over a file's current bytes (chunked `io::copy` into the
-/// hasher, constant memory). The reference path for the identical-or-refuse
-/// law; also the fallback for small files and when `sbom-rayon-hash` is off.
-pub fn streaming_blake3_hex(path: &std::path::Path) -> Result<String, SbomError> {
+/// Streaming SHA-512 over a file's current bytes (64 KiB chunks, constant
+/// memory); lowercase hex, 128 chars.
+pub fn streaming_sha512_hex(path: &std::path::Path) -> Result<String, SbomError> {
+    use sha2::Digest;
+    use std::io::Read;
     let mut file = std::fs::File::open(path).map_err(|e| SbomError::Io(e.to_string()))?;
-    let mut hasher = blake3::Hasher::new();
-    std::io::copy(&mut file, &mut hasher).map_err(|e| SbomError::Io(e.to_string()))?;
-    Ok(hasher.finalize().to_hex().to_string())
+    let mut hasher = sha2::Sha512::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| SbomError::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        match buf.get(..n) {
+            Some(chunk) => hasher.update(chunk),
+            None => return Err(SbomError::Io("short read bookkeeping".to_string())),
+        }
+    }
+    Ok(hex_lower(&hasher.finalize()))
 }
 
 /// Best-effort ISO-8601 → Unix-seconds conversion without a date dependency.
@@ -1050,6 +1026,214 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> Option<i64> {
     let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     Some(era * 146097 + doe - 719468)
+}
+
+// ---------------------------------------------------------------------------
+// CycloneDX 1.6 CBOM (Cryptography Bill of Materials)
+// ---------------------------------------------------------------------------
+
+/// One cryptographic asset declared in the CBOM.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CryptoAsset {
+    /// `bom-ref` identifier (unique within the document).
+    pub bom_ref: &'static str,
+    /// Human-readable component name.
+    pub name: &'static str,
+    /// CycloneDX `cryptoProperties.assetType` (`algorithm`, `protocol`, ...).
+    pub asset_type: &'static str,
+    /// CycloneDX algorithm primitive (`hash`, `mac`, `kdf`, `signature`, `kem`, ...).
+    pub primitive: &'static str,
+    /// Parameter-set identifier (for example `ML-DSA-87`).
+    pub parameter_set: &'static str,
+    /// Algorithm OID (dotted decimal).
+    pub oid: &'static str,
+    /// Classical security level in bits.
+    pub classical_security_level: u32,
+    /// NIST post-quantum security category (0 = not quantum-resistant).
+    pub nist_quantum_security_level: u32,
+    /// Cryptographic functions performed (CycloneDX `cryptoFunctions`).
+    pub crypto_functions: &'static [&'static str],
+    /// Free-form note on how affidavit uses the asset.
+    pub usage: &'static str,
+    /// True when the asset is present only as a WebAuthn/legacy interop edge.
+    pub interop_only: bool,
+}
+
+/// The cryptographic assets of affidavit v26.12.8 (strict CNSA 2.0 profile).
+pub const CBOM_ASSETS: &[CryptoAsset] = &[
+    CryptoAsset {
+        bom_ref: "crypto/sha-512",
+        name: "SHA-512",
+        asset_type: "algorithm",
+        primitive: "hash",
+        parameter_set: "SHA-512",
+        oid: "2.16.840.1.101.3.4.2.3",
+        classical_security_level: 256,
+        nist_quantum_security_level: 2,
+        crypto_functions: &["digest"],
+        usage: "All receipt, Merkle, key-id and domain-separated digests, untruncated (64 bytes)",
+        interop_only: false,
+    },
+    CryptoAsset {
+        bom_ref: "crypto/aes-256-gmac",
+        name: "AES-256-GMAC",
+        asset_type: "algorithm",
+        primitive: "mac",
+        parameter_set: "AES-256-GCM (empty plaintext, 96-bit IV, 128-bit tag)",
+        oid: "2.16.840.1.101.3.4.1.46",
+        classical_security_level: 256,
+        nist_quantum_security_level: 1,
+        crypto_functions: &["tag"],
+        usage: "Epoch-keyed authentication of CTRT v2 and usage-meter records",
+        interop_only: false,
+    },
+    CryptoAsset {
+        bom_ref: "crypto/hkdf-sha-512",
+        name: "HKDF-SHA-512",
+        asset_type: "algorithm",
+        primitive: "kdf",
+        parameter_set: "HKDF-SHA-512",
+        oid: "1.2.840.113549.1.9.16.3.30",
+        classical_security_level: 256,
+        nist_quantum_security_level: 2,
+        crypto_functions: &["keyderive"],
+        usage: "Epoch GMAC key derivation from ML-KEM-1024 shared secrets",
+        interop_only: false,
+    },
+    CryptoAsset {
+        bom_ref: "crypto/ml-dsa-87",
+        name: "ML-DSA-87",
+        asset_type: "algorithm",
+        primitive: "signature",
+        parameter_set: "ML-DSA-87 (FIPS 204; pk 2592 B, sig 4627 B, seed 32 B)",
+        oid: "2.16.840.1.101.3.4.3.19",
+        classical_security_level: 256,
+        nist_quantum_security_level: 5,
+        crypto_functions: &["keygen", "sign", "verify"],
+        usage: "Pure ML-DSA-87 receipt and foundry signatures",
+        interop_only: false,
+    },
+    CryptoAsset {
+        bom_ref: "crypto/ml-kem-1024",
+        name: "ML-KEM-1024",
+        asset_type: "algorithm",
+        primitive: "kem",
+        parameter_set: "ML-KEM-1024 (FIPS 203; pk 1568 B, ct 1568 B, ss 32 B)",
+        oid: "2.16.840.1.101.3.4.4.3",
+        classical_security_level: 256,
+        nist_quantum_security_level: 5,
+        crypto_functions: &["keygen", "encapsulate", "decapsulate"],
+        usage: "Key establishment feeding HKDF-SHA-512 epoch derivation",
+        interop_only: false,
+    },
+    CryptoAsset {
+        bom_ref: "crypto/lms-sha256-m24",
+        name: "LMS_SHA256_M24",
+        asset_type: "algorithm",
+        primitive: "signature",
+        parameter_set: "LMS_SHA256_M24 (NIST SP 800-208, N24/M24)",
+        oid: "1.2.840.113549.1.9.16.3.17",
+        classical_security_level: 192,
+        nist_quantum_security_level: 3,
+        crypto_functions: &["verify"],
+        usage: "Stateful hash-based signature verification (verify-only) and foundry PQC^2 pairing",
+        interop_only: false,
+    },
+    CryptoAsset {
+        bom_ref: "crypto/p-256",
+        name: "ECDSA P-256",
+        asset_type: "algorithm",
+        primitive: "signature",
+        parameter_set: "secp256r1 / ES256",
+        oid: "1.2.840.10045.4.3.2",
+        classical_security_level: 128,
+        nist_quantum_security_level: 0,
+        crypto_functions: &["verify"],
+        usage: "Present only for WebAuthn (AFFI-HC2) interop; never the sole signature",
+        interop_only: true,
+    },
+];
+
+impl CryptoAsset {
+    /// Render this asset as a CycloneDX 1.6 `cryptographic-asset` component.
+    pub fn to_component(&self) -> serde_json::Value {
+        serde_json::json!({
+            "type": "cryptographic-asset",
+            "bom-ref": self.bom_ref,
+            "name": self.name,
+            "description": self.usage,
+            "cryptoProperties": {
+                "assetType": self.asset_type,
+                "oid": self.oid,
+                "algorithmProperties": {
+                    "primitive": self.primitive,
+                    "parameterSetIdentifier": self.parameter_set,
+                    "classicalSecurityLevel": self.classical_security_level,
+                    "nistQuantumSecurityLevel": self.nist_quantum_security_level,
+                    "cryptoFunctions": self.crypto_functions,
+                },
+            },
+            "properties": [
+                {"name": "affidavit:interop-only", "value": if self.interop_only { "true" } else { "false" }},
+            ],
+        })
+    }
+}
+
+/// Build a deterministic CycloneDX 1.6 CBOM document for affidavit.
+///
+/// `serial_number` must be a caller-supplied `urn:uuid:...` value and
+/// `timestamp` an RFC 3339 string; no clock or RNG is consulted so the
+/// output is byte-reproducible for identical inputs.
+pub fn generate_cbom(version: &str, serial_number: &str, timestamp: &str) -> serde_json::Value {
+    let components: Vec<serde_json::Value> =
+        CBOM_ASSETS.iter().map(CryptoAsset::to_component).collect();
+    serde_json::json!({
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "serialNumber": serial_number,
+        "version": 1,
+        "metadata": {
+            "timestamp": timestamp,
+            "component": {
+                "type": "application",
+                "bom-ref": "affidavit",
+                "name": "affidavit",
+                "version": version,
+            },
+        },
+        "components": components,
+    })
+}
+
+/// Serialize [`generate_cbom`] to pretty JSON.
+pub fn generate_cbom_json(
+    version: &str,
+    serial_number: &str,
+    timestamp: &str,
+) -> Result<String, SbomError> {
+    serde_json::to_string_pretty(&generate_cbom(version, serial_number, timestamp))
+        .map_err(|e| SbomError::Parse(e.to_string()))
+}
+
+#[cfg(test)]
+mod cbom_tests {
+    use super::*;
+
+    #[test]
+    fn cbom_has_all_assets_with_oids() {
+        let doc = generate_cbom(
+            "26.12.8",
+            "urn:uuid:00000000-0000-0000-0000-000000000000",
+            "2026-12-08T00:00:00Z",
+        );
+        assert_eq!(doc["specVersion"], "1.6");
+        let comps = doc["components"].as_array().map(|a| a.len());
+        assert_eq!(comps, Some(7));
+        for a in CBOM_ASSETS {
+            assert!(!a.oid.is_empty());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1265,39 +1449,7 @@ mod tests {
         assert_eq!(h.value, "abcdef");
     }
 
-    // ---- Register row 24 court: parallel large-file hashing fast path ----
-
-    /// Loud-skip guard: the rayon/mmap court only runs when the feature is on.
-    /// When it is off, this is a named skip, never a silent pass.
-    #[test]
-    fn row24_large_file_fast_path_matches_streaming() {
-        #[cfg(not(feature = "sbom-rayon-hash"))]
-        {
-            // Loud skip, never a silent pass: stderr (crate denies print_stdout).
-            eprintln!("[SKIP] row24 mmap+rayon court: sbom-rayon-hash feature off");
-        }
-        #[cfg(feature = "sbom-rayon-hash")]
-        {
-            use std::io::Write;
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("large.bin");
-            // 9 MiB: past the fast-path threshold.
-            let payload: Vec<u8> = (0..9 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
-            let mut f = std::fs::File::create(&path).unwrap();
-            f.write_all(&payload).unwrap();
-            drop(f);
-            let fd = hash_artifact_file(&path).expect("large-file hash");
-            assert_eq!(fd.path, FileHashPath::MmapRayon, "9MiB must take fast path");
-            let streaming = streaming_blake3_hex(&path).unwrap();
-            assert_eq!(
-                fd.digest.as_hex(),
-                streaming,
-                "identical-or-refuse: fast path must equal streaming path"
-            );
-            // Digest must also equal a direct one-shot hash of the same bytes.
-            assert_eq!(fd.digest.as_hex(), blake3::hash(&payload).to_hex().as_str());
-        }
-    }
+    // ---- Register row 24 court: streaming SHA-512 file hashing ----
 
     #[test]
     fn row24_small_file_takes_streaming_path() {
@@ -1306,34 +1458,31 @@ mod tests {
         std::fs::write(&path, b"small artifact").unwrap();
         let fd = hash_artifact_file(&path).unwrap();
         assert_eq!(fd.path, FileHashPath::Streaming);
-        assert_eq!(
-            fd.digest.as_hex(),
-            blake3::hash(b"small artifact").to_hex().as_str()
-        );
+        assert_eq!(fd.digest.as_hex(), sha512_hex(b"small artifact"));
+        assert_eq!(fd.digest.as_hex().len(), 128);
+    }
+
+    #[test]
+    fn row24_large_file_matches_one_shot() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("large.bin");
+        let payload: Vec<u8> = (0..(3 * 65536 + 17)).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&path, &payload).unwrap();
+        let fd = hash_artifact_file(&path).unwrap();
+        assert_eq!(fd.digest.as_hex(), sha512_hex(&payload));
     }
 
     #[test]
     fn row24_truncated_file_hashes_bytes_actually_present() {
-        // stat-then-hash TOCTOU: the file is truncated after a large size would
-        // have been observed; the digest must be correct for the bytes actually
-        // hashed (the current content), on whichever path is admitted.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("truncated.bin");
-        std::fs::write(&path, vec![7u8; 16 * 1024 * 1024]).unwrap();
-        let stat_len = std::fs::metadata(&path).unwrap().len();
-        assert!(stat_len >= LARGE_FILE_MMAP_RAYON_THRESHOLD);
-        // Mutate between stat and hash: truncate below the threshold.
+        std::fs::write(&path, vec![7u8; 1024 * 1024]).unwrap();
         let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
         file.set_len(1024).unwrap();
         drop(file);
         let fd = hash_artifact_file(&path).unwrap();
-        let streaming = streaming_blake3_hex(&path).unwrap();
         assert_eq!(fd.path, FileHashPath::Streaming);
-        assert_eq!(fd.digest.as_hex(), streaming);
-        assert_eq!(
-            fd.digest.as_hex(),
-            blake3::hash(&vec![7u8; 1024]).to_hex().as_str()
-        );
+        assert_eq!(fd.digest.as_hex(), sha512_hex(&vec![7u8; 1024]));
     }
 
     #[test]
@@ -1357,6 +1506,6 @@ mod tests {
         std::fs::write(&path, b"").unwrap();
         let fd = hash_artifact_file(&path).unwrap();
         assert_eq!(fd.path, FileHashPath::Streaming);
-        assert_eq!(fd.digest.as_hex(), blake3::hash(b"").to_hex().as_str());
+        assert_eq!(fd.digest.as_hex(), sha512_hex(b""));
     }
 }

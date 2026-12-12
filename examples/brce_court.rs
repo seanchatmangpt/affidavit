@@ -176,7 +176,13 @@ fn main() -> ExitCode {
                 "consequences_after_replay": na2,
                 "consequence_free": na == na2,
             },
-            "ledger_blake3": blake3::hash(&ledger_bytes).to_hex().to_string(),
+            "ledger_sha512": {
+                use sha2::{Digest, Sha512};
+                Sha512::digest(&ledger_bytes)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            },
             "mutants": mutants,
         }))
     };

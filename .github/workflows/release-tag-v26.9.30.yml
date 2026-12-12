@@ -1,12 +1,11 @@
+# Retired from push triggers (v26.12.8): the workspace version is 26.12.8 and the root
+# package is `publish = false`, so the v26.9.30 admit step (`grep version = "26.9.30"`
+# and `cargo publish`) could only fail on every Cargo.toml push. Kept as a manual
+# historical workflow; it still refuses unless Cargo.toml carries 26.9.30.
 name: v26.9.30 crates.io release
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - Cargo.toml
-      - .github/workflows/release-tag-v26.9.30.yml
+  workflow_dispatch:
 
 permissions:
   contents: write

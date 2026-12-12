@@ -16,7 +16,6 @@
 // projection cannot trigger it. That honesty is the point: I witness the court's
 // guarantee, not a convenient subset.
 
-use std::collections::HashSet;
 use wasm4pm_compat::bpmn::{BpmnEdge, BpmnEvent, BpmnLane, BpmnNode, BpmnProcess, BpmnRefusal};
 use wasm4pm_compat::declare::{
     Activity, DeclareConstraint, DeclareRefusal, DeclareScope, DeclareTemplate,
@@ -335,14 +334,15 @@ fn bpmn_court_admits_well_formed_process() {
 fn bpmn_court_refuses_lane_node_not_declared() {
     // A lane assigns a node id ("ghost") that the process never declared.
     let lane = BpmnLane::new("l1", "Ops", ["t1", "ghost"]);
-    let known: HashSet<&str> = ["t1"].into_iter().collect();
+    // The set type is the court's own (hashbrown) set; inferred from the parameter.
+    let known = ["t1"].into_iter().collect();
     assert_eq!(lane.validate(&known), Err(BpmnRefusal::LaneNodeNotDeclared));
 }
 
 #[test]
 fn bpmn_court_admits_lane_with_declared_nodes() {
     let lane = BpmnLane::new("l1", "Ops", ["t1", "t2"]);
-    let known: HashSet<&str> = ["t1", "t2"].into_iter().collect();
+    let known = ["t1", "t2"].into_iter().collect();
     assert_eq!(
         lane.validate(&known),
         Ok(()),

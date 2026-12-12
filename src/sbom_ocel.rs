@@ -40,7 +40,7 @@
 //! [`Sbom::components`](crate::sbom::Sbom) and
 //! [`Sbom::dependencies`](crate::sbom::Sbom). Nothing here reads the wall clock
 //! or sorts by time, so a fixed SBOM always yields the same ordered stream and
-//! the same BLAKE3 commitments.
+//! the same SHA-512 commitments.
 
 use crate::ocel::{build_event, object_ref, qualified_object_ref, SeqCounter};
 use crate::sbom::{Component, Sbom};

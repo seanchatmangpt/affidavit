@@ -553,34 +553,34 @@ fn receipt_search_hit_and_miss() {
 }
 
 // ---------------------------------------------------------------------------
-// receipt profile — real sustained-workload numbers, bounded run
+// receipt profile — the bench module was removed in v26.12.8; the verb is a
+// typed REFUSED_UNSUPPORTED (CLI execution error, exit 224), never a silent
+// success and never a fabricated cycle count.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn receipt_profile_bounded_run_reports_real_cycles() {
+fn receipt_profile_is_typed_refused_unsupported() {
     let dir = scratch("profile");
     let out = affi()
         .current_dir(&dir)
         .args(["receipt", "profile", "--duration", "1"])
         .output()
         .expect("spawn affi receipt profile");
-    assert!(out.status.success(), "profile must exit 0");
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-    assert!(
-        stderr.contains("Profile workload complete."),
-        "profile must report completion:\n{stderr}"
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    assert_eq!(
+        out.status.code(),
+        Some(224),
+        "removed verb must refuse with the CLI execution-error code; stderr={stderr}"
     );
-    // The cycle count is real: a 1s run must execute at least one cycle and
-    // the reported number must parse as a positive integer.
-    let cycles_line = stderr
-        .lines()
-        .find(|l| l.contains("Executed") && l.contains("cycles"))
-        .unwrap_or_else(|| panic!("cycle-count line missing:\n{stderr}"));
-    let cycles: u64 = cycles_line
-        .split_whitespace()
-        .find_map(|tok| tok.parse::<u64>().ok())
-        .unwrap_or_else(|| panic!("no parseable cycle count in: {cycles_line}"));
-    assert!(cycles >= 1, "1s sustained workload must run >=1 cycle");
+    assert!(
+        stderr.contains("REFUSED_UNSUPPORTED"),
+        "refusal must be typed:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("Profile workload complete.") && !stdout.contains("cycles"),
+        "no workload figure may be fabricated by a refused verb:\n{stdout}\n{stderr}"
+    );
     cleanup(&dir);
 }
 

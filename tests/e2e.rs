@@ -148,7 +148,7 @@ fn e2e_objectless_receipt_rejected_by_ocel_court() {
     // verify path, refuses it by name. A non-zero exit here is the witness that
     // the court is load-bearing in production, not just in unit tests.
     use affidavit::chain::{recompute_chain, FORMAT_VERSION};
-    use affidavit::types::{Blake3Hash, OperationEvent};
+    use affidavit::types::{OperationEvent, Sha512Hash};
 
     let dir = TempDir::new().expect("tempdir");
 
@@ -157,7 +157,7 @@ fn e2e_objectless_receipt_rejected_by_ocel_court() {
         seq: 0,
         event_type: "create".to_string(),
         objects: vec![], // the empty room
-        payload_commitment: Blake3Hash::from_bytes(b"payload"),
+        payload_commitment: Sha512Hash::from_bytes(b"payload"),
     };
     let chain_hash = recompute_chain(std::slice::from_ref(&event)).expect("recompute chain");
     let json = serde_json::json!({

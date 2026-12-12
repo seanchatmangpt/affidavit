@@ -8,7 +8,7 @@
 //! does not choose a transformation and has no actuation authority.
 
 use crate::standing::{ReplayEvidence, SubjectIdentity};
-use crate::types::{AdmittedReceipt, Blake3Hash};
+use crate::types::{AdmittedReceipt, Sha512Hash};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 
@@ -62,8 +62,8 @@ pub struct ErrcClaim {
     pub quadrant: ErrcQuadrant,
     /// Before/after measurement.
     pub measure: ErrcMeasure,
-    /// BLAKE3 commitment to measurement evidence.
-    pub evidence_commitment: Blake3Hash,
+    /// SHA-512 commitment to measurement evidence.
+    pub evidence_commitment: Sha512Hash,
 }
 
 /// Explicit Chesterton-fence invariant preserved across reconstruction.
@@ -73,8 +73,8 @@ pub struct PreservedInvariant {
     pub id: String,
     /// Human-readable invariant statement.
     pub statement: String,
-    /// BLAKE3 commitment to the witnessing evidence/specification.
-    pub evidence_commitment: Blake3Hash,
+    /// SHA-512 commitment to the witnessing evidence/specification.
+    pub evidence_commitment: Sha512Hash,
 }
 
 /// Immutable source coordinates of the archaeological implementation.
@@ -107,7 +107,7 @@ pub struct ErrcObservation {
     /// Exact subject identity.
     pub subject: SubjectIdentity,
     /// Commitment to admitted observation set O*.
-    pub observation_commitment: Blake3Hash,
+    pub observation_commitment: Sha512Hash,
     /// Directional claims; certification canonicalizes by id.
     pub claims: Vec<ErrcClaim>,
     /// Non-empty preservation fence; certification canonicalizes by id.
@@ -115,7 +115,7 @@ pub struct ErrcObservation {
     /// Deterministic replay recipe/capsule commitment.
     pub replay: ReplayEvidence,
     /// Optional predecessor for receipt-DAG lineage.
-    pub previous_receipt: Option<Blake3Hash>,
+    pub previous_receipt: Option<Sha512Hash>,
 }
 
 /// Sealed ERRC receipt. Deserialization re-runs every structural law and hash.
@@ -131,9 +131,9 @@ pub struct ErrcReceipt {
     /// Exact subject identity.
     pub subject: SubjectIdentity,
     /// O* commitment.
-    pub observation_commitment: Blake3Hash,
+    pub observation_commitment: Sha512Hash,
     /// Hash of the already-admitted source Affidavit receipt.
-    pub admitted_receipt_hash: Blake3Hash,
+    pub admitted_receipt_hash: Sha512Hash,
     /// Canonically ordered claims.
     pub claims: Vec<ErrcClaim>,
     /// Canonically ordered preservation fence.
@@ -143,9 +143,9 @@ pub struct ErrcReceipt {
     /// Replay evidence.
     pub replay: ReplayEvidence,
     /// Optional predecessor receipt.
-    pub previous_receipt: Option<Blake3Hash>,
+    pub previous_receipt: Option<Sha512Hash>,
     /// Canonical content hash.
-    pub receipt_hash: Blake3Hash,
+    pub receipt_hash: Sha512Hash,
     #[serde(skip)]
     _seal: (),
 }
@@ -155,8 +155,8 @@ pub struct ErrcReceipt {
 pub enum ErrcRefusal {
     /// Required text was empty.
     EmptyField(&'static str),
-    /// BLAKE3 commitment was malformed.
-    MalformedBlake3(&'static str),
+    /// SHA-512 commitment was malformed.
+    MalformedSha512(&'static str),
     /// At least one directional claim is required.
     NoClaims,
     /// At least one preservation invariant is required.
@@ -203,7 +203,7 @@ impl core::fmt::Display for ErrcRefusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::EmptyField(field) => write!(f, "empty_field: {field}"),
-            Self::MalformedBlake3(field) => write!(f, "malformed_blake3: {field}"),
+            Self::MalformedSha512(field) => write!(f, "malformed_sha512: {field}"),
             Self::NoClaims => f.write_str("errc_no_claims"),
             Self::NoPreservationFence => f.write_str("errc_no_preservation_fence"),
             Self::DuplicateClaimId(id) => write!(f, "errc_duplicate_claim_id: {id}"),
@@ -234,13 +234,13 @@ struct ErrcMaterial<'a> {
     source: &'a ErrcSource,
     claim_ceiling: &'a str,
     subject: &'a SubjectIdentity,
-    observation_commitment: &'a Blake3Hash,
-    admitted_receipt_hash: &'a Blake3Hash,
+    observation_commitment: &'a Sha512Hash,
+    admitted_receipt_hash: &'a Sha512Hash,
     claims: &'a [ErrcClaim],
     preserved_invariants: &'a [PreservedInvariant],
     quadrant_counts: QuadrantCounts,
     replay: &'a ReplayEvidence,
-    previous_receipt: &'a Option<Blake3Hash>,
+    previous_receipt: &'a Option<Sha512Hash>,
 }
 
 impl ErrcReceipt {
@@ -365,20 +365,20 @@ fn validate_fixed_fields(
 #[allow(clippy::too_many_arguments)]
 fn validate_material(
     subject: &SubjectIdentity,
-    observation_commitment: &Blake3Hash,
-    admitted_receipt_hash: &Blake3Hash,
+    observation_commitment: &Sha512Hash,
+    admitted_receipt_hash: &Sha512Hash,
     claims: &[ErrcClaim],
     preserved_invariants: &[PreservedInvariant],
     replay: &ReplayEvidence,
-    previous_receipt: &Option<Blake3Hash>,
+    previous_receipt: &Option<Sha512Hash>,
     require_canonical_order: bool,
 ) -> Result<(), ErrcRefusal> {
     require_text("subject.subject", &subject.subject)?;
     require_text("subject.base", &subject.base)?;
     require_text("subject.tree", &subject.tree)?;
     require_text("subject.candidate", &subject.candidate)?;
-    require_blake3("observation_commitment", observation_commitment)?;
-    require_blake3("admitted_receipt_hash", admitted_receipt_hash)?;
+    require_sha512("observation_commitment", observation_commitment)?;
+    require_sha512("admitted_receipt_hash", admitted_receipt_hash)?;
     if claims.is_empty() {
         return Err(ErrcRefusal::NoClaims);
     }
@@ -397,7 +397,7 @@ fn validate_material(
         require_text("claim.target", &claim.target)?;
         require_text("claim.measure.metric", &claim.measure.metric)?;
         require_text("claim.measure.unit", &claim.measure.unit)?;
-        require_blake3("claim.evidence_commitment", &claim.evidence_commitment)?;
+        require_sha512("claim.evidence_commitment", &claim.evidence_commitment)?;
         if !claim_ids.insert(claim.id.clone()) {
             return Err(ErrcRefusal::DuplicateClaimId(claim.id.clone()));
         }
@@ -427,7 +427,7 @@ fn validate_material(
     for invariant in preserved_invariants {
         require_text("invariant.id", &invariant.id)?;
         require_text("invariant.statement", &invariant.statement)?;
-        require_blake3(
+        require_sha512(
             "invariant.evidence_commitment",
             &invariant.evidence_commitment,
         )?;
@@ -436,12 +436,12 @@ fn validate_material(
         }
     }
     require_text("replay.command", &replay.command)?;
-    require_blake3(
+    require_sha512(
         "replay.environment_commitment",
         &replay.environment_commitment,
     )?;
     if let Some(previous) = previous_receipt {
-        require_blake3("previous_receipt", previous)?;
+        require_sha512("previous_receipt", previous)?;
     }
     Ok(())
 }
@@ -498,14 +498,14 @@ fn compute_receipt_hash(
     source: &ErrcSource,
     claim_ceiling: &str,
     subject: &SubjectIdentity,
-    observation_commitment: &Blake3Hash,
-    admitted_receipt_hash: &Blake3Hash,
+    observation_commitment: &Sha512Hash,
+    admitted_receipt_hash: &Sha512Hash,
     claims: &[ErrcClaim],
     preserved_invariants: &[PreservedInvariant],
     quadrant_counts: QuadrantCounts,
     replay: &ReplayEvidence,
-    previous_receipt: &Option<Blake3Hash>,
-) -> Result<Blake3Hash, ErrcRefusal> {
+    previous_receipt: &Option<Sha512Hash>,
+) -> Result<Sha512Hash, ErrcRefusal> {
     let material = ErrcMaterial {
         profile,
         source,
@@ -525,7 +525,7 @@ fn compute_receipt_hash(
     bytes.extend_from_slice(profile.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&canonical);
-    Ok(Blake3Hash::from_bytes(&bytes))
+    Ok(Sha512Hash::from_bytes(&bytes))
 }
 
 fn require_text(field: &'static str, value: &str) -> Result<(), ErrcRefusal> {
@@ -536,21 +536,21 @@ fn require_text(field: &'static str, value: &str) -> Result<(), ErrcRefusal> {
     }
 }
 
-fn require_blake3(field: &'static str, value: &Blake3Hash) -> Result<(), ErrcRefusal> {
+fn require_sha512(field: &'static str, value: &Sha512Hash) -> Result<(), ErrcRefusal> {
     let hex = value.as_hex();
     // Lowercase only. `is_ascii_hexdigit` also accepts A-F, which would let
     // the same digest appear as two distinct strings and therefore hash to
     // two distinct receipt identities — a canonicalisation hole under ADR-5.
-    // Every digest this crate produces is lowercase (`blake3::Hash::to_hex`),
+    // Every digest this crate produces is lowercase (`sha512` lowercase hex),
     // so this narrows admission to what is already canonical.
-    if hex.len() == 64
+    if hex.len() == 128
         && hex
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     {
         Ok(())
     } else {
-        Err(ErrcRefusal::MalformedBlake3(field))
+        Err(ErrcRefusal::MalformedSha512(field))
     }
 }
 
@@ -566,14 +566,14 @@ impl<'de> Deserialize<'de> for ErrcReceipt {
             source: ErrcSource,
             claim_ceiling: String,
             subject: SubjectIdentity,
-            observation_commitment: Blake3Hash,
-            admitted_receipt_hash: Blake3Hash,
+            observation_commitment: Sha512Hash,
+            admitted_receipt_hash: Sha512Hash,
             claims: Vec<ErrcClaim>,
             preserved_invariants: Vec<PreservedInvariant>,
             quadrant_counts: QuadrantCounts,
             replay: ReplayEvidence,
-            previous_receipt: Option<Blake3Hash>,
-            receipt_hash: Blake3Hash,
+            previous_receipt: Option<Sha512Hash>,
+            receipt_hash: Sha512Hash,
         }
         let raw = Raw::deserialize(deserializer)?;
         let receipt = Self {
@@ -626,7 +626,7 @@ mod tests {
                 baseline: b,
                 candidate: c,
             },
-            evidence_commitment: Blake3Hash::from_bytes(id.as_bytes()),
+            evidence_commitment: Sha512Hash::from_bytes(id.as_bytes()),
         }
     }
 
@@ -638,7 +638,7 @@ mod tests {
                 tree: "tree-id".to_string(),
                 candidate: "candidate-head".to_string(),
             },
-            observation_commitment: Blake3Hash::from_bytes(b"O-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"O-star"),
             claims: vec![
                 claim("raise-receipts", "receipts", ErrcQuadrant::Raise, 1, 2),
                 claim("eliminate-null", "cli-null", ErrcQuadrant::Eliminate, 1, 0),
@@ -654,11 +654,11 @@ mod tests {
             preserved_invariants: vec![PreservedInvariant {
                 id: "certify-dont-decide".to_string(),
                 statement: "Affidavit certifies evidence and does not choose policy.".to_string(),
-                evidence_commitment: Blake3Hash::from_bytes(b"doctrine"),
+                evidence_commitment: Sha512Hash::from_bytes(b"doctrine"),
             }],
             replay: ReplayEvidence {
                 command: "python3 scripts/ci_errc.py --changed-file src/errc.rs".to_string(),
-                environment_commitment: Blake3Hash::from_bytes(b"python-stdlib"),
+                environment_commitment: Sha512Hash::from_bytes(b"python-stdlib"),
             },
             previous_receipt: None,
         }

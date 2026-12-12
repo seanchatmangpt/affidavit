@@ -1,28 +1,41 @@
 //! The JSON ABI: one request in, one response out. Pure, total, native-testable.
 //!
-//! Ops: `capabilities`, `commit`, `assemble`, `verify`, `mine`, `conform`.
+//! Ops: `capabilities`, `commit`, `assemble`, `verify` plus the crypto, PQC and
+//! evidence ops dispatched below (`mine`/`conform` were removed with the core
+//! `mining` module).
 //! Every failure is a structured `{"ok":false,"error":{"code","message"}}`;
 //! [`call`] never panics on any input.
 
 use crate::abi_meta::{ERROR_CODES, MAX_JSON_DEPTH, OPS};
 use crate::advanced;
 use crate::crypto;
-use crate::external_evidence;
 use crate::pqc;
 use crate::receipt::{self, ObjectRef, OperationEvent, Receipt};
 use crate::signature;
-use affidavit_core::mining::conformance::replay;
-use affidavit_core::mining::{
-    AlphaRelation, DirectlyFollowsGraph, Footprint, LogStatistics, Trace,
-};
+use affidavit_core::digest::sha512;
 use serde_json::{json, Map, Value};
 
 // ABI revision and request limit come from the generated `abi_meta` (rendered
 // from `ontology/affi-wasm.ttl`); they are re-exported here for callers.
 pub use crate::abi_meta::{ABI_VERSION, MAX_REQUEST_BYTES};
 
-/// Footprints are quadratic in activities; beyond this they are omitted.
-const MAX_FOOTPRINT_ACTIVITIES: usize = 256;
+/// Lowercase hex encoding of `bytes`.
+pub(crate) fn hex_encode(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len().saturating_mul(2));
+    for &b in bytes {
+        s.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
+        s.push(char::from_digit(u32::from(b & 0x0f), 16).unwrap_or('0'));
+    }
+    s
+}
+
+/// SHA-512 of `bytes` as 128 lowercase hex chars (the payload commitment form).
+pub(crate) fn sha512_hex(bytes: &[u8]) -> String {
+    hex_encode(&sha512(bytes))
+}
+
+/// Length of a payload commitment in hex chars (SHA-512).
+const COMMITMENT_HEX_LEN: usize = 128;
 
 /// A structured, host-readable failure.
 #[derive(Debug, PartialEq, Eq)]
@@ -145,19 +158,12 @@ fn dispatch(request: &[u8]) -> Res<Map<String, Value>> {
         "commit" => commit(&req)?,
         "assemble" => assemble(&req)?,
         "verify" => verify(&req)?,
-        "mine" => mine(&req)?,
-        "conform" => conform(&req)?,
         "verify_signature_input" => crypto::op_verify_signature_input(&req)?,
         "derive_subject_digest" => crypto::op_derive_subject_digest(&req)?,
         "verify_signature" => signature::op_verify_signature(&req)?,
         "pqc_verify" => pqc::op_pqc_verify(&req)?,
         "pqc_assemble" => pqc::op_pqc_assemble(&req)?,
-        "certify_authzen_evidence" => external_evidence::op_certify_authzen_evidence(&req)?,
-        "certify_spiffe_evidence" => external_evidence::op_certify_spiffe_evidence(&req)?,
         "jcs_canonicalize" => advanced::op_jcs_canonicalize(&req)?,
-        "smt_absence_verify" => advanced::op_smt_absence_verify(&req)?,
-        "smt_inclusion_verify" => advanced::op_smt_inclusion_verify(&req)?,
-        "range_proof_verify" => advanced::op_range_proof_verify(&req)?,
         other => {
             return Err(err(
                 "unknown_op",
@@ -176,15 +182,44 @@ pub(crate) fn obj(v: Value) -> Map<String, Value> {
     }
 }
 
+/// Ops [`dispatch`] answers with a real result.
+const LIVE_OPS: &[&str] = &[
+    "capabilities",
+    "commit",
+    "assemble",
+    "verify",
+    "derive_subject_digest",
+    "verify_signature",
+    "pqc_verify",
+    "pqc_assemble",
+    "jcs_canonicalize",
+];
+
+/// Ops that are named in the ABI table but answer a typed `malformed` (`unsupported: ...`).
+const RETIRED_OPS: &[&str] = &["verify_signature_input"];
+
 fn capabilities() -> Map<String, Value> {
+    // The generated OPS table may name ops this build no longer serves; advertise only what
+    // dispatch actually answers, and list the typed-retired ones separately.
+    let ops: Vec<&str> = OPS
+        .iter()
+        .copied()
+        .filter(|o| LIVE_OPS.contains(o))
+        .collect();
+    let retired: Vec<&str> = OPS
+        .iter()
+        .copied()
+        .filter(|o| RETIRED_OPS.contains(o))
+        .collect();
     obj(json!({
         "module": "affidavit-wasm",
         "version": env!("CARGO_PKG_VERSION"),
         "abi_version": ABI_VERSION,
         "format_version": receipt::FORMAT_VERSION,
         "genesis_seed": receipt::GENESIS_SEED,
-        "hash": "blake3",
-        "ops": OPS,
+        "hash": "sha512",
+        "ops": ops,
+        "retired_ops": retired,
         "limits": {"max_request_bytes": MAX_REQUEST_BYTES, "max_json_depth": MAX_JSON_DEPTH},
         "error_codes": ERROR_CODES,
     }))
@@ -195,10 +230,6 @@ fn capabilities() -> Map<String, Value> {
 pub(crate) fn field<'a>(req: &'a Value, name: &str) -> Res<&'a Value> {
     req.get(name)
         .ok_or_else(|| err("missing_field", format!("missing field `{name}`")))
-}
-
-fn parse_receipt(v: &Value, what: &str) -> Res<Receipt> {
-    serde_json::from_value(v.clone()).map_err(|e| err("bad_field", format!("{what}: {e}")))
 }
 
 pub(crate) fn hex_decode(s: &str) -> Option<Vec<u8>> {
@@ -213,7 +244,10 @@ pub(crate) fn hex_decode(s: &str) -> Option<Vec<u8>> {
     };
     s.as_bytes()
         .chunks(2)
-        .map(|p| Some(digit(p[0])? << 4 | digit(p[1])?))
+        .map(|p| match p {
+            [hi, lo] => Some(digit(*hi)? << 4 | digit(*lo)?),
+            _ => None,
+        })
         .collect()
 }
 
@@ -248,7 +282,7 @@ fn commit(req: &Value) -> Res<Map<String, Value>> {
     let bytes = payload_bytes(req, "commit")?
         .ok_or_else(|| err("missing_field", "commit needs `payload` or `payload_hex`"))?;
     Ok(obj(
-        json!({"commitment": receipt::blake3_hex(&bytes), "bytes": bytes.len()}),
+        json!({"commitment": sha512_hex(&bytes), "bytes": bytes.len()}),
     ))
 }
 
@@ -297,7 +331,7 @@ pub(crate) fn assemble(req: &Value) -> Res<Map<String, Value>> {
                 )
             })?;
         let commitment = match (payload_bytes(e, &ctx)?, e.get("payload_commitment")) {
-            (Some(bytes), None) => receipt::blake3_hex(&bytes),
+            (Some(bytes), None) => sha512_hex(&bytes),
             (None, Some(c)) => {
                 let c = c.as_str().ok_or_else(|| {
                     err(
@@ -305,13 +339,15 @@ pub(crate) fn assemble(req: &Value) -> Res<Map<String, Value>> {
                         format!("{ctx}: `payload_commitment` must be a string"),
                     )
                 })?;
-                let ok = c.len() == 64
+                let ok = c.len() == COMMITMENT_HEX_LEN
                     && c.bytes()
                         .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
                 if !ok {
                     return Err(err(
                         "bad_field",
-                        format!("{ctx}: `payload_commitment` must be 64 lowercase hex chars"),
+                        format!(
+                            "{ctx}: `payload_commitment` must be {COMMITMENT_HEX_LEN} lowercase hex chars"
+                        ),
                     ));
                 }
                 c.to_string()
@@ -391,121 +427,6 @@ fn verify(req: &Value) -> Res<Map<String, Value>> {
     Ok(out)
 }
 
-/// Decode `receipts` into activity sequences (one trace per receipt, in order).
-fn traces_of(req: &Value, name: &str) -> Res<Vec<(Receipt, bool)>> {
-    let arr = field(req, name)?.as_array().ok_or_else(|| {
-        err(
-            "bad_field",
-            format!("`{name}` must be an array of receipts"),
-        )
-    })?;
-    arr.iter()
-        .enumerate()
-        .map(|(i, v)| {
-            let r = parse_receipt(v, &format!("{name}[{i}]"))?;
-            let accepted = receipt::verify(&r).accepted;
-            Ok((r, accepted))
-        })
-        .collect()
-}
-
-fn activities(r: &Receipt) -> Vec<&str> {
-    r.events.iter().map(|e| e.event_type.as_str()).collect()
-}
-
-fn relation_name(r: AlphaRelation) -> &'static str {
-    match r {
-        AlphaRelation::Causality => "causality",
-        AlphaRelation::ReverseCausality => "reverse_causality",
-        AlphaRelation::Parallel => "parallel",
-        AlphaRelation::Choice => "choice",
-    }
-}
-
-fn mine(req: &Value) -> Res<Map<String, Value>> {
-    let receipts = traces_of(req, "receipts")?;
-    let acts: Vec<Vec<&str>> = receipts.iter().map(|(r, _)| activities(r)).collect();
-    let traces: Vec<Trace<'_>> = acts.iter().map(|a| Trace::from_activities(a)).collect();
-    let dfg = DirectlyFollowsGraph::discover(&traces);
-    let stats = LogStatistics::from_traces(&traces);
-
-    let footprint = if dfg.activities.len() <= MAX_FOOTPRINT_ACTIVITIES {
-        let fp = Footprint::from_dfg(&dfg);
-        let names = fp.activities();
-        let mut rel = Vec::new();
-        for (i, a) in names.iter().enumerate() {
-            for b in &names[i..] {
-                rel.push(json!({"a": a, "b": b, "relation": relation_name(fp.relation(a, b))}));
-            }
-        }
-        Value::Array(rel)
-    } else {
-        Value::Null
-    };
-
-    let edges: Vec<Value> = dfg
-        .edges
-        .iter()
-        .map(|((a, b), n)| json!({"from": a, "to": b, "count": n}))
-        .collect();
-    let variants: Vec<Value> = stats
-        .variants
-        .iter()
-        .map(|(seq, n)| json!({"activities": seq, "count": n}))
-        .collect();
-    let rejected: Vec<usize> = receipts
-        .iter()
-        .enumerate()
-        .filter(|(_, (_, ok))| !ok)
-        .map(|(i, _)| i)
-        .collect();
-
-    Ok(obj(json!({
-        "trace_count": stats.trace_count,
-        "event_count": stats.event_count,
-        "activities": dfg.activities,
-        "edges": edges,
-        "start": dfg.start,
-        "end": dfg.end,
-        "activity_frequency": stats.activity_frequency,
-        "variants": variants,
-        "distinct_variants": stats.distinct_variants(),
-        "footprint": footprint,
-        "footprint_omitted": footprint.is_null(),
-        "all_accepted": rejected.is_empty(),
-        "rejected_receipts": rejected,
-    })))
-}
-
-fn conform(req: &Value) -> Res<Map<String, Value>> {
-    let model_receipts = traces_of(req, "model")?;
-    let subject = parse_receipt(field(req, "trace")?, "trace")?;
-    let subject_accepted = receipt::verify(&subject).accepted;
-
-    let model_acts: Vec<Vec<&str>> = model_receipts.iter().map(|(r, _)| activities(r)).collect();
-    let model_traces: Vec<Trace<'_>> = model_acts
-        .iter()
-        .map(|a| Trace::from_activities(a))
-        .collect();
-    let model = DirectlyFollowsGraph::discover(&model_traces);
-
-    let subject_acts = activities(&subject);
-    let result = replay(&model, &Trace::from_activities(&subject_acts));
-    let fitness = result.fitness();
-    Ok(obj(json!({
-        "verdict": if result.is_conformant() { "conformant" } else { "non_conformant" },
-        "fitness": if fitness.is_finite() { fitness } else { 0.0 },
-        "legal_moves": result.legal_moves,
-        "total_moves": result.total_moves,
-        "start_ok": result.start_ok,
-        "end_ok": result.end_ok,
-        "first_violation": result.first_violation,
-        "model_traces": model_traces.len(),
-        "trace_accepted": subject_accepted,
-        "model_all_accepted": model_receipts.iter().all(|(_, ok)| *ok),
-    })))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,8 +452,44 @@ mod tests {
         assert_eq!(r["version"], env!("CARGO_PKG_VERSION"));
         assert_eq!(r["abi_version"], ABI_VERSION);
         assert_eq!(r["format_version"], "core/v1");
-        assert_eq!(r["genesis_seed"], "affidavit-v26.9.28-genesis");
-        assert_eq!(r["ops"].as_array().unwrap().len(), OPS.len());
+        assert_eq!(r["genesis_seed"], receipt::GENESIS_SEED);
+        assert_eq!(r["hash"], "sha512");
+        let advertised: Vec<&str> = r["ops"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| o.as_str().unwrap())
+            .collect();
+        assert!(!advertised.is_empty());
+        // Every advertised op is served; none is rejected as unknown.
+        for op in &advertised {
+            let resp = run(json!({"op": op}));
+            assert_ne!(
+                resp["error"]["code"], "unknown_op",
+                "advertised but unknown: {op}"
+            );
+        }
+        // Retired ops are listed apart and answer a typed unsupported error.
+        for op in r["retired_ops"].as_array().unwrap() {
+            let resp = run(json!({"op": op}));
+            assert_eq!(resp["error"]["code"], "malformed", "{resp}");
+            assert!(!advertised.contains(&op.as_str().unwrap()));
+        }
+        // Live and retired ops are all drawn from the generated table.
+        for op in advertised {
+            assert!(OPS.contains(&op), "{op} not in generated OPS");
+        }
+    }
+
+    #[test]
+    fn live_op_list_matches_dispatch() {
+        for op in LIVE_OPS {
+            let resp = run(json!({"op": op}));
+            assert_ne!(resp["error"]["code"], "unknown_op", "{op}");
+        }
+        for op in RETIRED_OPS {
+            assert_eq!(run(json!({"op": op}))["error"]["code"], "malformed");
+        }
     }
 
     #[test]
@@ -543,7 +500,7 @@ mod tests {
         assert_eq!(v["outcomes"].as_array().unwrap().len(), 6);
 
         let mut tampered = receipt.clone();
-        tampered["events"][1]["payload_commitment"] = json!(receipt::blake3_hex(b"evil"));
+        tampered["events"][1]["payload_commitment"] = json!(sha512_hex(b"evil"));
         let v = run(json!({"op": "verify", "receipt": tampered}));
         assert_eq!(v["ok"], true);
         assert_eq!(v["accepted"], false);
@@ -581,49 +538,24 @@ mod tests {
     }
 
     #[test]
-    fn mine_discovers_the_dfg_and_flags_rejected_receipts() {
-        let a = assembled(&["build", "test", "deploy"]);
-        let b = assembled(&["build", "test", "deploy"]);
-        let mut bad = assembled(&["build", "deploy"]);
-        bad["chain_hash"] = json!(receipt::blake3_hex(b"forged"));
-        let m = run(json!({"op": "mine", "receipts": [a, b, bad]}));
-        assert_eq!(m["ok"], true, "{m}");
-        assert_eq!(m["trace_count"], 3);
-        assert_eq!(m["event_count"], 8);
-        assert_eq!(m["activities"], json!(["build", "deploy", "test"]));
-        let edge = m["edges"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|e| e["from"] == "build" && e["to"] == "test")
-            .unwrap();
-        assert_eq!(edge["count"], 2);
-        assert_eq!(m["distinct_variants"], 2);
-        assert_eq!(m["all_accepted"], false);
-        assert_eq!(m["rejected_receipts"], json!([2]));
-        let rel = m["footprint"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["a"] == "build" && r["b"] == "test")
-            .unwrap();
-        assert_eq!(rel["relation"], "causality");
+    fn removed_surface_ops_are_unknown() {
+        for op in [
+            "mine",
+            "conform",
+            "smt_absence_verify",
+            "smt_inclusion_verify",
+            "range_proof_verify",
+        ] {
+            let r = run(json!({"op": op}));
+            assert_eq!(r["ok"], false, "{r}");
+            assert_eq!(r["error"]["code"], "unknown_op", "{op}");
+        }
     }
 
     #[test]
-    fn conform_replays_a_trace_against_a_discovered_model() {
-        let model = vec![assembled(&["build", "test", "deploy"])];
-        let ok = run(
-            json!({"op": "conform", "model": model, "trace": assembled(&["build", "test", "deploy"])}),
-        );
-        assert_eq!(ok["verdict"], "conformant", "{ok}");
-        assert_eq!(ok["fitness"], 1.0);
-
-        let bad =
-            run(json!({"op": "conform", "model": model, "trace": assembled(&["build", "deploy"])}));
-        assert_eq!(bad["verdict"], "non_conformant");
-        assert_eq!(bad["first_violation"], 0);
-        assert_eq!(bad["legal_moves"], 0);
+    fn commit_is_sha512_hex() {
+        let c = run(json!({"op": "commit", "payload": "x"}));
+        assert_eq!(c["commitment"].as_str().map(str::len), Some(128));
     }
 
     #[test]
@@ -659,7 +591,7 @@ mod tests {
             b"{}",
             br#"{"op":"nope"}"#,
             br#"{"op":"verify"}"#,
-            br#"{"op":"mine","receipts":[{"x":1}]}"#,
+            br#"{"op":"assemble","events":[{"event_type":"x"}]}"#,
         ] {
             let r: Value = serde_json::from_slice(&call(req)).unwrap();
             let code = r["error"]["code"].as_str().unwrap();
@@ -694,7 +626,6 @@ mod tests {
             code(br#"{"op":"assemble","events":[{"event_type":"x","payload_commitment":"ABC"}]}"#),
             "bad_field"
         );
-        assert_eq!(code(br#"{"op":"mine","receipts":[{"x":1}]}"#), "bad_field");
         assert_eq!(code(&vec![b' '; MAX_REQUEST_BYTES + 1]), "too_large");
         let deep = format!(
             "{}{}",

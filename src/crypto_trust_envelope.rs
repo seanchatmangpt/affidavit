@@ -52,6 +52,7 @@ pub const ENVELOPE_FIELDS: [(&str, u32); 12] = [
 /// [`ENVELOPE_FIELDS`], and the algorithm/profile wire forms are owned by the
 /// keys module's serde attributes — this module keeps no second copy of them.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SignatureEnvelope {
     pub version: String,
     pub algorithm: AlgorithmId,
@@ -63,7 +64,7 @@ pub struct SignatureEnvelope {
     pub nonce: [u8; 16],
     pub not_before: u64,
     pub expires_at: u64,
-    pub subject_digest: [u8; 32],
+    pub subject_digest: Vec<u8>,
     pub audience: String,
 }
 
@@ -103,40 +104,50 @@ fn hex_encode(bytes: &[u8]) -> String {
 /// immediately followed by `:` at depth 1, and reports the first name seen
 /// twice. Nested members are untouched: the envelope's only nested values are
 /// fixed-length arrays, and refusing top-level duplicates is the AG4 law.
-fn duplicate_top_level_member(b: &[u8]) -> Option<String> {
+fn duplicate_top_level_member(b: &[u8]) -> Option<MemberFault> {
     let mut seen: std::collections::BTreeSet<&[u8]> = std::collections::BTreeSet::new();
     let mut depth: usize = 0;
     let mut i = 0usize;
-    while i < b.len() {
-        let c = b[i];
+    while let Some(&c) = b.get(i) {
         match c {
-            b'"' if depth == 1 => {
-                // A string token at depth 1: take its raw span.
+            // A string token at ANY depth is consumed whole, so bracket
+            // characters inside nested strings cannot desynchronize `depth`.
+            b'"' => {
                 let start = i + 1;
                 let mut j = start;
-                while j < b.len() {
-                    match b[j] {
-                        b'\\' => j += 2,
+                while let Some(&cj) = b.get(j) {
+                    match cj {
+                        b'\\' => j = j.saturating_add(2),
                         b'"' => break,
                         _ => j += 1,
                     }
                 }
-                if j >= b.len() {
-                    return None; // unterminated string: serde will refuse.
+                // Unterminated string: serde will refuse the document.
+                let name = b.get(start..j)?;
+                if b.get(j) != Some(&b'"') {
+                    return None;
                 }
-                // A member NAME is a string followed by `:` (outside the
-                // string) — otherwise it is a value.
-                let mut k = j + 1;
-                while k < b.len() && (b[k] as char).is_ascii_whitespace() {
-                    k += 1;
-                }
-                if k < b.len() && b[k] == b':' {
-                    let name = &b[start..j];
-                    if !seen.insert(name) {
-                        return Some(String::from_utf8_lossy(name).into_owned());
+                if depth == 1 {
+                    // A member NAME is a string followed by `:` (outside the
+                    // string) — otherwise it is a value.
+                    let mut k = j + 1;
+                    while b.get(k).is_some_and(u8::is_ascii_whitespace) {
+                        k += 1;
+                    }
+                    if b.get(k) == Some(&b':') {
+                        let shown = String::from_utf8_lossy(name).into_owned();
+                        // JSON escapes would let two byte-distinct names decode
+                        // to one key; the canonical document never needs them.
+                        if name.contains(&b'\\') {
+                            return Some(MemberFault::Escaped(shown));
+                        }
+                        if !seen.insert(name) {
+                            return Some(MemberFault::Duplicate(shown));
+                        }
                     }
                 }
                 i = j + 1;
+                continue;
             }
             b'{' | b'[' => depth += 1,
             b'}' | b']' => depth = depth.saturating_sub(1),
@@ -145,6 +156,16 @@ fn duplicate_top_level_member(b: &[u8]) -> Option<String> {
         i += 1;
     }
     None
+}
+
+/// A top-level member-name defect found by the raw-byte scanner.
+#[derive(Debug, PartialEq, Eq)]
+enum MemberFault {
+    /// The same member name appears twice (byte-identical).
+    Duplicate(String),
+    /// A member name contains a JSON escape (`\`): refused outright, since an
+    /// escaped spelling can alias another member after decoding.
+    Escaped(String),
 }
 
 /// Journal key for the graph's replay tuple (ctp:nonce-policy-v1
@@ -227,17 +248,47 @@ impl SignatureEnvelope {
     /// [`EnvelopeError::Malformed`] — the canonical envelope document has
     /// exactly the twelve [`ENVELOPE_FIELDS`] members, each exactly once.
     pub fn from_bytes(b: &[u8]) -> Result<Self, EnvelopeError> {
-        if let Some(name) = duplicate_top_level_member(b) {
-            return Err(EnvelopeError::Malformed(format!(
-                "duplicate top-level member \"{name}\""
-            )));
+        match duplicate_top_level_member(b) {
+            Some(MemberFault::Duplicate(name)) => {
+                return Err(EnvelopeError::Malformed(format!(
+                    "duplicate top-level member \"{name}\""
+                )));
+            }
+            Some(MemberFault::Escaped(name)) => {
+                return Err(EnvelopeError::Malformed(format!(
+                    "escaped top-level member name \"{name}\""
+                )));
+            }
+            None => {}
         }
         let value: serde_json::Value =
             serde_json::from_slice(b).map_err(|e| EnvelopeError::Malformed(e.to_string()))?;
+        // serde's derived struct visitor also accepts positional sequences;
+        // the wire form is an object only.
+        if !value.is_object() {
+            return Err(EnvelopeError::Malformed(
+                "envelope document must be a JSON object".to_string(),
+            ));
+        }
         let envelope: SignatureEnvelope =
             serde_json::from_value(value).map_err(|e| EnvelopeError::Malformed(e.to_string()))?;
         if envelope.version != ENVELOPE_VERSION {
             return Err(EnvelopeError::WrongVersion(envelope.version));
+        }
+        Ok(envelope)
+    }
+
+    /// Strict wire admission: [`from_bytes`](Self::from_bytes) AND the input
+    /// must equal the canonical bytes of what it parsed
+    /// (`to_bytes(parsed) == b`), so the presented bytes are exactly the bytes
+    /// that would be signed. Any whitespace, member reordering or alternate
+    /// number spelling refuses as [`EnvelopeError::Malformed`].
+    pub fn from_canonical_bytes(b: &[u8]) -> Result<Self, EnvelopeError> {
+        let envelope = Self::from_bytes(b)?;
+        if envelope.to_bytes()?.as_slice() != b {
+            return Err(EnvelopeError::Malformed(
+                "document is not in canonical form".to_string(),
+            ));
         }
         Ok(envelope)
     }
@@ -266,21 +317,43 @@ impl SignatureEnvelope {
 /// The window is half-open `[first_seen, first_seen + window_seconds)`: a
 /// repeat strictly inside the window is refused
 /// ([`EnvelopeError::ReplayRejected`]); a repeat at or beyond the boundary
-/// replaces the entry (freshness restamp) and is admitted. The journal grows
-/// only with distinct (kid, nonce) pairs; callers bound it with
-/// [`NonceJournal::prune`] — eviction is explicit and counted, never silent.
+/// replaces the entry (freshness restamp) and is admitted. An entry recorded
+/// through [`NonceJournal::record_until`] additionally stays live until its
+/// `valid_until` instant (an envelope's `expires_at`), so a captured envelope
+/// whose validity outlives the window can never replay inside its own
+/// validity. The journal grows only with distinct (kid, nonce) pairs; callers
+/// bound it with [`NonceJournal::prune`] — eviction is explicit and counted,
+/// never silent.
 #[derive(Debug, Default)]
 pub struct NonceJournal {
-    seen: BTreeMap<String, (String, u64)>,
+    seen: BTreeMap<String, NonceEntry>,
+}
+
+/// One journaled sight of a (kid, nonce) pair.
+#[derive(Debug, Clone)]
+struct NonceEntry {
+    seen_at: u64,
+    /// Instant through which the entry must be retained regardless of the
+    /// acceptance window (inclusive); `None` = window-only retention.
+    valid_until: Option<u64>,
+}
+
+impl NonceEntry {
+    /// Whether the entry still blocks a repeat observed at `at`.
+    fn live_at(&self, at: u64, window_seconds: u64) -> bool {
+        at.saturating_sub(self.seen_at) < window_seconds
+            || self.valid_until.is_some_and(|until| at <= until)
+    }
 }
 
 impl NonceJournal {
     /// Record sight of `(kid, nonce)` at instant `at`. Returns
     /// [`EnvelopeError::ReplayRejected`] carrying `kid` when the pair was
     /// already seen strictly inside the acceptance window
-    /// (`at - seen_at < window_seconds`); at or beyond the boundary the entry
-    /// is replaced and the record is admitted. The journal never prunes
-    /// implicitly — call [`NonceJournal::prune`].
+    /// (`at - seen_at < window_seconds`) or inside a retention bound set by
+    /// [`NonceJournal::record_until`]; otherwise the entry is replaced and the
+    /// record is admitted. The journal never prunes implicitly — call
+    /// [`NonceJournal::prune`].
     pub fn record(
         &mut self,
         kid: &str,
@@ -288,31 +361,66 @@ impl NonceJournal {
         at: u64,
         window_seconds: u64,
     ) -> Result<(), EnvelopeError> {
+        self.record_inner(kid, nonce, at, window_seconds, None)
+    }
+
+    /// As [`NonceJournal::record`], and the entry is retained (and replays
+    /// refused) through `valid_until` inclusive — the presenting envelope's
+    /// `expires_at`.
+    pub fn record_until(
+        &mut self,
+        kid: &str,
+        nonce: [u8; 16],
+        at: u64,
+        window_seconds: u64,
+        valid_until: u64,
+    ) -> Result<(), EnvelopeError> {
+        self.record_inner(kid, nonce, at, window_seconds, Some(valid_until))
+    }
+
+    fn record_inner(
+        &mut self,
+        kid: &str,
+        nonce: [u8; 16],
+        at: u64,
+        window_seconds: u64,
+        valid_until: Option<u64>,
+    ) -> Result<(), EnvelopeError> {
         let key = nonce_journal_key(kid, &nonce);
         if let Some(entry) = self.seen.get(&key) {
-            if at.saturating_sub(entry.1) < window_seconds {
+            if entry.live_at(at, window_seconds) {
                 return Err(EnvelopeError::ReplayRejected(kid.to_string()));
             }
         }
-        self.seen.insert(key, (kid.to_string(), at));
+        self.seen.insert(
+            key,
+            NonceEntry {
+                seen_at: at,
+                valid_until,
+            },
+        );
         Ok(())
     }
 
     /// The instant `(kid, nonce)` was last recorded, if present.
     pub fn seen(&self, kid: &str, nonce: &[u8; 16]) -> Option<u64> {
-        self.seen.get(&nonce_journal_key(kid, nonce)).map(|e| e.1)
+        self.seen
+            .get(&nonce_journal_key(kid, nonce))
+            .map(|e| e.seen_at)
     }
 
-    /// Evict every entry whose recorded instant lies at or beyond the window
-    /// boundary (`now - seen_at >= window_seconds`); returns the number of
-    /// entries evicted. The boundary matches [`NonceJournal::record`]: an
-    /// entry pruned at `now` is exactly an entry whose re-record at `now`
-    /// would be admitted.
+    /// Evict every entry that no longer blocks a repeat at `now`: its
+    /// recorded instant lies at or beyond the window boundary
+    /// (`now - seen_at >= window_seconds`) AND any
+    /// [`NonceJournal::record_until`] retention bound has passed. Returns the
+    /// number of entries evicted. The boundary matches
+    /// [`NonceJournal::record`]: an entry pruned at `now` is exactly an entry
+    /// whose re-record at `now` would be admitted.
     pub fn prune(&mut self, now: u64, window_seconds: u64) -> usize {
         let before = self.seen.len();
         self.seen
-            .retain(|_, entry| now.saturating_sub(entry.1) < window_seconds);
-        before - self.seen.len()
+            .retain(|_, entry| entry.live_at(now, window_seconds));
+        before.saturating_sub(self.seen.len())
     }
 }
 
@@ -323,7 +431,7 @@ mod tests {
     fn test_envelope() -> SignatureEnvelope {
         SignatureEnvelope {
             version: ENVELOPE_VERSION.to_string(),
-            algorithm: AlgorithmId::MlDsa65,
+            algorithm: AlgorithmId::MlDsa87,
             key_id: KeyId("k-test-1".to_string()),
             profile: CryptoProfile::Pqc,
             policy_epoch: 7,
@@ -332,7 +440,7 @@ mod tests {
             nonce: [0x10; 16],
             not_before: 1_000,
             expires_at: 2_000,
-            subject_digest: [0x22; 32],
+            subject_digest: vec![0x22; 64],
             audience: "affidavit.verifier".to_string(),
         }
     }
@@ -418,7 +526,7 @@ mod tests {
                 e
             }),
             ("algorithm", |mut e| {
-                e.algorithm = AlgorithmId::SlhDsa128s;
+                e.algorithm = AlgorithmId::Es256;
                 e
             }),
             ("key_id", |mut e| {
@@ -454,7 +562,7 @@ mod tests {
                 e
             }),
             ("subject_digest", |mut e| {
-                e.subject_digest = [0x23; 32];
+                e.subject_digest = vec![0x23; 64];
                 e
             }),
             ("audience", |mut e| {
@@ -610,6 +718,116 @@ mod tests {
         journal
             .record("zzz", n1, 1_100, 300)
             .expect("unrelated kid admitted");
+    }
+
+    #[test]
+    fn escaped_duplicate_member_names_are_refused() {
+        let canonical = String::from_utf8(test_envelope().to_bytes().expect("canonical"))
+            .expect("jcs is utf-8");
+        // `\u0061udience` decodes to `audience`; serde would let the last win.
+        let injected = canonical.replacen(
+            "\"audience\":\"affidavit.verifier\"",
+            "\"audience\":\"affidavit.verifier\",\"\\u0061udience\":\"affidavit.seal\"",
+            1,
+        );
+        assert_ne!(injected, canonical, "fixture must inject the alias");
+        match SignatureEnvelope::from_bytes(injected.as_bytes()) {
+            Err(EnvelopeError::Malformed(msg)) => assert!(msg.contains("escaped"), "{msg}"),
+            other => panic!("expected Malformed(escaped), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn byte_identical_duplicate_member_is_refused() {
+        let canonical = String::from_utf8(test_envelope().to_bytes().expect("canonical"))
+            .expect("jcs is utf-8");
+        let injected = canonical.replacen(
+            "\"audience\":\"affidavit.verifier\"",
+            "\"audience\":\"affidavit.verifier\",\"audience\":\"affidavit.seal\"",
+            1,
+        );
+        match SignatureEnvelope::from_bytes(injected.as_bytes()) {
+            Err(EnvelopeError::Malformed(msg)) => assert!(msg.contains("duplicate"), "{msg}"),
+            other => panic!("expected Malformed(duplicate), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bracket_text_inside_a_nested_string_cannot_hide_a_duplicate() {
+        // A `}` inside a nested string must not unbalance the depth tracker.
+        let doc = br#"{"a":["}"],"b":1,"b":2}"#;
+        assert_eq!(
+            duplicate_top_level_member(doc),
+            Some(MemberFault::Duplicate("b".to_string()))
+        );
+    }
+
+    #[test]
+    fn unknown_members_are_refused() {
+        let mut doc = test_envelope().envelope_document();
+        doc["policy"] = serde_json::Value::String("relaxed".to_string());
+        let bytes = serde_json::to_vec(&doc).expect("document serializes");
+        match SignatureEnvelope::from_bytes(&bytes) {
+            Err(EnvelopeError::Malformed(msg)) => assert!(msg.contains("policy"), "{msg}"),
+            other => panic!("expected Malformed for unknown member, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn array_form_is_refused_as_non_object() {
+        let doc = test_envelope().envelope_document();
+        let members: Vec<serde_json::Value> = match doc {
+            serde_json::Value::Object(map) => map.into_iter().map(|(_, v)| v).collect(),
+            other => panic!("envelope document must be an object, got {other:?}"),
+        };
+        let bytes = serde_json::to_vec(&serde_json::Value::Array(members)).expect("array");
+        match SignatureEnvelope::from_bytes(&bytes) {
+            Err(EnvelopeError::Malformed(msg)) => {
+                assert!(msg.contains("must be a JSON object"), "{msg}")
+            }
+            other => panic!("expected Malformed for array form, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn canonical_admission_refuses_non_canonical_spellings() {
+        let e = test_envelope();
+        let canonical = e.to_bytes().expect("canonical");
+        assert_eq!(
+            SignatureEnvelope::from_canonical_bytes(&canonical).expect("canonical admits"),
+            e
+        );
+        // Same value, pretty-printed: from_bytes admits, canonical admission refuses.
+        let pretty = serde_json::to_vec_pretty(&e.envelope_document()).expect("pretty");
+        assert_eq!(SignatureEnvelope::from_bytes(&pretty).expect("lenient"), e);
+        assert!(matches!(
+            SignatureEnvelope::from_canonical_bytes(&pretty),
+            Err(EnvelopeError::Malformed(_))
+        ));
+    }
+
+    #[test]
+    fn retention_bound_blocks_replay_past_the_window_until_expiry() {
+        let mut journal = NonceJournal::default();
+        let nonce = [5u8; 16];
+        journal
+            .record_until("kid-a", nonce, 1_000, 300, 5_000)
+            .expect("first sight admitted");
+        // Past the 300s window but inside the validity bound: still a replay.
+        assert!(matches!(
+            journal.record_until("kid-a", nonce, 1_301, 300, 5_000),
+            Err(EnvelopeError::ReplayRejected(_))
+        ));
+        // Prune keeps the entry while the bound holds...
+        assert_eq!(journal.prune(1_301, 300), 0);
+        assert_eq!(journal.seen("kid-a", &nonce), Some(1_000));
+        assert!(matches!(
+            journal.record("kid-a", nonce, 5_000, 300),
+            Err(EnvelopeError::ReplayRejected(_))
+        ));
+        // ...and evicts it the instant after the bound.
+        assert_eq!(journal.prune(5_001, 300), 1);
+        assert_eq!(journal.seen("kid-a", &nonce), None);
     }
 
     #[test]

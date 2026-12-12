@@ -70,7 +70,7 @@ use wasm4pm_compat::witness::RustTypestateLaw;
 pub const STANDING_CAPABILITY: &str = "affidavit.certify-standing";
 
 /// Digest pin for [`STANDING_CAPABILITY`]. Carried, never computed.
-pub const STANDING_CAPABILITY_DIGEST: &str = "blake3:affidavit-standing-v2";
+pub const STANDING_CAPABILITY_DIGEST: &str = "sha512:affidavit-standing-v2";
 
 /// The outcome of one federation court.
 ///
@@ -435,7 +435,7 @@ mod tests {
     use crate::chain::ChainAssembler;
     use crate::ocel::{build_event, object_ref, SeqCounter};
     use crate::standing::{ExecutionEvidence, ReplayEvidence, Standing, SubjectIdentity};
-    use crate::types::Blake3Hash;
+    use crate::types::Sha512Hash;
 
     /// Write `contents` to `dir/name` and return the path as a String.
     fn write(dir: &std::path::Path, name: &str, contents: &str) -> String {
@@ -473,21 +473,21 @@ mod tests {
     fn alive_observation() -> StandingObservation {
         StandingObservation {
             subject: subject(),
-            observation_commitment: Blake3Hash::from_bytes(b"o-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"o-star"),
             standing: Standing::Alive,
             execution: Some(ExecutionEvidence {
                 command: "cargo test --all-targets".to_string(),
                 exit_code: 0,
-                result_commitment: Blake3Hash::from_bytes(b"execution"),
+                result_commitment: Sha512Hash::from_bytes(b"execution"),
             }),
             verification: Some(crate::standing::VerificationEvidence {
                 command: "cargo clippy --all-targets -- -D warnings".to_string(),
                 exit_code: 0,
-                report_commitment: Blake3Hash::from_bytes(b"verification"),
+                report_commitment: Sha512Hash::from_bytes(b"verification"),
             }),
             replay: Some(ReplayEvidence {
                 command: "just validate".to_string(),
-                environment_commitment: Blake3Hash::from_bytes(b"capsule"),
+                environment_commitment: Sha512Hash::from_bytes(b"capsule"),
             }),
             previous_receipt: None,
         }
@@ -616,7 +616,7 @@ mod tests {
             seq: 0,
             event_type: "build".to_string(),
             objects: vec![],
-            payload_commitment: Blake3Hash::from_bytes(b"content"),
+            payload_commitment: Sha512Hash::from_bytes(b"content"),
         };
         let chain_hash = crate::chain::recompute_chain(std::slice::from_ref(&objectless))
             .expect("recompute chain");
@@ -684,7 +684,7 @@ mod tests {
 
         let observation = ErrcObservation {
             subject: subject(),
-            observation_commitment: Blake3Hash::from_bytes(b"errc-o-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"errc-o-star"),
             claims: vec![ErrcClaim {
                 id: "eliminate-unreachable-kernel".to_string(),
                 target: "affi CLI surface over the federation kernel".to_string(),
@@ -695,16 +695,16 @@ mod tests {
                     baseline: 4,
                     candidate: 0,
                 },
-                evidence_commitment: Blake3Hash::from_bytes(b"errc-evidence"),
+                evidence_commitment: Sha512Hash::from_bytes(b"errc-evidence"),
             }],
             preserved_invariants: vec![PreservedInvariant {
                 id: "certify-not-decide".to_string(),
                 statement: "The CLI reaches the kernel's laws; it never adds one.".to_string(),
-                evidence_commitment: Blake3Hash::from_bytes(b"fence-evidence"),
+                evidence_commitment: Sha512Hash::from_bytes(b"fence-evidence"),
             }],
             replay: ReplayEvidence {
                 command: "cargo test --all-targets".to_string(),
-                environment_commitment: Blake3Hash::from_bytes(b"capsule"),
+                environment_commitment: Sha512Hash::from_bytes(b"capsule"),
             },
             previous_receipt: None,
         };
@@ -734,7 +734,7 @@ mod tests {
             verifier: "cargo test --test federation_cli".to_string(),
             evidence_locator: "tests/federation_cli.rs".to_string(),
             observed_result: "8 federation verbs reachable from affi".to_string(),
-            evidence_commitment: Blake3Hash::from_bytes(b"witness-evidence"),
+            evidence_commitment: Sha512Hash::from_bytes(b"witness-evidence"),
             exclusions: vec!["Does not establish operational utility.".to_string()],
         }];
         let witnesses_path = write(
@@ -776,11 +776,11 @@ mod tests {
                 baseline: 4,
                 candidate: 2,
             },
-            evidence_commitment: Blake3Hash::from_bytes(id.as_bytes()),
+            evidence_commitment: Sha512Hash::from_bytes(id.as_bytes()),
         };
         let observation = ErrcObservation {
             subject: subject(),
-            observation_commitment: Blake3Hash::from_bytes(b"errc-o-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"errc-o-star"),
             claims: vec![
                 claim("claim-a", "standing surface"),
                 claim("claim-b", "ecosystem surface"),
@@ -788,11 +788,11 @@ mod tests {
             preserved_invariants: vec![PreservedInvariant {
                 id: "fence".to_string(),
                 statement: "Preserved.".to_string(),
-                evidence_commitment: Blake3Hash::from_bytes(b"fence"),
+                evidence_commitment: Sha512Hash::from_bytes(b"fence"),
             }],
             replay: ReplayEvidence {
                 command: "cargo test".to_string(),
-                environment_commitment: Blake3Hash::from_bytes(b"capsule"),
+                environment_commitment: Sha512Hash::from_bytes(b"capsule"),
             },
             previous_receipt: None,
         };
@@ -815,7 +815,7 @@ mod tests {
             verifier: "cargo test".to_string(),
             evidence_locator: "tests/".to_string(),
             observed_result: "ok".to_string(),
-            evidence_commitment: Blake3Hash::from_bytes(b"w"),
+            evidence_commitment: Sha512Hash::from_bytes(b"w"),
             exclusions: vec!["Not a truth claim.".to_string()],
         }];
         let witnesses_path = write(
@@ -851,7 +851,7 @@ mod tests {
 
         let federation = EcosystemObservation {
             subject: subject(),
-            observation_commitment: Blake3Hash::from_bytes(b"federation-o-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"federation-o-star"),
             requirements: vec![RoleRequirement {
                 role: EcosystemRole::RuntimeExecution,
                 minimum_alive: 1,

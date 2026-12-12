@@ -3,14 +3,12 @@
 //! Full implementation of the MutationOperator trait and the four core operators:
 //! EventDrop, EventReorder, TypeChange, and PayloadFlip.
 //!
-//! This implementation uses clnrm-core for deterministic RNG (data manipulation)
-//! and affidavit's ChainAssembler for consistent re-sealing of mutated receipts.
+//! Mutations are fully deterministic in `seed` and re-seal mutated receipts
+//! through affidavit's ChainAssembler.
 
 use crate::chain::ChainAssembler;
-use crate::types::{Blake3Hash, Receipt};
-use anyhow::{ensure, Result};
-use clnrm_core::determinism::rng::create_seeded_rng;
-use rand::RngCore;
+use crate::types::{Receipt, Sha512Hash};
+use anyhow::{anyhow, ensure, Result};
 use serde::{Deserialize, Serialize};
 
 /// The four mutation classes, used as discriminants in diagnostic output.
@@ -80,7 +78,11 @@ impl MutationOperator for EventDropOperator {
         );
 
         let target_idx = (seed as usize) % n;
-        let target_seq = receipt.events[target_idx].seq;
+        let target_seq = receipt
+            .events
+            .get(target_idx)
+            .ok_or_else(|| anyhow!("EventDrop target index out of range"))?
+            .seq;
 
         let mut new_events = receipt.events.clone();
         new_events.remove(target_idx);
@@ -125,14 +127,24 @@ impl MutationOperator for EventReorderOperator {
         );
 
         let target_idx = (seed as usize) % (n - 1);
-        let target_seq = receipt.events[target_idx].seq;
+        let target_seq = receipt
+            .events
+            .get(target_idx)
+            .ok_or_else(|| anyhow!("EventReorder target index out of range"))?
+            .seq;
 
         let mut new_events = receipt.events.clone();
         new_events.swap(target_idx, target_idx + 1);
 
         // Re-number seq fields to match new positions
-        new_events[target_idx].seq = target_idx as u64;
-        new_events[target_idx + 1].seq = (target_idx + 1) as u64;
+        new_events
+            .get_mut(target_idx)
+            .ok_or_else(|| anyhow!("EventReorder target index out of range"))?
+            .seq = target_idx as u64;
+        new_events
+            .get_mut(target_idx + 1)
+            .ok_or_else(|| anyhow!("EventReorder neighbour index out of range"))?
+            .seq = (target_idx + 1) as u64;
 
         let mutated_receipt = ChainAssembler::from_events(new_events)?.finalize();
 
@@ -169,10 +181,17 @@ impl MutationOperator for TypeChangeOperator {
         );
 
         let target_idx = (seed as usize) % n;
-        let target_seq = receipt.events[target_idx].seq;
+        let target_seq = receipt
+            .events
+            .get(target_idx)
+            .ok_or_else(|| anyhow!("TypeChange target index out of range"))?
+            .seq;
 
         let mut new_events = receipt.events.clone();
-        new_events[target_idx].event_type = format!("mutated-type-{}", seed);
+        new_events
+            .get_mut(target_idx)
+            .ok_or_else(|| anyhow!("TypeChange target index out of range"))?
+            .event_type = format!("mutated-type-{}", seed);
 
         let mutated_receipt = ChainAssembler::from_events(new_events)?.finalize();
 
@@ -209,19 +228,20 @@ impl MutationOperator for PayloadFlipOperator {
         );
 
         let target_idx = (seed as usize) % n;
-        let target_seq = receipt.events[target_idx].seq;
+        let target_seq = receipt
+            .events
+            .get(target_idx)
+            .ok_or_else(|| anyhow!("PayloadFlip target index out of range"))?
+            .seq;
 
         let mut new_events = receipt.events.clone();
 
-        // Use clnrm-core seeded RNG for data manipulation as requested
-        let mut rng = create_seeded_rng(seed);
-        let mut random_bytes = [0u8; 32];
-        rng.fill_bytes(&mut random_bytes);
-
         // Use the seed in the commitment string as per DOD
         let commitment_input = format!("mutated-payload-{}", seed);
-        new_events[target_idx].payload_commitment =
-            Blake3Hash::from_bytes(commitment_input.as_bytes());
+        new_events
+            .get_mut(target_idx)
+            .ok_or_else(|| anyhow!("PayloadFlip target index out of range"))?
+            .payload_commitment = Sha512Hash::from_bytes(commitment_input.as_bytes());
 
         let mutated_receipt = ChainAssembler::from_events(new_events)?.finalize();
 

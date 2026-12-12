@@ -115,9 +115,9 @@ impl FixtureDatabase {
 
         let inserted_at = iso8601_now();
 
-        // Generate a stable ID using blake3
+        // Generate a stable ID using SHA-512
         let id_input = format!("{}:{}:{}", name, chain_hash, inserted_at);
-        let id = blake3::hash(id_input.as_bytes()).to_hex().to_string();
+        let id = crate::types::hex_lower(&affidavit_core::digest::sha512(id_input.as_bytes()));
 
         let fixture = Fixture {
             id,

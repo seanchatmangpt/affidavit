@@ -1,0 +1,122 @@
+{
+ "blake3_in_workspace_lock": 0,
+ "blocked": [
+  "DOD-17 python reference deletion (ash_a2a sibling work not done)",
+  "DOD-18 DIV-LOUPE-04 row (loupe sibling work not done)"
+ ],
+ "digests_sha512": {
+  "Cargo.lock": "1e5ce86bd5e5a45cb8eb2958475031602554f41206b940b510ca4133518da73c44ca2c9eaf5b47b7927eb73dd702d4564fc4b89b768c6501dc6462ae7eaa74ad",
+  "affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm": "c3d41f6166828947e3afaa9902ad15d556956e04471ed33a6c8664928d95328487cbaf7c9bde332e1ade9b48a79337270201d7f7944d186b87ec5cd1d0f59de4"
+ },
+ "gate_command": "bin/verify-dod-aff-v26.12.8 (log /tmp/aff_26_12_8_gates/dod_aff_20_gates.log)",
+ "gates": {
+  "01": {
+   "pass": true,
+   "rc": 0
+  },
+  "02": {
+   "pass": true,
+   "rc": 0
+  },
+  "03": {
+   "pass": true,
+   "rc": 0
+  },
+  "04": {
+   "pass": true,
+   "rc": 0
+  },
+  "05": {
+   "pass": true,
+   "rc": 0
+  },
+  "06": {
+   "pass": true,
+   "rc": 0
+  },
+  "07": {
+   "pass": true,
+   "rc": 0
+  },
+  "08": {
+   "pass": true,
+   "rc": 0
+  },
+  "09": {
+   "pass": true,
+   "rc": 0
+  },
+  "10": {
+   "pass": true,
+   "rc": 0
+  },
+  "11": {
+   "pass": true,
+   "rc": 0
+  },
+  "12": {
+   "pass": true,
+   "rc": 0
+  },
+  "13": {
+   "pass": true,
+   "rc": 0
+  },
+  "14": {
+   "pass": true,
+   "rc": 0
+  },
+  "15": {
+   "pass": true,
+   "rc": 0
+  },
+  "16": {
+   "pass": true,
+   "rc": 0
+  },
+  "17": {
+   "pass": false,
+   "rc": 1
+  },
+  "18": {
+   "pass": false,
+   "rc": 1
+  },
+  "19": {
+   "pass": true,
+   "rc": 0
+  },
+  "20": {
+   "pass": true,
+   "rc": 0
+  }
+ },
+ "git": {
+  "dirty": true,
+  "head": "e3f742da406bdd656bf8d457e58eb28790277b1c",
+  "note": "changes are uncommitted: the receipt names HEAD but the tested tree is HEAD plus the working tree",
+  "working_tree_dirty_entries": 588
+ },
+ "not_done": [
+  "sibling Elixir repos",
+  "0x0871 hybrid KEM profile",
+  "measured latency (no benchmark run)",
+  "court 6 golden blessed without diff review",
+  "cargo clippy --workspace --all-targets -D warnings is RED (test-code unwrap/indexing lints, stale cfg(feature) gates in root crate); not a DoD gate; core lib clean"
+ ],
+ "release": "affidavit v26.12.8 (Zero-BLAKE3 strict CNSA 2.0 PQC^2)",
+ "signer": {
+  "alg": "ml-dsa-87",
+  "key_id": "0131d3ddbb2bed0442ff269ab44ccc8014111060caf37d1f5f8d04f4d13b6c976361cab7514cf735ea7d95e726b0a47f9f090b0d261d04de3156a90d5db1e205",
+  "note": "ephemeral key generated for this run; signature attests integrity of this document, not an identity"
+ },
+ "standing": "PARTIAL",
+ "tests": {
+  "command": "cargo test --workspace --no-fail-fast",
+  "failed": 0,
+  "ignored": 8,
+  "log": "/tmp/aff_26_12_8_gates/r8_test2.log",
+  "passed": 1929,
+  "rc": 0
+ }
+}

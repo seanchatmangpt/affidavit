@@ -45,11 +45,11 @@ strongest witness each module carries.
 
 | module | capability | verification |
 |---|---|---|
-| `crypto_trust_canonical` | JCS (RFC 8785) canonical serialization — UTF-16 key ordering, minimal escaping, ECMAScript number rendering — and domain-separated BLAKE3 digests | RFC 8785 Appendix B number vectors; typed refusal of integers beyond 2^53 (`NonCanonicalNumber`); domain divergence tests |
+| `crypto_trust_canonical` | JCS (RFC 8785) canonical serialization — UTF-16 key ordering, minimal escaping, ECMAScript number rendering — and domain-separated SHA-512 digests | RFC 8785 Appendix B number vectors; typed refusal of integers beyond 2^53 (`NonCanonicalNumber`); domain divergence tests |
 | `crypto_trust_keys` | `AlgorithmId`, `CryptoProfile`, `KeyId` (`afk1_` + 16 hex chars), `KeyFingerprint`, `KeyRecord`, custody (`CustodianIdentity`, `KeyOrigin`), `PublicKeyMaterial`, `InMemoryKeyRegistry` | duplicate-id and duplicate-fingerprint refusals; fingerprint divergence on algorithm/bytes/domain; serde wire forms |
 | `crypto_trust_envelope` | `SignatureEnvelope` (12-field signed bytes, `CTP-ENVELOPE-v1`), `NonceJournal` replay evidence | field registry closure (`ENVELOPE_FIELDS` vs document keys); 12-field mutation divergence (every field moves the pre-image); window boundary law; replay window/boundary semantics; JCS 2^53 refusal |
 | `crypto_trust_es256` | ES256 signing key (P-256, SHA-256, RFC 6979 deterministic) + `verify_es256` | RFC 6979 A.2.5 known-answer vector (exact DER); tamper falsifiers (message, signature structure, scalar, wrong key); zero-seed refusal |
-| `crypto_trust_pqc` | ML-DSA-65 (FIPS 204), SLH-DSA-SHA2-128s (FIPS 205), hybrid ES256+ML-DSA-65 (both halves over the same bytes; BOTH must verify) | FIPS encoded-length assertions (1952/3309, 7856); explicit-rnd determinism; tamper and cross-key falsifiers per algorithm and per hybrid half; domain-bound hybrid randomizer |
+| `crypto_trust_pqc` | ML-DSA-87 (FIPS 204, CNSA 2.0), hybrid ES256+ML-DSA-87 (both halves over the same bytes; BOTH must verify); SLH-DSA is a reserved id only | FIPS encoded-length assertions (2592/4627); explicit-rnd determinism; tamper and cross-key falsifiers per algorithm and per hybrid half; domain-bound hybrid randomizer |
 | `crypto_trust_verify` | `VerificationEngine`, `TrustPolicy`, `CryptographicVerdict`, closed `CryptographicStanding` (order 0..7), `CryptoStandingReceipt`, `VerifyRefusal` | the ordered admission law (bytes → window → policy → registry → revocation → replay → signature); decided-negative asymmetry (`Invalid` is `Ok`); certification refuses every non-VALID outcome; receipt-hash tamper refusal on deserialize |
 | `crypto_trust_lifecycle` | `KeyEpoch`, `RotationPolicy` (default: 2 epochs in flight, 90-day max age), `RevocationList` doubling as the revocation-epoch clock, staleness grace | epoch monotonicity; rotation caps (`EpochsExhausted`, `EpochExpired`); staleness-grace boundary law |
 | `crypto_trust_seal` | `SealedReceipt` (`PQ-SEAL-v1`): envelope + signature bound to an affidavit `Receipt` via its content address | `subject_digest` binding refusal (`SubjectMismatch`); tampered base receipt refuses deserialization (inherited chain law); re-derivation of the digest from the base, never from the envelope's claim |
@@ -76,12 +76,12 @@ bytes (never trusted from a header). The field closure is a pack gate
 | 8 | `nonce` | 16 bytes | half of the replay tuple `(kid, nonce)` |
 | 9 | `not_before` | u64 | validity-window start (inclusive) |
 | 10 | `expires_at` | u64 | validity-window end (inclusive) |
-| 11 | `subject_digest` | 32 bytes | domain-separated BLAKE3 binding to the attested object |
+| 11 | `subject_digest` | 64 bytes | domain-separated SHA-512 binding to the attested object |
 | 12 | `audience` | string | who may consume the verdict |
 
 Signatures are computed over
 `domain_separated("affidavit.crypto-trust-plane.v1", [jcs(envelope_document)])`
-— JCS (RFC 8785) canonical JSON digested with BLAKE3 under the domain tag.
+— JCS (RFC 8785) canonical JSON digested with SHA-512 under the domain tag.
 Both sides of the interlock must reproduce the exact same bytes; there is no
 "approximately canonical". Two further interlock laws:
 
@@ -104,9 +104,9 @@ from spec sheets) and were re-verified this session against the test sources:
 | algorithm (`AlgorithmId`) | profile | spec | public key | signature | seed | notes |
 |---|---|---|---|---|---|---|
 | `ES256` | CLASSICAL | RFC 6979 / SEC 2 | 65 B (SEC1 uncompressed `04 \|\| X \|\| Y`) | 70–72 B DER (X9.62; the A.2.5 vector yields 72) | 32 B scalar (`from_seed`, test/fixture derivation only) | deterministic: no RNG on the signing path |
-| `ML-DSA-65` | PQC | FIPS 204 | 1952 B | 3309 B | 32 B | explicit-rnd `Sign_internal`; same seed+msg+rnd ⇒ byte-identical signature |
-| `SLH-DSA-SHA2-128s` | PQC | FIPS 205 | 32 B (`pk_seed \|\| pk_root` = 2n, n=16) | 7856 B | 48 B (`sk_seed \|\| sk_prf \|\| pk_seed`) | deterministic by construction |
-| `ES256+ML-DSA-65` (hybrid) | HYBRID | draft-ietf-lamps-pq-composite-sig | 65 + 1952 B (concatenated classical-then-PQ for fingerprinting) | JSON of both halves: ES256 DER + ML-DSA-65 encoded | 32 B + 32 B | both halves sign the SAME bytes; verification requires BOTH. The ML-DSA randomizer is the domain-separated BLAKE3 of the message, keeping the hybrid deterministic and domain-bound |
+| `ML-DSA-87` | PQC | FIPS 204 (CNSA 2.0) | 2592 B | 4627 B | 32 B | deterministic signing (rnd = 0^32); same seed+msg+ctx ⇒ byte-identical signature |
+| `SLH-DSA-SHA2-128s` | reserved id only | FIPS 205 | not supported | not supported | not supported | removed from the signing surface; the id is reserved and never signs |
+| `ES256+ML-DSA-87` (hybrid) | HYBRID | draft-ietf-lamps-pq-composite-sig | 65 + 2592 B (concatenated classical-then-PQ for fingerprinting) | JSON of both halves: ES256 DER + ML-DSA-87 encoded | 32 B + 32 B | both halves sign the SAME bytes; verification requires BOTH. The ML-DSA randomizer is the domain-separated SHA-512 of the message, keeping the hybrid deterministic and domain-bound |
 
 The graph does not declare fixed lengths for the hybrid and SLH public-key
 rows (`AlgorithmId::public_key_len` returns `None`); the concrete byte counts
@@ -136,7 +136,7 @@ adjudication itself (window, policy, registry, replay, provider) are typed
 
 ## Migration policy: classical → hybrid → post-quantum
 
-`ES256 → ES256+ML-DSA-65 → ML-DSA-65` is an **affidavit profile change**
+`ES256 → ES256+ML-DSA-87 → ML-DSA-87` is an **affidavit profile change**
 (`CryptoProfile::Classical → Hybrid → Pqc`), not an SA2A protocol rewrite.
 The envelope carries the algorithm and profile inside the signed bytes, so the
 two sides of the interlock negotiate by reading fields that already exist —
@@ -148,8 +148,8 @@ under the profile they declare.
 
 | transition | direction | law |
 |---|---|---|
-| CLASSICAL → HYBRID | upgrade (recommended next step; the rendered default profile for new seals) | signer adopts `AlgorithmId::HybridEs256MlDsa65` + `CryptoProfile::Hybrid`; verifiers whose floor is `CLASSICAL` admit it unchanged — the profile field is inside the signed bytes, so no verifier-side renegotiation exists |
-| HYBRID → PQC | upgrade | signer drops the classical half (`ML-DSA-65` / `SLH-DSA-SHA2-128s` + `CryptoProfile::Pqc`); any verifier still pinning a HYBRID floor refuses typed (`ProfileFloor`) until its policy is raised deliberately |
+| CLASSICAL → HYBRID | upgrade (recommended next step; the rendered default profile for new seals) | signer adopts `AlgorithmId::HybridEs256MlDsa87` + `CryptoProfile::Hybrid`; verifiers whose floor is `CLASSICAL` admit it unchanged — the profile field is inside the signed bytes, so no verifier-side renegotiation exists |
+| HYBRID → PQC | upgrade | signer drops the classical half (`ML-DSA-87` + `CryptoProfile::Pqc`); any verifier still pinning a HYBRID floor refuses typed (`ProfileFloor`) until its policy is raised deliberately |
 | HYBRID → CLASSICAL | downgrade (refuse by default) | a verifier may only admit this when its policy floor is `CLASSICAL`; a floor of `HYBRID` or `PQC` refuses the envelope typed. Downgrade is a policy decision, never a silent fallback |
 
 Policy, not code, moves across every transition: `TrustPolicy` is data
@@ -170,7 +170,7 @@ the engine never reads wall-clock time or widens its own admission set.
   `receipts_certified`): `certify_paid_delivery_payload` mints over subject
   `"affidavit-paid-delivery/v1|<subject>|<payload_hash_hex>"`;
   `verify_certified_paid_delivery` enforces the linkage law (envelope
-  commitment == `blake3(signing_input)`, subject/key/algorithm bound, carried
+  commitment == `sha512(signing_input)`, subject/key/algorithm bound, carried
   receipt re-audited before key registration).
 - **Quorum parity**: `share_verifies` gained feature-gated Ed25519/ES256K arms.
 - **Adversarial court**: `tests/ag4_adversarial_crypto.rs` — 19 executed
@@ -195,7 +195,7 @@ so the claim can be re-executed.
 | library compiles under `secure-enclave` | **ALIVE** | `cargo check --features secure-enclave --lib` — exit 0, this session |
 | sign → verify → `VALID` path (ES256, envelope, engine) | **ALIVE** | a program exercising `Es256SigningKey` + `SignatureEnvelope` + `VerificationEngine` compiled and executed this session and returned `standing = VALID` |
 | rendered doctests | **ALIVE** | `cargo test --features crypto-trust --doc` — 37 passed, 0 failed, this session |
-| software signing (ML-DSA-65 / SLH-DSA / hybrid) | **ALIVE (test-source level)** | rendered from FIPS 204/205 parameter sets; lengths, determinism, and tamper falsifiers are asserted in `crypto_trust_pqc.rs`'s test court — but see the BUILD_BROKEN row: the unit court does not currently compile, so those assertions are re-run from source only after the fix below |
+| software signing (ML-DSA-87 / hybrid) | **ALIVE (test-source level)** | rendered from the FIPS 204 ML-DSA-87 parameter set; lengths, determinism, and tamper falsifiers are asserted in `crypto_trust_pqc.rs`'s test court — but see the BUILD_BROKEN row: the unit court does not currently compile, so those assertions are re-run from source only after the fix below |
 | crypto unit-test court (`--lib`) | **BUILD_BROKEN** | 1 error: `src/crypto_trust_seal.rs` test module calls `.register` without `use crate::crypto_trust_keys::KeyRegistry;` in scope (`E0599`). One-line import fix; not repaired in this documentation lane |
 | end-to-end court (`tests/crypto_trust_e2e.rs`) | **BUILD_BROKEN** | 10 errors, all `E0432`: `crate::` imports in an external integration test (e.g. `use crate::verifier::verify;` must be `use affidavit::verifier::verify;`). Mechanical fix; not repaired in this documentation lane |
 | secure enclave signing (live) | **PARTIAL_ALIVE** | the live known-answer tests are `#[ignore]`-gated: they run only on enclave-capable hardware when the operator witnesses them. Witnessed finding (2026-09-28, wave 2): persisting a Secure Enclave key from an unsigned/ad-hoc CLI binary is refused by the keychain with **OSStatus -25308** (with the access-control object) / **-34018 `errSecMissingEntitlement`** (without) — the test is not faked. Unblock: run from an entitlement-signed host binary (`cargo test --features secure-enclave secure_enclave_full_cycle -- --ignored`, or `live_` for the KAT). Until a witnessed run exists, this stays PARTIAL_ALIVE — inspection is not execution |
@@ -212,10 +212,10 @@ let verdict = verify_sealed(&sealed, &engine)?;
 ```
 
 The base receipt's own law is untouched: `Receipt` deserialization re-verifies
-the BLAKE3 chain, so a tampered base cannot even become a `Receipt` value. The
+the SHA-512 chain, so a tampered base cannot even become a `Receipt` value. The
 seal adds a second, independent binding — **who attests** the receipt, under
 which key, epoch, and policy — via the envelope's `subject_digest`, which must
-equal the domain-separated BLAKE3 digest of the receipt's content address.
+equal the domain-separated SHA-512 digest of the receipt's content address.
 A compile-and-run example of the full sign → verify path is in the
 [README](../README.md#the-cryptographic-trust-plane-new-in-v26928).
 
@@ -245,12 +245,12 @@ cargo bench --features crypto-trust --bench crypto_trust_bench -- \
 |---|---|---|---|
 | `ctp_es256_sign` | ES256 sign | 131.47 µs | darwin/arm64, nightly-2026-08-12 |
 | `ctp_es256_verify` | ES256 verify | 216.63 µs | darwin/arm64, nightly-2026-08-12 |
-| `ctp_ml_dsa65_sign` | ML-DSA-65 sign | 526.61 µs | darwin/arm64, nightly-2026-08-12 |
-| `ctp_ml_dsa65_verify` | ML-DSA-65 verify | 96.85 µs | darwin/arm64, nightly-2026-08-12 |
-| `ctp_slh_dsa128s_sign` | SLH-DSA sign | 106.84 ms | darwin/arm64, nightly-2026-08-12 |
-| `ctp_slh_dsa128s_verify` | SLH-DSA verify | 105.49 µs | darwin/arm64, nightly-2026-08-12 |
-| `ctp_hybrid_sign` | Hybrid ES256+ML-DSA-65 sign | 812.91 µs | darwin/arm64, nightly-2026-08-12 |
-| `ctp_hybrid_verify` | Hybrid ES256+ML-DSA-65 verify | 313.97 µs | darwin/arm64, nightly-2026-08-12 |
+| `ctp_ml_dsa65_sign` | UNVERIFIED: pre-migration ML-DSA-65 measurement, not an ML-DSA-87 figure | 526.61 µs | darwin/arm64, nightly-2026-08-12 |
+| `ctp_ml_dsa65_verify` | UNVERIFIED: pre-migration ML-DSA-65 measurement, not an ML-DSA-87 figure | 96.85 µs | darwin/arm64, nightly-2026-08-12 |
+| `ctp_slh_dsa128s_sign` | UNVERIFIED: SLH-DSA is a reserved id only; historical measurement | 106.84 ms | darwin/arm64, nightly-2026-08-12 |
+| `ctp_slh_dsa128s_verify` | UNVERIFIED: SLH-DSA is a reserved id only; historical measurement | 105.49 µs | darwin/arm64, nightly-2026-08-12 |
+| `ctp_hybrid_sign` | UNVERIFIED: pre-migration hybrid (ML-DSA-65 half), not an ES256+ML-DSA-87 figure | 812.91 µs | darwin/arm64, nightly-2026-08-12 |
+| `ctp_hybrid_verify` | UNVERIFIED: pre-migration hybrid (ML-DSA-65 half), not an ES256+ML-DSA-87 figure | 313.97 µs | darwin/arm64, nightly-2026-08-12 |
 | `ctp_jcs_1kb_object` | JCS canonicalize, 1250-byte JSON object | 3.4891 µs | darwin/arm64, nightly-2026-08-12 |
 | `ctp_envelope_signing_input` | envelope signing pre-image | 4.2261 µs | darwin/arm64, nightly-2026-08-12 |
 

@@ -68,25 +68,23 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
+      # The workspace has no cargo features (the former `otel` feature is gone), so
+      # there is no feature-matrix step here.
       - name: Build
         working-directory: affidavit
-        run: cargo build --all-targets
-
-      - name: Build with otel feature
-        working-directory: affidavit
-        run: cargo build --lib --features otel
+        run: cargo build --workspace --all-targets
 
       - name: Run library tests
         working-directory: affidavit
-        run: cargo test --lib
+        run: cargo test --workspace --lib
 
       - name: Run integration tests
         working-directory: affidavit
-        run: cargo test --tests
+        run: cargo test --workspace --tests
 
       - name: Run examples (build only)
         working-directory: affidavit
-        run: cargo build --examples
+        run: cargo build --workspace --examples
 
   lint:
     name: Lint (clippy + fmt)
@@ -142,11 +140,11 @@ jobs:
 
       - name: Check formatting
         working-directory: affidavit
-        run: cargo fmt --check
+        run: cargo fmt --all -- --check
 
       - name: Run clippy
         working-directory: affidavit
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets -- -D warnings
 
   benchmarks:
     name: Benchmarks (compile check)
@@ -200,4 +198,4 @@ jobs:
 
       - name: Compile benchmarks
         working-directory: affidavit
-        run: cargo build --benches
+        run: cargo build --workspace --benches

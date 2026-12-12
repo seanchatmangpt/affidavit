@@ -20,7 +20,7 @@ use affidavit::discovery::{
     quality_metrics_from_admitted,
 };
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::{Blake3Hash, OperationEvent, Receipt};
+use affidavit::types::{OperationEvent, Receipt, Sha512Hash};
 
 fn honest_receipt(activities: &[&str]) -> Receipt {
     let mut asm = ChainAssembler::new();
@@ -119,7 +119,7 @@ fn main() {
         seq: 5, // illegal: continuity requires contiguous-from-0
         event_type: "create".to_string(),
         objects: vec![object_ref("file-1", "artifact")],
-        payload_commitment: Blake3Hash::from_bytes(b"content"),
+        payload_commitment: Sha512Hash::from_bytes(b"content"),
     };
     let chain_hash = recompute_chain(std::slice::from_ref(&forged_event)).expect("recompute chain");
     // Receipts can only be minted via the sealed seam (ChainAssembler) or

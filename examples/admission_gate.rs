@@ -12,7 +12,7 @@
 use affidavit::admission::{admit, AffidavitRefusal};
 use affidavit::chain::{recompute_chain, ChainAssembler, FORMAT_VERSION};
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::{AdmittedReceipt, Blake3Hash, OperationEvent, Receipt};
+use affidavit::types::{AdmittedReceipt, Sha512Hash, OperationEvent, Receipt};
 
 fn main() {
     // --- HONEST receipt: events with object links, contiguous seq from 0. ---
@@ -53,7 +53,7 @@ fn main() {
         seq: 5, // illegal: continuity requires contiguous-from-0
         event_type: "create".to_string(),
         objects: vec![object_ref("file-1", "artifact")],
-        payload_commitment: Blake3Hash::from_bytes(b"content"),
+        payload_commitment: Sha512Hash::from_bytes(b"content"),
     };
     let chain_hash = recompute_chain(std::slice::from_ref(&forged_event)).expect("recompute chain");
     let forged: Receipt = serde_json::from_value(serde_json::json!({

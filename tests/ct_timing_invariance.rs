@@ -1,336 +1,687 @@
-#![cfg(feature = "crypto-trust")]
-
-//! QG-05: constant-time (dudect) timing-invariance court.
+//! dudect-style constant-time court for the ML-DSA-87 surface of `affidavit-core`.
 //!
-//! Real-collaborator harness (Chicago style — no mocks): measures actual
-//! execution times of two secret-dependent classes against the real
-//! `wire_ctrt::WireCtrt::deserialize` and the real deterministic ML-DSA-65
-//! signer, computes an inline Welch t-statistic over batched medians, and
-//! gates on |t| < 4.5 with an idle-retry law mirroring
-//! `chicago-tdd-tools/src/nato/timing.rs` (`run_court`, up to 3 idle reruns).
+//! Method (measurement helpers ported from `spar/courts/dudect/src/lib.rs`): Welch t-test over CPU
+//! counter ticks (aarch64 `isb; mrs cntvct_el0`, x86_64 `rdtsc`; never the wall clock) for two
+//! input classes interleaved in random order, with pooled percentile crops (100/99/95/90/75, max
+//! |t| over the crops). The pass bar is fixed at |t| < 4.5 and sits strictly below the 8.0 poison
+//! floor; no load or machine factor exists.
 //!
-//! Welch implementation ported with attribution from
-//! `chicago-tdd-tools/src/nato/timing.rs::welch_t` (same math, total_cmp
-//! medians, NaN on zero variance).
+//! Courts (all on the production functions `mldsa87_keygen`, `mldsa87_sign` with
+//! `SignMode::Deterministic`, `mldsa87_verify`):
+//! * sign: secret class "fixed" vs secret class "random seeds", FIXED message and context.
+//! * keygen: the same two secret classes.
+//! * verify: valid signature vs the same signature with one challenge-hash (c-tilde) byte flipped.
+//!   The flip is placed in the first 64 signature bytes so the verifier still runs the full path
+//!   and fails only at the final comparison: an early-exit comparison would show as a leak.
+//!   Signature bytes are public; this court pins the shape of the final comparison, not a secret.
 //!
-//! Positive control: a deliberately timing-leaky comparison function that
-//! spins only on class 1. The court MUST flag it (|t| >= 4.5) — otherwise
-//! every PASS this harness issues is vacuous.
+//! Disclosed false-positive class: ML-DSA signing rejection-samples, so one literal fixed seed has
+//! ONE deterministic rejection count and its class mean differs from the population mean without
+//! any leak. The fixed class is therefore a pool of [`FIXED_POOL`] fixed seeds (deterministic from
+//! a constant), the random class is fresh seeds minted from an OS-keyed generator each run. The
+//! pool is sized so its mean deviation is below the standard error at the sample count used.
 //!
-//! Commands:
-//! - default (10^5 samples/class): `cargo test --release -p affidavit --test ct_timing_invariance`
-//! - full   (10^6 samples/class): `cargo test --release -p affidavit --test ct_timing_invariance -- --ignored qg-05-full`
+//! Standing semantics (load-bearing):
+//! * LEAK: first run max |t| >= 4.5 AND an independent re-ordered second run, read at the SAME
+//!   crop, reaches |t| >= 2.0 with the same sign. The test fails with a `LEAK` message.
+//! * BLOCKED: unsupported architecture, a debug (non-release) build, a counter that does not
+//!   resolve the op, a sensitivity floor miss, or any noise-control failure. A BLOCKED run FAILS
+//!   the test with a `BLOCKED:` message; it is never a pass.
+//! * Noise controls bracket every target court (pre and post, two runs each): the NULL control
+//!   (identical work for both classes) must stay below 4.5, and the LEAKY control (a deliberately
+//!   early-exit comparator, [`leaky_eq`]) must reach 8.0. A target verdict is admitted only when
+//!   both controls hold in both phases under the same load.
+//! * Red Witnesses: `red_witness_leaky_comparator_is_flagged` and
+//!   `red_witness_planted_verify_delay_is_flagged` plant a known fault; each must be flagged LEAK.
+//!
+//! Release profile only: every test is `ignore`d in a debug build with a BLOCKED reason. Run with
+//! `cargo test --release --test ct_timing_invariance -- --test-threads=1`.
+//!
+//! Not covered: machine-code constant-time equivalence, side channels other than timing, any host
+//! other than the one that ran it, and the `ml-dsa` crate's internals beyond what these three
+//! entry points exercise.
 
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use affidavit::crypto_trust_pqc::{ml_dsa65_from_seed, ml_dsa65_sign, ML_DSA_65_SEED_LEN};
-use affidavit::wire_ctrt::{
-    deserialize_ct, VerdictStatus, WireCtrt, WireCtrtBody, CTRT_PAYLOAD_SIZE, CTRT_WIRE_SIZE,
-};
+use affidavit_core::pqc::{mldsa87_keygen, mldsa87_sign, mldsa87_verify, MlDsa87Secret, SignMode};
+use affidavit_core::Refusal;
+use std::collections::hash_map::RandomState;
+use std::hash::{BuildHasher, Hasher};
+use std::hint::black_box;
+use std::sync::Mutex;
 
-/// Welch t pass threshold (same law as nato/timing.rs `T_THRESHOLD`).
+/// Fixed pass bar (dudect convention); strictly below [`POISON_FLOOR`].
 const T_THRESHOLD: f64 = 4.5;
-/// Max attempts total (1 + 3 idle reruns), mirroring nato/timing.rs run_court.
-const MAX_ATTEMPTS: usize = 4;
-/// Idle cooldown between attempts.
-const RETRY_SLEEP: Duration = Duration::from_millis(500);
+/// The leaky control must reach this in every run.
+const POISON_FLOOR: f64 = 8.0;
+/// Second-run bar of the confirm rule (same sign, same crop).
+const CONFIRM_BAR: f64 = 2.0;
+/// Expected |t| for which the confirm rule misses under 1% (normal approximation, as in spar).
+const MDE_T: f64 = 7.0;
+const _: () = assert!(CONFIRM_BAR < T_THRESHOLD);
+const _: () = assert!(T_THRESHOLD < POISON_FLOOR);
+const _: () = assert!(T_THRESHOLD < MDE_T);
+/// Sensitivity floor: the best crop must resolve a leak as large as the whole timed op.
+const MAX_MDE_OVER_COST: f64 = 1.0;
+/// Pooled percentile crops; 100 is the uncropped sample.
+const CROP_PCTS: [usize; 5] = [100, 99, 95, 90, 75];
+/// A timed region must span at least this many counter ticks (aarch64 cntvct is coarse).
+const MIN_BATCH_TICKS: u64 = 64;
+/// Minimum samples left in each class after a crop.
+const MIN_CLASS_N: usize = 1000;
+/// Untimed warm-up operations before each measured run.
+const WARMUP: usize = 64;
 
-/// Optimizer sink: consumed into an atomic never folded at -O2/3.
-#[inline(never)]
-fn sink(x: u64) -> u64 {
-    AtomicU64::new(0).fetch_xor(x, Ordering::Relaxed)
-}
+const SIGN_N: usize = 8_000;
+const KEYGEN_N: usize = 20_000;
+const VERIFY_N: usize = 20_000;
+/// Fixed-class seed pool size (see the module header for why it is a pool).
+const FIXED_POOL: usize = 2048;
+/// Distinct (message, signature) pairs in the verify court.
+const VERIFY_POOL: usize = 64;
+/// Challenge-hash prefix of an ML-DSA-87 signature (lambda/4 bytes).
+const C_TILDE_LEN: usize = 64;
+const FIXTURE_SEED: u64 = 0x0AFF_1DA7_17C0_FFEE;
 
-/// Median of `v` (mutates: sorts) with `f64::total_cmp` — ported from
-/// nato/timing.rs (NaN on empty, mean of middle pair on even length).
-fn median(v: &mut [f64]) -> f64 {
-    v.sort_by(f64::total_cmp);
-    let n = v.len();
-    if n == 0 {
-        f64::NAN
-    } else if n % 2 == 0 {
-        (v[n / 2 - 1] + v[n / 2]) / 2.0
-    } else {
-        v[n / 2]
-    }
-}
+const CTL_LEN: usize = 512;
+const CTL_BATCH: usize = 64;
+const CTL_N: usize = 10_000;
 
-/// Welch's two-sample t-statistic (unequal variances, unequal n).
-///
-/// Ported with attribution from
-/// `chicago-tdd-tools/src/nato/timing.rs::welch_t`. Returns NaN when either
-/// sample has zero variance (both classes quantize to the same timer
-/// quantum — the strongest no-divergence signal this clock can produce) or
-/// either slice has fewer than 2 elements.
-fn welch_t(a: &[f64], b: &[f64]) -> f64 {
-    if a.len() < 2 || b.len() < 2 {
-        return f64::NAN;
-    }
-    let n1 = a.len() as f64;
-    let n2 = b.len() as f64;
-    let m1 = a.iter().sum::<f64>() / n1;
-    let m2 = b.iter().sum::<f64>() / n2;
-    let v1 = a.iter().map(|x| (x - m1) * (x - m1)).sum::<f64>() / (n1 - 1.0);
-    let v2 = b.iter().map(|x| (x - m2) * (x - m2)).sum::<f64>() / (n2 - 1.0);
-    (m1 - m2) / ((v1 / n1) + (v2 / n2)).sqrt()
-}
+/// Fixed signing message and context: the message is NOT a varied input of the sign court.
+const FIXED_MSG: &[u8] = b"affidavit ct_timing_invariance fixed message";
+const CTX: &[u8] = b"affidavit/ct-timing/v1";
 
-/// Pass predicate: NaN (zero variance) or |t| < 4.5.
-fn passes(t: f64) -> bool {
-    t.is_nan() || t.abs() < T_THRESHOLD
-}
+/// Timing courts must not overlap (they would load each other); serialized without sleeping.
+static SERIAL: Mutex<()> = Mutex::new(());
 
-/// Fixed 64-bit splitmix64-style generator — deterministic class assignment
-/// interleaving (no RNG dependency; real distribution over the class bit).
-struct ClassRng(u64);
-impl ClassRng {
-    fn next_bit(&mut self) -> u8 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15).rotate_left(29) ^ (self.0 >> 32);
-        (self.0 ^ (self.0 >> 61)) as u8 & 1
-    }
-}
+const ARCH_SUPPORTED: bool = cfg!(any(target_arch = "aarch64", target_arch = "x86_64"));
 
-/// One dudect attempt over a two-class measurement closure: interleaved
-/// class selection, batched inner repeats, per-class batch medians, Welch t.
-///
-/// `measure_once(class) -> u64` must execute the class's real workload and
-/// return a value consumed by the sink.
-fn dudect_t<F>(samples_per_class: usize, repeats: usize, mut measure_once: F) -> f64
-where
-    F: FnMut(u8) -> u64,
-{
-    let n_batches = (samples_per_class / repeats).max(4);
-    let mut rng = ClassRng(0xD0DE_C7A5_B1A5_0001);
-    let mut t_valid: Vec<f64> = Vec::with_capacity(n_batches);
-    let mut t_other: Vec<f64> = Vec::with_capacity(n_batches);
-    let mut counts = [0usize; 2];
+mod counter {
+    //! Serialized counter reads. The only `unsafe` in this file.
+    #![allow(unsafe_code)]
 
-    for _ in 0..(2 * n_batches) {
-        let class = rng.next_bit();
-        let start = Instant::now();
-        let mut acc = 0u64;
-        for _ in 0..repeats {
-            acc ^= measure_once(class);
+    /// Counter read placed before the timed region.
+    #[inline(always)]
+    pub fn start() -> u64 {
+        #[cfg(target_arch = "aarch64")]
+        {
+            let v: u64;
+            // SAFETY: reading the virtual counter is a plain register read; no memory is touched.
+            unsafe { std::arch::asm!("isb", "mrs {0}, cntvct_el0", "isb", out(reg) v, options(nostack)) };
+            v
         }
-        let d = start.elapsed().as_nanos() as f64;
-        sink(acc);
-        let per_call = d / repeats as f64;
-        if class == 0 {
-            t_valid.push(per_call);
-        } else {
-            t_other.push(per_call);
-        }
-        counts[class as usize] += 1;
-    }
-
-    let med_a = median(&mut t_valid);
-    let med_b = median(&mut t_other);
-    let t = welch_t(&t_valid, &t_other);
-    eprintln!(
-        "  [dudect] batches: class0={} class1={} med0={:.1}ns med1={:.1}ns t={:.4}",
-        counts[0], counts[1], med_a, med_b, t
-    );
-    t
-}
-
-/// nato/timing.rs `run_court` law: full measurement; on |t| >= 4.5 rerun
-/// idle (up to MAX_ATTEMPTS total) before concluding — machine noise vs
-/// genuine divergence, all attempt t-statistics reported.
-fn court<F>(samples_per_class: usize, repeats: usize, f: F) -> Vec<f64>
-where
-    F: FnMut(u8) -> u64 + Clone,
-{
-    let mut attempts: Vec<f64> = Vec::new();
-    for attempt in 0..MAX_ATTEMPTS {
-        if attempt > 0 {
-            eprintln!("  [court] |t| >= 4.5 on attempt {} — idle rerun", attempt);
-            std::thread::sleep(RETRY_SLEEP);
-        }
-        let t = dudect_t(samples_per_class, repeats, f.clone());
-        attempts.push(t);
-        if passes(t) {
-            break;
-        }
-    }
-    attempts
-}
-
-fn samples_from_env(default: usize) -> usize {
-    std::env::var("QG05_SAMPLES")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(default)
-}
-
-// --- Subjects --------------------------------------------------------------
-
-/// Build a deterministic valid 352-byte CTRT wire record for `subject` id.
-fn ctrt_record(subject: u8) -> [u8; CTRT_WIRE_SIZE] {
-    let mut rec = WireCtrt::new(
-        [0x11u8; 32],
-        [0x22u8; 32],
-        [0x33u8; 32],
-        [0x44u8; 32],
-        0x0000_00FF,
-        0x0000_0100,
-        VerdictStatus::Accepted,
-        [0u8; CTRT_PAYLOAD_SIZE],
-    );
-    rec.subject_merkle_root[0] = subject;
-    rec.serialize()
-}
-
-/// Class 0: valid magic. Class 1: mutated magic byte (deliberately invalid
-/// record — the deserialize hot path still processes all payload bytes
-/// branchlessly before the single error-sink return).
-fn ctrt_class_input(class: u8, subject: u8) -> [u8; CTRT_WIRE_SIZE] {
-    let mut bytes = ctrt_record(subject);
-    if class == 1 {
-        bytes[0] = b'X'; // invalid magic: CTRT -> XTRT
-    }
-    bytes
-}
-
-/// Deliberately timing-leaky twin (positive control): dependent ~spin only
-/// on class 1 — structurally identical to nato/timing.rs `leaky_refusal`.
-#[inline(never)]
-fn leaky_ctrt(class: u8, bytes: &[u8; CTRT_WIRE_SIZE]) -> u64 {
-    let mut acc = bytes[0] as u64;
-    if class == 1 {
-        for i in 0..400u64 {
-            acc = acc.rotate_left(7)
-                ^ i.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-                ^ bytes[i as usize % CTRT_WIRE_SIZE] as u64;
-        }
-    }
-    acc
-}
-
-/// Fixture: fixed seed + fixed rnd (deterministic Signer); per-class distinct
-/// 32-byte subjects.
-struct MlDsaFixture {
-    seed: [u8; ML_DSA_65_SEED_LEN],
-    rnd: [u8; 32],
-}
-
-impl MlDsaFixture {
-    fn new() -> Self {
-        let mut seed = [0u8; ML_DSA_65_SEED_LEN];
-        for (i, b) in seed.iter_mut().enumerate() {
-            *b = (i as u8) ^ 0xA5;
-        }
-        let mut rnd = [0u8; 32];
-        for (i, b) in rnd.iter_mut().enumerate() {
-            *b = (i as u8) ^ 0x5A;
-        }
-        Self { seed, rnd }
-    }
-
-    fn sign(&self, subject: &[u8; 32]) -> u64 {
-        match ml_dsa65_sign(&self.seed, subject, &self.rnd) {
-            Ok(sig) => {
-                let l = sig.len();
-                (sig[l / 2] as u64) << 8 | l as u64
+        #[cfg(target_arch = "x86_64")]
+        {
+            // SAFETY: lfence/rdtsc have no preconditions on x86_64.
+            unsafe {
+                core::arch::x86_64::_mm_lfence();
+                let t = core::arch::x86_64::_rdtsc();
+                core::arch::x86_64::_mm_lfence();
+                t
             }
-            Err(_) => 0,
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+        {
+            0
+        }
+    }
+
+    /// Counter read placed after the timed region.
+    #[inline(always)]
+    pub fn end() -> u64 {
+        #[cfg(target_arch = "x86_64")]
+        {
+            let mut aux = 0u32;
+            // SAFETY: rdtscp writes only to the local `aux`; lfence has no preconditions.
+            unsafe {
+                let t = core::arch::x86_64::__rdtscp(&mut aux);
+                core::arch::x86_64::_mm_lfence();
+                t
+            }
+        }
+        #[cfg(not(target_arch = "x86_64"))]
+        {
+            start()
         }
     }
 }
 
-// --- Tests -----------------------------------------------------------------
+// ---------------------------------------------------------------------------------------------
+// Statistics
+// ---------------------------------------------------------------------------------------------
 
-/// Court 1: the constant-time decode core `wire_ctrt::deserialize_ct` must
-/// not leak the magic/verdict validity class. Both classes perform identical
-/// work: all fields are copied into a caller-fixed-size `WireCtrtBody` and a
-/// machine code is returned instead of a size-varying `Result`.
-#[test]
-fn qg05_ctrt_deserialize_timing_invariance() {
-    let samples = samples_from_env(100_000);
-    let rec = ctrt_record(0);
-    // Warmup: page in the hot path, pre-fault allocations.
-    let mut body = WireCtrtBody::default();
-    let mut code = 0u16;
-    for _ in 0..2000 {
-        code ^= deserialize_ct(&mut body, &rec);
-        code ^= deserialize_ct(&mut body, &ctrt_class_input(1, 1));
-        std::hint::black_box((code, body.execution_ticks));
-    }
-
-    // Each measurement call owns a fresh fixed-size `WireCtrtBody` (a plain
-    // Default struct — no allocation, same work per class), so the closure is
-    // `Clone` as `court` requires; previously it captured `&mut body`, which
-    // is not Clone (E0277). dudect methodology unchanged.
-    let attempts = court(samples, 64, |class| {
-        let mut body = WireCtrtBody::default();
-        let bytes = ctrt_class_input(class, 0);
-        let code = deserialize_ct(&mut body, &bytes);
-        u64::from(code) | body.execution_ticks
-    });
-    let t = *attempts.last().expect("at least one attempt");
-    assert!(
-        passes(t),
-        "QG-05 FAIL: wire_ctrt::deserialize_ct leaks timing class (attempts {:?})",
-        attempts
-    );
+#[derive(Default)]
+struct Welford {
+    n: f64,
+    mean: f64,
+    m2: f64,
 }
 
-/// Court 2: deterministic ML-DSA-65 sign must not leak the subject class.
-#[test]
-fn qg05_ml_dsa65_sign_timing_invariance() {
-    let samples = samples_from_env(100_000);
-    let fx = MlDsaFixture::new();
-    let kp = ml_dsa65_from_seed(&fx.seed);
-    let subj0 = [0xA5u8; 32];
-    let subj1 = {
-        let mut s = [0x5Au8; 32];
-        s[0] = 0xFF;
-        s
+impl Welford {
+    fn push(&mut self, x: f64) {
+        self.n += 1.0;
+        let d = x - self.mean;
+        self.mean += d / self.n;
+        self.m2 += d * (x - self.mean);
+    }
+    fn var(&self) -> f64 {
+        self.m2 / (self.n - 1.0)
+    }
+}
+
+/// Guarded Welch t: `(t, se)`. Too few samples, two constant classes and non-finite values are
+/// refusals, never `t = 0`.
+fn welch_checked(a: &Welford, b: &Welford) -> Result<(f64, f64), String> {
+    if (a.n as usize) < MIN_CLASS_N || (b.n as usize) < MIN_CLASS_N {
+        return Err(format!("too few samples per class (a={}, b={}, floor {MIN_CLASS_N})", a.n, b.n));
+    }
+    if a.var() == 0.0 && b.var() == 0.0 {
+        return Err("zero-variance crop (both classes constant): refusal, not t = 0".to_string());
+    }
+    let se = (a.var() / a.n + b.var() / b.n).sqrt();
+    let t = (a.mean - b.mean) / se;
+    if !(se.is_finite() && se > 0.0 && t.is_finite()) {
+        return Err(format!("non-finite statistic: se={se} t={t}"));
+    }
+    Ok((t, se))
+}
+
+/// One pooled cutoff (the `pct` percentile of both classes together), applied to both classes.
+fn pooled_crop(ta: &[f64], tb: &[f64], pct: usize) -> f64 {
+    let mut all: Vec<f64> = ta.iter().chain(tb.iter()).copied().collect();
+    all.sort_by(|x, y| x.total_cmp(y));
+    let Some(last) = all.len().checked_sub(1) else {
+        return f64::NAN;
     };
-    // Warmup + sanity: both subjects sign, deterministic same-signature.
-    let s0a = fx.sign(&subj0);
-    let s0b = fx.sign(&subj0);
-    assert_eq!(s0a, s0b, "deterministic signer violated");
-    for _ in 0..50 {
-        std::hint::black_box((fx.sign(&subj0), fx.sign(&subj1)));
-    }
-    assert!(!kp.public.is_empty());
-
-    let attempts = court(samples, 8, |class| {
-        if class == 0 {
-            fx.sign(&subj0)
-        } else {
-            fx.sign(&subj1)
-        }
-    });
-    let t = *attempts.last().expect("at least one attempt");
-    assert!(
-        passes(t),
-        "QG-05 FAIL: ml_dsa65_sign leaks timing subject class (attempts {:?})",
-        attempts
-    );
+    let idx = (all.len().saturating_mul(pct) / 100).saturating_sub(1).min(last);
+    all.get(idx).copied().unwrap_or(f64::NAN)
 }
 
-/// Positive control: the leaky twin MUST trip the court (|t| >= 4.5 within
-/// the allowed attempts) — otherwise the harness is vacuous.
-#[test]
-fn qg05_positive_control_leaky_twin_must_fire() {
-    let samples = samples_from_env(20_000);
-    let rec = ctrt_record(0);
-    let attempts = court(samples, 64, |class| {
-        let bytes = ctrt_class_input(class, 0);
-        if class == 1 {
-            leaky_ctrt(class, &bytes)
+#[derive(Clone, Copy, Debug)]
+struct CropT {
+    pct: usize,
+    t: f64,
+    se: f64,
+}
+
+#[derive(Clone, Debug)]
+struct Run {
+    best: CropT,
+    crops: Vec<CropT>,
+    median_ticks: f64,
+    n_a: usize,
+    n_b: usize,
+}
+
+impl Run {
+    fn t_at(&self, pct: usize) -> Option<f64> {
+        self.crops.iter().find(|c| c.pct == pct).map(|c| c.t)
+    }
+
+    fn report(&self) -> String {
+        let ts: Vec<String> = self.crops.iter().map(|c| format!("{}%:{:.2}", c.pct, c.t)).collect();
+        format!(
+            "t={:.3} at crop {}% ; crops [{}] ; n_a={} n_b={} ; median region ticks={:.1}",
+            self.best.t,
+            self.best.pct,
+            ts.join(" "),
+            self.n_a,
+            self.n_b,
+            self.median_ticks
+        )
+    }
+}
+
+/// Welch t at every crop. A refused percentile crop is skipped; a refused uncropped sample aborts
+/// as BLOCKED. A region under [`MIN_BATCH_TICKS`] ticks or a sensitivity-floor miss is BLOCKED.
+fn evaluate(ta: &[f64], tb: &[f64]) -> Result<Run, String> {
+    let mut all: Vec<f64> = ta.iter().chain(tb.iter()).copied().collect();
+    all.sort_by(|x, y| x.total_cmp(y));
+    let median = all.get(all.len() / 2).copied().unwrap_or(f64::NAN);
+    if median.is_nan() || median < MIN_BATCH_TICKS as f64 {
+        return Err(format!(
+            "counter too coarse: median timed region spans {median} ticks, below {MIN_BATCH_TICKS}"
+        ));
+    }
+    let mut crops: Vec<CropT> = Vec::with_capacity(CROP_PCTS.len());
+    for pct in CROP_PCTS {
+        let cutoff = pooled_crop(ta, tb, pct);
+        let (mut wa, mut wb) = (Welford::default(), Welford::default());
+        for x in ta.iter().filter(|x| **x <= cutoff) {
+            wa.push(*x);
+        }
+        for x in tb.iter().filter(|x| **x <= cutoff) {
+            wb.push(*x);
+        }
+        match welch_checked(&wa, &wb) {
+            Ok((t, se)) => crops.push(CropT { pct, t, se }),
+            Err(e) if pct == 100 => return Err(format!("uncropped sample refused: {e}")),
+            Err(e) => eprintln!("crop {pct}% skipped ({e}); the uncropped sample still decides"),
+        }
+    }
+    let best = crops
+        .iter()
+        .copied()
+        .max_by(|x, y| x.t.abs().total_cmp(&y.t.abs()))
+        .ok_or_else(|| "no crops evaluated".to_string())?;
+    let min_se = crops.iter().map(|c| c.se).fold(f64::INFINITY, f64::min);
+    if !(min_se.is_finite() && MDE_T * min_se <= MAX_MDE_OVER_COST * median) {
+        return Err(format!(
+            "sensitivity floor: minimum detectable difference {:.2} ticks exceeds {:.2} (the median region): \
+             this host cannot resolve a leak as large as the op",
+            MDE_T * min_se,
+            MAX_MDE_OVER_COST * median
+        ));
+    }
+    Ok(Run { best, crops, median_ticks: median, n_a: ta.len(), n_b: tb.len() })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Randomness (xorshift; seeded from the OS-keyed std hasher, no sleeps, no extra dependency)
+// ---------------------------------------------------------------------------------------------
+
+struct Xs(u64);
+
+impl Xs {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn seed32(&mut self) -> [u8; 32] {
+        let mut out = [0u8; 32];
+        for chunk in out.chunks_mut(8) {
+            let w = self.next().to_le_bytes();
+            chunk.copy_from_slice(&w);
+        }
+        out
+    }
+}
+
+/// A fresh nonzero seed per call, keyed by the OS through `RandomState`.
+fn os_seed() -> u64 {
+    RandomState::new().build_hasher().finish() | 1
+}
+
+/// Fisher-Yates permutation of `0..n`, so classes are interleaved in random order.
+fn shuffled(n: usize, seed: u64) -> Vec<usize> {
+    let mut rng = Xs(seed | 1);
+    let mut v: Vec<usize> = (0..n).collect();
+    for i in (1..n).rev() {
+        let j = (rng.next() % (i as u64 + 1)) as usize;
+        v.swap(i, j);
+    }
+    v
+}
+
+// ---------------------------------------------------------------------------------------------
+// Measurement and judgement
+// ---------------------------------------------------------------------------------------------
+
+/// One timed run over `items` in `order`. `items` carry `(class, input)`; every timed region calls
+/// `op` `batch` times on one input. Samples are split by class and evaluated by [`evaluate`].
+fn measure<I, F: FnMut(&I) -> u64>(
+    items: &[(u8, I)],
+    order: &[usize],
+    batch: usize,
+    op: &mut F,
+) -> Result<Run, String> {
+    let mut ta: Vec<f64> = Vec::with_capacity(order.len());
+    let mut tb: Vec<f64> = Vec::with_capacity(order.len());
+    for &i in order.iter().take(WARMUP) {
+        if let Some((_, v)) = items.get(i) {
+            black_box(op(v));
+        }
+    }
+    for &i in order {
+        let Some((class, v)) = items.get(i) else {
+            return Err(format!("order index {i} out of range"));
+        };
+        let s = counter::start();
+        let mut acc = 0u64;
+        for _ in 0..batch {
+            acc ^= op(black_box(v));
+        }
+        black_box(acc);
+        let dt = counter::end().wrapping_sub(s) as f64;
+        if *class == 0 {
+            ta.push(dt);
         } else {
-            sink(rec[0] as u64)
+            tb.push(dt);
+        }
+    }
+    evaluate(&ta, &tb)
+}
+
+#[derive(Debug)]
+enum Standing {
+    Pass(String),
+    Leak(String),
+    Blocked(String),
+}
+
+/// Environment preconditions; `Err` is a BLOCKED reason.
+fn preflight() -> Result<(), String> {
+    if cfg!(debug_assertions) {
+        return Err("debug build: the timing court is release-profile only".to_string());
+    }
+    if !ARCH_SUPPORTED {
+        return Err("unsupported architecture: no cycle counter (aarch64 and x86_64 only)".to_string());
+    }
+    Ok(())
+}
+
+/// Confirm-run rule: pass iff the first run is below the bar; otherwise a second run in a new
+/// random order, read at the first run's winning crop, must reach the confirm bar with the same sign.
+fn judge<I, F: FnMut(&I) -> u64>(items: &[(u8, I)], batch: usize, op: &mut F) -> Standing {
+    if let Err(e) = preflight() {
+        return Standing::Blocked(e);
+    }
+    let n = items.len();
+    let r1 = match measure(items, &shuffled(n, os_seed()), batch, op) {
+        Ok(r) => r,
+        Err(e) => return Standing::Blocked(e),
+    };
+    if r1.best.t.abs() < T_THRESHOLD {
+        return Standing::Pass(r1.report());
+    }
+    let r2 = match measure(items, &shuffled(n, os_seed()), batch, op) {
+        Ok(r) => r,
+        Err(e) => return Standing::Blocked(format!("confirm run: {e}")),
+    };
+    match r2.t_at(r1.best.pct) {
+        Some(t2) if t2.abs() >= CONFIRM_BAR && t2.signum() == r1.best.t.signum() => Standing::Leak(format!(
+            "run1 [{}] ; run2 at crop {}%: t={t2:.3}",
+            r1.report(),
+            r1.best.pct
+        )),
+        Some(t2) => Standing::Pass(format!(
+            "first run exceeded the bar but the confirm run did not reproduce it (run2 t={t2:.3} at crop {}%) ; run1 [{}]",
+            r1.best.pct,
+            r1.report()
+        )),
+        None => Standing::Blocked(format!("confirm run lacks crop {}%", r1.best.pct)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Controls
+// ---------------------------------------------------------------------------------------------
+
+/// Deliberately leaky comparator: returns at the first differing byte (early exit on data).
+fn leaky_eq(a: &[u8], b: &[u8]) -> u64 {
+    for (x, y) in a.iter().zip(b.iter()) {
+        if black_box(*x) != *y {
+            return 0;
+        }
+    }
+    1
+}
+
+/// Full-length accumulating comparison: the same work for every input.
+fn full_eq(a: &[u8], b: &[u8]) -> u64 {
+    let mut acc = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        acc |= black_box(*x) ^ *y;
+    }
+    u64::from(acc == 0)
+}
+
+/// Null control then leaky control, two runs each. `Err` is a BLOCKED reason naming the control.
+fn controls(phase: &str) -> Result<(), String> {
+    let reference = vec![0x5Au8; CTL_LEN];
+    // Null control: two distinct heap buffers of identical content, same comparison for both.
+    let (a, b) = (reference.clone(), reference.clone());
+    let null_items: Vec<(u8, &Vec<u8>)> =
+        (0..CTL_N).map(|i| if i % 2 == 0 { (0u8, &a) } else { (1u8, &b) }).collect();
+    for round in 0..2 {
+        let run = measure(&null_items, &shuffled(CTL_N, os_seed()), CTL_BATCH, &mut |buf: &&Vec<u8>| {
+            full_eq(&reference, buf.as_slice())
+        })
+        .map_err(|e| format!("{phase} null control run {round} unmeasurable: {e}"))?;
+        if run.best.t.abs() >= T_THRESHOLD {
+            return Err(format!(
+                "{phase} null control run {round} |t|={:.3} >= {T_THRESHOLD}: ambient noise manufactures leaks",
+                run.best.t.abs()
+            ));
+        }
+    }
+    // Leaky control: mismatch at the first byte (class 0) vs the last byte (class 1).
+    let (mut early, mut late) = (reference.clone(), reference.clone());
+    if let Some(x) = early.first_mut() {
+        *x ^= 1;
+    }
+    if let Some(x) = late.last_mut() {
+        *x ^= 1;
+    }
+    let leaky_items: Vec<(u8, &Vec<u8>)> =
+        (0..CTL_N).map(|i| if i % 2 == 0 { (0u8, &early) } else { (1u8, &late) }).collect();
+    for round in 0..2 {
+        let run = measure(&leaky_items, &shuffled(CTL_N, os_seed()), CTL_BATCH, &mut |buf: &&Vec<u8>| {
+            leaky_eq(&reference, buf.as_slice())
+        })
+        .map_err(|e| format!("{phase} leaky control run {round} unmeasurable: {e}"))?;
+        if run.best.t.abs() < POISON_FLOOR {
+            return Err(format!(
+                "{phase} leaky control run {round} |t|={:.3} < {POISON_FLOOR}: this host cannot see a known leak",
+                run.best.t.abs()
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn blocked(reason: &str) -> ! {
+    eprintln!("STANDING: BLOCKED ({reason})");
+    panic!("BLOCKED: {reason}");
+}
+
+/// Bracket a target court with the noise controls and turn its standing into a test outcome.
+fn bracketed<F: FnOnce() -> Standing>(label: &str, court: F) {
+    let _g = serial();
+    if let Err(e) = preflight() {
+        blocked(&e);
+    }
+    if let Err(e) = controls("pre") {
+        blocked(&e);
+    }
+    let standing = court();
+    if let Err(e) = controls("post") {
+        blocked(&e);
+    }
+    match standing {
+        Standing::Pass(r) => eprintln!("STANDING: PASS {label}: {r}"),
+        Standing::Leak(r) => {
+            eprintln!("STANDING: LEAK {label}: {r}");
+            panic!("LEAK in {label}: {r}");
+        }
+        Standing::Blocked(r) => blocked(&format!("{label}: {r}")),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Courts on the production ML-DSA-87 functions
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "BLOCKED: timing court is release-profile only")]
+fn mldsa87_sign_is_timing_invariant_over_secret_classes() {
+    bracketed("mldsa87_sign", || {
+        let mut fixed_rng = Xs(FIXTURE_SEED);
+        let fixed: Vec<MlDsa87Secret> = (0..FIXED_POOL).map(|_| mldsa87_keygen(&fixed_rng.seed32()).0).collect();
+        let mut rng = Xs(os_seed());
+        let fresh: Vec<MlDsa87Secret> = (0..SIGN_N / 2).map(|_| mldsa87_keygen(&rng.seed32()).0).collect();
+
+        // Final-state check before timing: both classes sign and yield full-length signatures.
+        for sk in [fixed.first(), fresh.first()].into_iter().flatten() {
+            let sig = mldsa87_sign(sk, FIXED_MSG, CTX, SignMode::Deterministic).unwrap();
+            assert_eq!(sig.len(), 4627);
+        }
+
+        let items: Vec<(u8, &MlDsa87Secret)> = fixed
+            .iter()
+            .cycle()
+            .take(SIGN_N / 2)
+            .map(|s| (0u8, s))
+            .chain(fresh.iter().map(|s| (1u8, s)))
+            .collect();
+        judge(&items, 1, &mut |sk: &&MlDsa87Secret| {
+            match mldsa87_sign(sk, FIXED_MSG, CTX, SignMode::Deterministic) {
+                Ok(sig) => sig.len() as u64,
+                Err(_) => u64::MAX,
+            }
+        })
+    });
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "BLOCKED: timing court is release-profile only")]
+fn mldsa87_keygen_is_timing_invariant_over_secret_classes() {
+    bracketed("mldsa87_keygen", || {
+        let mut fixed_rng = Xs(FIXTURE_SEED);
+        let fixed: Vec<[u8; 32]> = (0..FIXED_POOL).map(|_| fixed_rng.seed32()).collect();
+        let mut rng = Xs(os_seed());
+        let fresh: Vec<[u8; 32]> = (0..KEYGEN_N / 2).map(|_| rng.seed32()).collect();
+
+        let (_sk, pk) = mldsa87_keygen(fresh.first().unwrap());
+        assert_eq!(pk.len(), 2592);
+
+        let items: Vec<(u8, &[u8; 32])> = fixed
+            .iter()
+            .cycle()
+            .take(KEYGEN_N / 2)
+            .map(|s| (0u8, s))
+            .chain(fresh.iter().map(|s| (1u8, s)))
+            .collect();
+        judge(&items, 1, &mut |seed: &&[u8; 32]| {
+            let (_sk, pk) = mldsa87_keygen(seed);
+            u64::from(pk.first().copied().unwrap_or(0))
+        })
+    });
+}
+
+/// Valid (message, signature) pairs and their c-tilde-flipped twins, plus the verifying key.
+struct VerifyFixture {
+    pk: [u8; 2592],
+    msgs: Vec<Vec<u8>>,
+    valid: Vec<Vec<u8>>,
+    flipped: Vec<Vec<u8>>,
+}
+
+fn verify_fixture() -> VerifyFixture {
+    let (sk, pk) = mldsa87_keygen(&[0x42u8; 32]);
+    let msgs: Vec<Vec<u8>> =
+        (0..VERIFY_POOL).map(|i| format!("affidavit verify court message {i}").into_bytes()).collect();
+    let valid: Vec<Vec<u8>> =
+        msgs.iter().map(|m| mldsa87_sign(&sk, m, CTX, SignMode::Deterministic).unwrap()).collect();
+    let flipped: Vec<Vec<u8>> = valid
+        .iter()
+        .enumerate()
+        .map(|(i, sig)| {
+            let mut s = sig.clone();
+            let pos = i % C_TILDE_LEN;
+            if let Some(b) = s.get_mut(pos) {
+                *b ^= 0x01;
+            }
+            s
+        })
+        .collect();
+    // Final-state checks before timing: valid verifies, flipped is refused as a bad signature.
+    for ((m, v), f) in msgs.iter().zip(valid.iter()).zip(flipped.iter()) {
+        assert!(mldsa87_verify(&pk, m, CTX, v).is_ok(), "valid signature must verify");
+        assert!(
+            matches!(mldsa87_verify(&pk, m, CTX, f), Err(Refusal::BadSignature)),
+            "c-tilde-flipped signature must be refused as BadSignature"
+        );
+    }
+    VerifyFixture { pk, msgs, valid, flipped }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "BLOCKED: timing court is release-profile only")]
+fn mldsa87_verify_is_timing_invariant_valid_vs_flipped_signature() {
+    bracketed("mldsa87_verify", || {
+        let fx = verify_fixture();
+        let items: Vec<(u8, (&Vec<u8>, &Vec<u8>))> = (0..VERIFY_N)
+            .filter_map(|i| {
+                let j = (i / 2) % VERIFY_POOL;
+                let m = fx.msgs.get(j)?;
+                if i % 2 == 0 {
+                    Some((0u8, (m, fx.valid.get(j)?)))
+                } else {
+                    Some((1u8, (m, fx.flipped.get(j)?)))
+                }
+            })
+            .collect();
+        assert_eq!(items.len(), VERIFY_N);
+        let pk = fx.pk;
+        judge(&items, 1, &mut |it: &(&Vec<u8>, &Vec<u8>)| {
+            let (m, s) = *it;
+            u64::from(mldsa87_verify(&pk, m, CTX, s).is_ok())
+        })
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Red Witnesses: planted faults the court must flag
+// ---------------------------------------------------------------------------------------------
+
+/// Run a planted-fault court (no bracket: the witness itself proves the detector fires) and
+/// require LEAK. PASS means the detector is vacuous; BLOCKED means the host cannot decide.
+fn require_flagged(label: &str, standing: Standing) {
+    match standing {
+        Standing::Leak(r) => eprintln!("RED WITNESS {label}: flagged as required: {r}"),
+        Standing::Pass(r) => panic!("VACUOUS DETECTOR: planted fault in {label} was NOT flagged: {r}"),
+        Standing::Blocked(r) => blocked(&format!("red witness {label}: {r}")),
+    }
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "BLOCKED: timing court is release-profile only")]
+fn red_witness_leaky_comparator_is_flagged() {
+    let _g = serial();
+    let reference = vec![0x5Au8; CTL_LEN];
+    let (mut early, mut late) = (reference.clone(), reference.clone());
+    if let Some(x) = early.first_mut() {
+        *x ^= 1;
+    }
+    if let Some(x) = late.last_mut() {
+        *x ^= 1;
+    }
+    let items: Vec<(u8, &Vec<u8>)> =
+        (0..CTL_N).map(|i| if i % 2 == 0 { (0u8, &early) } else { (1u8, &late) }).collect();
+    let standing = judge(&items, CTL_BATCH, &mut |buf: &&Vec<u8>| leaky_eq(&reference, buf.as_slice()));
+    require_flagged("early-exit comparator", standing);
+}
+
+#[test]
+#[cfg_attr(debug_assertions, ignore = "BLOCKED: timing court is release-profile only")]
+fn red_witness_planted_verify_delay_is_flagged() {
+    let _g = serial();
+    let fx = verify_fixture();
+    // Planted fault: class 1 pays one extra full verification, an op-sized secret-dependent delay.
+    let items: Vec<(u8, (u8, &Vec<u8>, &Vec<u8>))> = (0..VERIFY_N)
+        .filter_map(|i| {
+            let j = (i / 2) % VERIFY_POOL;
+            let c = (i % 2) as u8;
+            Some((c, (c, fx.msgs.get(j)?, fx.valid.get(j)?)))
+        })
+        .collect();
+    assert_eq!(items.len(), VERIFY_N);
+    let pk = fx.pk;
+    let standing = judge(&items, 1, &mut |it: &(u8, &Vec<u8>, &Vec<u8>)| {
+        let (c, m, s) = *it;
+        let first = u64::from(mldsa87_verify(&pk, m, CTX, s).is_ok());
+        if c == 1 {
+            first ^ u64::from(black_box(mldsa87_verify(&pk, m, CTX, s)).is_ok())
+        } else {
+            first
         }
     });
-    let fired = attempts
-        .iter()
-        .any(|t| !t.is_nan() && t.abs() >= T_THRESHOLD);
-    assert!(
-        fired,
-        "QG-05 vacuous court: leaky positive control was NOT detected (attempts {:?})",
-        attempts
-    );
+    require_flagged("verify with planted class-1 delay", standing);
 }

@@ -6,14 +6,15 @@
     "target": "wasm32-wasip1",
     "toolchain": "nightly-2026-08-12"
   },
-  "bytes": 718736,
+  "bytes": 378246,
   "crate": "affidavit-wasm",
   "exports": [
     "af_abi_version",
     "af_alloc",
     "af_call",
     "af_free",
-    "affi_admit_and_seal"
+    "affi_admit_and_seal",
+    "affi_op"
   ],
   "imports": [
     {"module": "wasi_snapshot_preview1", "name": "environ_get"},
@@ -28,21 +29,14 @@
     "commit",
     "assemble",
     "verify",
-    "mine",
-    "conform",
     "verify_signature_input",
-    "certify_authzen_evidence",
-    "certify_spiffe_evidence",
     "jcs_canonicalize",
-    "smt_absence_verify",
-    "range_proof_verify",
     "derive_subject_digest",
-    "smt_inclusion_verify",
     "verify_signature",
     "pqc_assemble",
     "pqc_verify"
   ],
-  "registry_sha256": "c585d06486252d3176aab6a79b554cc72fc9af548c81524e679b61e8eb1a7cda",
-  "schema": "affidavit.wasm-pin/1",
-  "sha256": "681f7033a78f31fcbbf7b7936a772ccac9c7da5f5d5d655bcea4a9e07bbaa8e8"
+  "registry_sha512": "645987c22306e1aec5089d5d3ad2421fca1d1013c31e6ef3d42ef046ac35d5eee80350b211175f4e0f534d32d11ac4371847a30ad5794db60584f414947a8322",
+  "schema": "affidavit.wasm-pin/2",
+  "sha512": "9946547586b1a29d24d93da2696cddf57872c21d382b79fcafcd55a58aec946f1ee9073102555e7c3c4b74aa73e244bafd1e64fa84b662de5df8faa4f5e5eda9"
 }

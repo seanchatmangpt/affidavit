@@ -427,14 +427,14 @@ affi:ProofCarryingOutArg a cnv:Argument ;
 
 affi:ProofCarryingSealSeedArg a cnv:Argument ;
     cnv:hasArgumentName "seal-seed" ;
-    cnv:argumentAbout "32-byte hex ML-DSA-65 seed to seal the subject under seal/v2 (crypto-trust)" ;
+    cnv:argumentAbout "32-byte hex ML-DSA-87 seed to seal the subject under seal/v2 (crypto-trust)" ;
     cnv:valueType "String" ;
     cnv:required "false" .
 
 # --- Verb: proof-carrying-verify --------------------------------------------
 affi:ProofCarryingVerifyVerb a cnv:Verb ;
     cnv:hasVerbName "proof-carrying-verify" ;
-    cnv:verbAbout "Verify an ML-DSA-65 seal/v2 over a proof-carrying conformance subject" ;
+    cnv:verbAbout "Verify an ML-DSA-87 seal/v2 over a proof-carrying conformance subject" ;
     cnv:belongsToNoun affi:ReceiptNoun ;
     cnv:returnType "()" ;
     cnv:hasArgument affi:ProofCarryingVerifySubjectArg ;
@@ -451,7 +451,7 @@ affi:ProofCarryingVerifySubjectArg a cnv:Argument ;
 
 affi:ProofCarryingVerifyPkArg a cnv:Argument ;
     cnv:hasArgumentName "pk" ;
-    cnv:argumentAbout "ML-DSA-65 verifying key as 1952-byte hex" ;
+    cnv:argumentAbout "ML-DSA-87 verifying key as 2592-byte hex" ;
     cnv:valueType "String" ;
     cnv:required "true" .
 
@@ -1823,13 +1823,16 @@ affi:KeysGenerateVerb a cnv:Verb ;
     cnv:hasArgument affi:KeysAlgorithmArg ;
     cnv:hasArgument affi:KeysCustodianArg ;
     cnv:hasArgument affi:OutArg ;
-    cnv:hasArguments ( affi:KeysAlgorithmArg affi:KeysCustodianArg affi:OutArg ) .
+    cnv:hasArgument affi:KeysAlgArg ;
+    cnv:hasArgument affi:KeysSecretOutArg ;
+    cnv:hasArgument affi:KeysSeedHexArg ;
+    cnv:hasArguments ( affi:KeysAlgorithmArg affi:KeysCustodianArg affi:OutArg affi:KeysAlgArg affi:KeysSecretOutArg affi:KeysSeedHexArg ) .
 
 affi:KeysAlgorithmArg a cnv:Argument ;
     cnv:hasArgumentName "algorithm" ;
-    cnv:argumentAbout "Signature algorithm: ES256 (the only family with a software signing provider; PQC families are registry-admitted but have no software signer)" ;
+    cnv:argumentAbout "Signature algorithm: ES256 (legacy positional); v26.12.8 PQC^2 algorithms are selected with --alg" ;
     cnv:valueType "String" ;
-    cnv:required "true" ;
+    cnv:required "false" ;
     cnv:positional 1 .
 
 affi:KeysCustodianArg a cnv:Argument ;
@@ -1875,7 +1878,7 @@ affi:KeysImportVerb a cnv:Verb ;
 
 affi:KeysPublicKeyHexArg a cnv:Argument ;
     cnv:hasArgumentName "public-key-hex" ;
-    cnv:argumentAbout "The externally-held public key as hex (SEC1 uncompressed for ES256, raw fixed-length encoding for ML-DSA-65, raw key bytes for SLH-DSA-SHA2-128s)" ;
+    cnv:argumentAbout "The externally-held public key as hex (SEC1 uncompressed for ES256, raw fixed-length encoding for ML-DSA-87, raw key bytes for SLH-DSA-SHA2-128s)" ;
     cnv:valueType "String" ;
     cnv:required "true" ;
     cnv:positional 2 .
@@ -2204,7 +2207,7 @@ affi:DossierOutArg a cnv:Argument ;
 affi:DossierInspectVerb a cnv:Verb ;
     cnv:fieldName "dossier_inspect" ;
     cnv:hasVerbName "inspect" ;
-    cnv:verbAbout "Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-65 signature" ;
+    cnv:verbAbout "Inspect an AFFI-DOSSIER-v2 dossier: recompute the Merkle root, optionally verify the ML-DSA-87 signature" ;
     cnv:belongsToNoun affi:DossierNoun ;
     cnv:returnType "()" ;
     cnv:hasArgument affi:DossierPathArg ;
@@ -2222,7 +2225,7 @@ affi:DossierPathArg a cnv:Argument ;
 
 affi:DossierVerifyPqcArg a cnv:Argument ;
     cnv:hasArgumentName "verify-pqc-signature" ;
-    cnv:argumentAbout "Verify the ML-DSA-65 dossier signature" ;
+    cnv:argumentAbout "Verify the ML-DSA-87 dossier signature" ;
     cnv:valueType "String" ;
     cnv:required "false" .
 
@@ -2242,7 +2245,7 @@ affi:DossierSealVerb a cnv:Verb ;
 affi:DossierVerifyVerb a cnv:Verb ;
     cnv:fieldName "dossier_verify" ;
     cnv:hasVerbName "verify" ;
-    cnv:verbAbout "Verify a sealed-dossier wire file against the local ML-DSA-65 key store" ;
+    cnv:verbAbout "Verify a sealed-dossier wire file against the local ML-DSA-87 key store" ;
     cnv:belongsToNoun affi:DossierNoun ;
     cnv:returnType "()" .
 
@@ -2260,7 +2263,7 @@ affi:ReceiptValidateVerb a cnv:Verb ;
 affi:ReceiptChainVerifyVerb a cnv:Verb ;
     cnv:fieldName "receipt_chain_verify" ;
     cnv:hasVerbName "chain-verify" ;
-    cnv:verbAbout "Replay the BLAKE3 receipt chain across all court records in a directory" ;
+    cnv:verbAbout "Replay the SHA-512 receipt chain across all court records in a directory" ;
     cnv:belongsToNoun affi:ReceiptNoun ;
     cnv:returnType "()" .
 
@@ -2318,7 +2321,7 @@ affi:AodNoun a cnv:Noun ;
 affi:AodSealVerb a cnv:Verb ;
     cnv:fieldName "aod_seal" ;
     cnv:hasVerbName "seal" ;
-    cnv:verbAbout "Write 64B-aligned avec buffers, compute in-register BLAKE3, append 352B CTRT shadow under a monoatomic lease" ;
+    cnv:verbAbout "Write 64B-aligned avec buffers, compute in-register SHA-512, append 352B CTRT shadow under a monoatomic lease" ;
     cnv:belongsToNoun affi:AodNoun ;
     cnv:returnType "()" ;
     cnv:hasArgument affi:AodOntologyArg ;
@@ -2469,3 +2472,270 @@ affi:AodRightArg a cnv:Argument ;
     cnv:valueType "String" ;
     cnv:required "true" ;
     cnv:positional 2 .
+
+
+# ============================================================================
+# v26.12.8 PQC^2 surface — keys generate --alg, artifact, c2, lease, dod,
+# receipt erase, serve
+# ============================================================================
+
+# --- keys generate: PQC^2 algorithm selection --------------------------------
+affi:KeysAlgArg a cnv:Argument ;
+    cnv:hasArgumentName "alg" ;
+    cnv:argumentAbout "PQC^2 algorithm: ml-dsa-87, ml-kem-1024, lms-verify, es256-presence, or hybrid-c2" ;
+    cnv:valueType "String" ;
+    cnv:required "false" .
+
+affi:KeysSecretOutArg a cnv:Argument ;
+    cnv:hasArgumentName "secret-out" ;
+    cnv:argumentAbout "Path the secret key material is written to (mode 0600); required for --alg key generation" ;
+    cnv:valueType "String" ;
+    cnv:required "false" .
+
+affi:KeysSeedHexArg a cnv:Argument ;
+    cnv:hasArgumentName "seed-hex" ;
+    cnv:argumentAbout "Deterministic seed as lowercase hex (32 B for ml-dsa-87, 64 B for ml-kem-1024); OS entropy when omitted" ;
+    cnv:valueType "String" ;
+    cnv:required "false" .
+
+# --- Shared PQC^2 arguments --------------------------------------------------
+affi:PqcKeyArg a cnv:Argument ;
+    cnv:hasArgumentName "key" ;
+    cnv:argumentAbout "Path to the secret key file produced by affi keys generate --secret-out" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:PqcPubArg a cnv:Argument ;
+    cnv:hasArgumentName "pub" ;
+    cnv:argumentAbout "Path to the public key file (raw bytes or lowercase hex)" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:PqcInArg a cnv:Argument ;
+    cnv:hasArgumentName "in" ;
+    cnv:argumentAbout "Input file path" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:PqcOutArg a cnv:Argument ;
+    cnv:hasArgumentName "out" ;
+    cnv:argumentAbout "Output file path" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:PqcSigArg a cnv:Argument ;
+    cnv:hasArgumentName "sig" ;
+    cnv:argumentAbout "Path to the detached signature" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:PqcCtxArg a cnv:Argument ;
+    cnv:hasArgumentName "ctx" ;
+    cnv:argumentAbout "Signature context string (at most 255 bytes); defaults to empty" ;
+    cnv:valueType "String" ;
+    cnv:required "false" .
+
+# --- Noun: artifact ----------------------------------------------------------
+affi:ArtifactNoun a cnv:Noun ;
+    cnv:hasNounName "artifact" ;
+    cnv:nounAbout "Sign and verify arbitrary artifacts with pure ML-DSA-87 (CNSA 2.0)" ;
+    cnv:hasVerbs affi:ArtifactSignVerb , affi:ArtifactVerifyVerb ;
+    rdfs:comment "The artifact noun: affi artifact <sign|verify>"@en .
+
+affi:ArtifactSignVerb a cnv:Verb ;
+    cnv:fieldName "artifact_sign" ;
+    cnv:hasVerbName "sign" ;
+    cnv:verbAbout "Produce a detached ML-DSA-87 signature over an artifact" ;
+    cnv:belongsToNoun affi:ArtifactNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcKeyArg ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:PqcOutArg ;
+    cnv:hasArgument affi:PqcCtxArg ;
+    cnv:hasArguments ( affi:PqcKeyArg affi:PqcInArg affi:PqcOutArg affi:PqcCtxArg ) .
+
+affi:ArtifactVerifyVerb a cnv:Verb ;
+    cnv:fieldName "artifact_verify" ;
+    cnv:hasVerbName "verify" ;
+    cnv:verbAbout "Verify a detached ML-DSA-87 signature over an artifact; exit 0 or 0xE5xx refusal" ;
+    cnv:belongsToNoun affi:ArtifactNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcPubArg ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:PqcSigArg ;
+    cnv:hasArgument affi:PqcCtxArg ;
+    cnv:hasArguments ( affi:PqcPubArg affi:PqcInArg affi:PqcSigArg affi:PqcCtxArg ) .
+
+# --- Noun: c2 ----------------------------------------------------------------
+affi:C2Noun a cnv:Noun ;
+    cnv:hasNounName "c2" ;
+    cnv:nounAbout "AFFI-HC2 v1 human-confirmation approval references: hybrid ES256 presence + ML-DSA-87" ;
+    cnv:hasVerbs affi:C2ApproveRefVerb , affi:C2VerifyV2Verb ;
+    rdfs:comment "The c2 noun: affi c2 <approve-ref|verify-v2>"@en .
+
+affi:C2ApproveRefVerb a cnv:Verb ;
+    cnv:fieldName "c2_approve_ref" ;
+    cnv:hasVerbName "approve-ref" ;
+    cnv:verbAbout "Bind a WebAuthn presence assertion and an ML-DSA-87 signature to an approval reference" ;
+    cnv:belongsToNoun affi:C2Noun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:C2RefArg ;
+    cnv:hasArgument affi:PqcKeyArg ;
+    cnv:hasArgument affi:C2AssertionArg ;
+    cnv:hasArgument affi:PqcOutArg ;
+    cnv:hasArguments ( affi:C2RefArg affi:PqcKeyArg affi:C2AssertionArg affi:PqcOutArg ) .
+
+affi:C2VerifyV2Verb a cnv:Verb ;
+    cnv:fieldName "c2_verify_v2" ;
+    cnv:hasVerbName "verify-v2" ;
+    cnv:verbAbout "Verify an AFFI-HC2 v1 approval reference (ES256 presence layer and ML-DSA-87 layer); exit 0 or 0xE5xx refusal" ;
+    cnv:belongsToNoun affi:C2Noun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:PqcPubArg ;
+    cnv:hasArgument affi:C2OriginArg ;
+    cnv:hasArguments ( affi:PqcInArg affi:PqcPubArg affi:C2OriginArg ) .
+
+affi:C2RefArg a cnv:Argument ;
+    cnv:hasArgumentName "ref" ;
+    cnv:argumentAbout "Approval reference identifier being confirmed" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:C2AssertionArg a cnv:Argument ;
+    cnv:hasArgumentName "assertion" ;
+    cnv:argumentAbout "Path to the WebAuthn assertion (authenticatorData, clientDataJSON, ES256 signature)" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:C2OriginArg a cnv:Argument ;
+    cnv:hasArgumentName "origin" ;
+    cnv:argumentAbout "Expected WebAuthn origin and rpId binding" ;
+    cnv:valueType "String" ;
+    cnv:required "false" .
+
+# --- Noun: lease -------------------------------------------------------------
+affi:LeaseNoun a cnv:Noun ;
+    cnv:hasNounName "lease" ;
+    cnv:nounAbout "Issue and verify PhiLeaseV2 monoatomic leases (192 B, ML-DSA-87 signed)" ;
+    cnv:hasVerbs affi:LeaseIssueVerb , affi:LeaseVerifyVerb ;
+    rdfs:comment "The lease noun: affi lease <issue|verify>"@en .
+
+affi:LeaseIssueVerb a cnv:Verb ;
+    cnv:fieldName "lease_issue" ;
+    cnv:hasVerbName "issue" ;
+    cnv:verbAbout "Issue a signed PhiLeaseV2 for an epoch and nullifier" ;
+    cnv:belongsToNoun affi:LeaseNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcKeyArg ;
+    cnv:hasArgument affi:LeaseEpochArg ;
+    cnv:hasArgument affi:LeaseNullifierArg ;
+    cnv:hasArgument affi:PqcOutArg ;
+    cnv:hasArguments ( affi:PqcKeyArg affi:LeaseEpochArg affi:LeaseNullifierArg affi:PqcOutArg ) .
+
+affi:LeaseVerifyVerb a cnv:Verb ;
+    cnv:fieldName "lease_verify" ;
+    cnv:hasVerbName "verify" ;
+    cnv:verbAbout "Verify a PhiLeaseV2 signature and burn its nullifier; exit 0 or E50D refusal" ;
+    cnv:belongsToNoun affi:LeaseNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:PqcPubArg ;
+    cnv:hasArgument affi:LeaseMinEpochArg ;
+    cnv:hasArguments ( affi:PqcInArg affi:PqcPubArg affi:LeaseMinEpochArg ) .
+
+affi:LeaseEpochArg a cnv:Argument ;
+    cnv:hasArgumentName "epoch" ;
+    cnv:argumentAbout "Lease epoch (u64)" ;
+    cnv:valueType "u64" ;
+    cnv:required "true" .
+
+affi:LeaseNullifierArg a cnv:Argument ;
+    cnv:hasArgumentName "nullifier" ;
+    cnv:argumentAbout "Lease nullifier as 128 lowercase hex characters (64 B)" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:LeaseMinEpochArg a cnv:Argument ;
+    cnv:hasArgumentName "min-epoch" ;
+    cnv:argumentAbout "Minimum admissible epoch floor (u64); defaults to 0" ;
+    cnv:valueType "u64" ;
+    cnv:required "false" .
+
+# --- Noun: dod ---------------------------------------------------------------
+affi:DodNoun a cnv:Noun ;
+    cnv:hasNounName "dod" ;
+    cnv:nounAbout "Seal and verify Foundry PQC^2 dual-signed artifacts (LMS SP 800-208 + ML-DSA-87)" ;
+    cnv:hasVerbs affi:DodSealVerb , affi:DodVerifyVerb ;
+    rdfs:comment "The dod noun: affi dod <seal|verify>"@en .
+
+affi:DodSealVerb a cnv:Verb ;
+    cnv:fieldName "dod_seal" ;
+    cnv:hasVerbName "seal" ;
+    cnv:verbAbout "Combine an externally produced LMS signature with an ML-DSA-87 signature over a payload into a Foundry PQC^2 seal" ;
+    cnv:belongsToNoun affi:DodNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:PqcKeyArg ;
+    cnv:hasArgument affi:DodLmsSigArg ;
+    cnv:hasArgument affi:DodLmsPubArg ;
+    cnv:hasArgument affi:PqcOutArg ;
+    cnv:hasArguments ( affi:PqcInArg affi:PqcKeyArg affi:DodLmsSigArg affi:DodLmsPubArg affi:PqcOutArg ) .
+
+affi:DodVerifyVerb a cnv:Verb ;
+    cnv:fieldName "dod_verify" ;
+    cnv:hasVerbName "verify" ;
+    cnv:verbAbout "Verify a Foundry PQC^2 seal: LMS and ML-DSA-87 must both pass; exit 0 or 0xE5xx refusal" ;
+    cnv:belongsToNoun affi:DodNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:DodSealArg ;
+    cnv:hasArgument affi:PqcPubArg ;
+    cnv:hasArgument affi:DodLmsPubArg ;
+    cnv:hasArguments ( affi:PqcInArg affi:DodSealArg affi:PqcPubArg affi:DodLmsPubArg ) .
+
+affi:DodLmsSigArg a cnv:Argument ;
+    cnv:hasArgumentName "lms-sig" ;
+    cnv:argumentAbout "Path to the LMS signature (produced by an external stateful signer)" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:DodLmsPubArg a cnv:Argument ;
+    cnv:hasArgumentName "lms-pub" ;
+    cnv:argumentAbout "Path to the LMS public key (M24/N24 or M32/N32)" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+affi:DodSealArg a cnv:Argument ;
+    cnv:hasArgumentName "seal" ;
+    cnv:argumentAbout "Path to the Foundry PQC^2 seal file" ;
+    cnv:valueType "String" ;
+    cnv:required "true" .
+
+# --- Verb: receipt erase -----------------------------------------------------
+affi:ReceiptNoun cnv:hasVerbs affi:ReceiptEraseVerb .
+
+affi:ReceiptEraseVerb a cnv:Verb ;
+    cnv:fieldName "receipt_erase" ;
+    cnv:hasVerbName "erase" ;
+    cnv:verbAbout "Emit or verify an AFFI-ERASE-v1 cryptographic erasure record" ;
+    cnv:belongsToNoun affi:ReceiptNoun ;
+    cnv:returnType "()" ;
+    cnv:hasArgument affi:PqcInArg ;
+    cnv:hasArgument affi:PqcKeyArg ;
+    cnv:hasArgument affi:PqcOutArg ;
+    cnv:hasArguments ( affi:PqcInArg affi:PqcKeyArg affi:PqcOutArg ) .
+
+# --- Noun: serve -------------------------------------------------------------
+affi:ServeNoun a cnv:Noun ;
+    cnv:hasNounName "serve" ;
+    cnv:nounAbout "Serve affi verification verbs over a framed stdio JSON channel" ;
+    cnv:hasVerbs affi:ServeStdioVerb ;
+    rdfs:comment "The serve noun: affi serve --stdio"@en .
+
+affi:ServeStdioVerb a cnv:Verb ;
+    cnv:fieldName "serve_stdio" ;
+    cnv:hasVerbName "stdio" ;
+    cnv:verbAbout "Run the stdio server loop (length-prefixed JSON requests, one response per request)" ;
+    cnv:belongsToNoun affi:ServeNoun ;
+    cnv:returnType "()" .

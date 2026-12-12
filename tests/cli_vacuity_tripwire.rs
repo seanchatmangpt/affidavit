@@ -430,11 +430,11 @@ fn certificate_fre_902_recomputes_chain() {
         "real chains must certify: {stdout}"
     );
     assert!(
-        stdout.contains("SELF_AUTHENTICATING_FRE_902_VALID"),
+        stdout.contains("CHAIN_INTEGRITY_VERIFIED_PENDING_QUALIFIED_PERSON_CERTIFICATION"),
         "{stdout}"
     );
-    assert!(stdout.contains("\"chains_certified\": 2"), "{stdout}");
-    // events_certified must equal the sum of the per-chain event counts shown.
+    assert!(stdout.contains("\"chains_verified\": 2"), "{stdout}");
+    // events_verified must equal the sum of the per-chain event counts shown.
     let per_chain: usize = stdout
         .lines()
         .filter(|l| l.contains("\"events\": "))
@@ -449,7 +449,7 @@ fn certificate_fre_902_recomputes_chain() {
         .sum();
     let claimed: usize = stdout
         .lines()
-        .find(|l| l.contains("\"events_certified\": "))
+        .find(|l| l.contains("\"events_verified\": "))
         .and_then(|l| {
             l.split(": ")
                 .nth(1)?
@@ -458,7 +458,7 @@ fn certificate_fre_902_recomputes_chain() {
                 .parse::<usize>()
                 .ok()
         })
-        .expect("events_certified present");
+        .expect("events_verified present");
     assert!(
         per_chain > 0 && claimed == per_chain,
         "actual counts embedded: {stdout}"
@@ -492,7 +492,7 @@ fn certificate_fre_902_recomputes_chain() {
     let receipts = dir.join("receipts");
     let chain1 = receipts.join("chain1.json");
     let text = fs::read_to_string(&chain1).unwrap();
-    // Flip the stored chain hash: the recomputed rolling BLAKE3 can no longer match.
+    // Flip the stored chain hash: the recomputed rolling SHA-512 can no longer match.
     let (prefix, hash_line) = text
         .split_once("\"chain_hash\"")
         .expect("chain_hash field present");

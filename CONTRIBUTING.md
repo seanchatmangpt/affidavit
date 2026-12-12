@@ -26,7 +26,7 @@ the tests are green.
    decidable. We relocate the undecidable from the artifact to the **form of
    construction** (see ARDPRD §2).
 
-2. **A receipt is an append-only BLAKE3 chain of operation-events.** Each link
+2. **A receipt is an append-only SHA-512 chain of operation-events.** Each link
    folds the previous chain hash with the canonical bytes of the next event, so
    any edit to any event propagates through every later link. There is no
    in-place update; you only ever append.
@@ -187,11 +187,9 @@ admission criterion above).
 
 ## Shell completions
 
-Hand-authored completions for the `affi` CLI live in
-[`completions/`](completions/). They are **authored from the documented CLI
-surface** (this guide and the README), not auto-generated — the binary cannot
-currently be built in a lone checkout (see build note above), so generation is
-not possible there. Keep them in sync with the CLI when you change a verb or flag.
+Completions for the `affi` CLI live in [`completions/`](completions/) as five
+files (bash, zsh, fish, ps1, nu). `tests/completions_drift.rs` fails on drift
+against the registry; keep all five in sync when you change a verb or flag.
 
 Install:
 
@@ -211,6 +209,44 @@ cp completions/affi.fish ~/.config/fish/completions/affi.fish
 
 Each file carries its own install header and notes that it is authored from the
 documented surface.
+
+---
+
+## Adding a verb (touchpoints)
+
+`ontology/affi-cli.ttl` is the authoritative input; everything else projects
+from it. Every step below has a court that goes red if skipped.
+
+1. Declare the verb (args, noun if new) in `ontology/affi-cli.ttl`.
+2. Add `src/verbs/<name>.rs` (thin `#[verb(...)]` wrapper) and the `pub mod`
+   line in `src/verbs/mod.rs`; put logic in `src/handlers.rs`.
+3. `src/registry.rs`: add the `VerbEntry` to `REGISTRY`, add the file to
+   `VERB_SOURCES` (it must stay exhaustive over `src/verbs/mod.rs`), and bump
+   the pinned count (`registry_entry_count_matches_constant`).
+4. Update all five completion files: `completions/affi.bash`, `.zsh`, `.fish`,
+   `.ps1`, `.nu`, including each file's `Registry verbs: N` header
+   (`tests/completions_drift.rs`).
+5. Render the docs page: `python3 scripts/render_verb_docs.py` writes
+   `docs/reference/verbs/<verb>.md` (`tests/docs_verb_parity.rs`; it also pins
+   `verb_count()`).
+6. Add a test that fails when the wiring is removed, then run the gates:
+   `tests/completions_drift.rs`, `tests/docs_verb_parity.rs`,
+   `tests/release_identity.rs`.
+
+## Cryptographic law (v26.12.8: Zero-BLAKE3 strict CNSA 2.0 PQC^2)
+
+- No BLAKE3 anywhere. Digests are SHA-512, untruncated (64 B), with
+  domain-separated preimages (`sha512_domain`).
+- SHA-256 is permitted only in `affidavit-core/src/lms_sp800_208.rs`,
+  `affidavit-core/src/hc2_webauthn.rs` and `src/crypto_trust_sa2a.rs`.
+- Signatures: ML-DSA-87; KEM: ML-KEM-1024; stateful hash signatures: LMS
+  (SP 800-208); foundry artifacts are dual-signed LMS + ML-DSA-87.
+- Wire integrity: AES-256 GMAC with HKDF-SHA-512 epoch keys (`gmac.rs`).
+- No hand-implemented algorithms; every primitive is an external crate.
+- No unwrap/expect/indexing in non-test code; secrets are `ZeroizeOnDrop`
+  with no `Clone`/`Copy`/`Debug`; comparisons go through `subtle`.
+- `affidavit-core` is `no_std` with zero features and no optional deps.
+- Refusals use the closed `Refusal` code table (E501..E529) in `refuse.rs`.
 
 ---
 
@@ -239,7 +275,7 @@ documented surface.
 | Area | File / dir |
 | --- | --- |
 | CLI entry (parsing + dispatch) | `src/bin/affi.rs`, `src/cli.rs` |
-| Receipt assembly (rolling BLAKE3 chain, seal) | `src/chain.rs` |
+| Receipt assembly (rolling SHA-512 chain, seal) | `src/chain.rs` |
 | 7-stage certify pipeline | `src/verifier.rs` |
 | Sealed admission (Layer 2) | `src/admission.rs` |
 | Shared types (Receipt, OperationEvent, Verdict, …) | `src/types.rs` |

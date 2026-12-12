@@ -1,482 +1,325 @@
-//! Content-address digests and the pluggable chain-hash trait.
+//! SHA-512 digests, domain-separated hashing and a SHA-512 Merkle tree.
 //!
-//! The verifier is hash-agnostic: it folds a receipt chain through whatever
-//! [`ChainHasher`] you give it. An in-crate reference hasher (no crypto, no
-//! unsafe), [`Fnv256`], ships here so the whole thing builds and tests
-//! without a cryptographic crate;
-//! for production, use the cryptographic [`Blake3Hasher`] (or implement
-//! [`ChainHasher`] over another external crate) to get a tamper-*evident* (not
-//! merely tamper-*detecting*) chain.
-//!
-//! **No cryptographic algorithm is implemented in this crate.** This is an
-//! operator law, in force crate-wide: hashing and post-quantum verification
-//! exist only as trait seams ([`ChainHasher`], and the PQC verifiers in
-//! `crate::pqc`); the algorithms themselves come exclusively from external
-//! dependencies — [`Blake3Hasher`] delegates to the unconditional `blake3`
-//! crate, and nothing here re-implements a single round of any cipher or hash.
-//! Dropping in a hasher means implementing [`ChainHasher`] over an external
-//! crate and switching the turbofish — nothing else changes.
+//! All digests are untruncated 64-byte SHA-512 outputs. Hash primitives come
+//! from the external `sha2` crate; constant-time comparison from `subtle`.
 
-/// A 32-byte content-address digest.
-///
-/// Deliberately a fixed-size value type: it is `Copy`, allocation-free, and
-/// usable in `no_std` without `alloc`. Equality is constant-shape (not
-/// constant-*time*); this is a structural verifier, not a secrets-handling one.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct Digest(pub [u8; 32]);
+use alloc::vec::Vec;
+use sha2::{Digest as _, Sha512};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq};
 
-impl Digest {
-    /// The all-zero digest, used as the "unset" sentinel the profile check rejects.
-    pub const ZERO: Digest = Digest([0u8; 32]);
+/// Maximum Merkle path depth accepted by [`verify_inclusion`] (2^10 leaves).
+const MAX_DEPTH: usize = 10;
 
-    /// Borrow the raw 32 bytes.
-    #[inline]
-    pub const fn as_bytes(&self) -> &[u8; 32] {
-        &self.0
-    }
-
-    /// True iff every byte is zero (i.e. this is [`Digest::ZERO`]).
-    #[inline]
-    pub fn is_zero(&self) -> bool {
-        self.0.iter().all(|&b| b == 0)
-    }
+/// SHA-512 of `data` (64 bytes, untruncated).
+pub fn sha512(data: &[u8]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update(data);
+    h.finalize().into()
 }
 
-/// A streaming hash used to fold the receipt chain.
+/// Domain-separated SHA-512.
 ///
-/// Implementations are stateless markers (e.g. [`Fnv256`]); the running state
-/// lives in [`ChainHasher::State`]. The three-call shape (`init` → `absorb`* →
-/// `finish`) is enough to hash structured data without allocating an
-/// intermediate buffer, which keeps the verify path `no_std` + no-`alloc`.
-pub trait ChainHasher {
-    /// The running hash state.
-    type State;
-
-    /// Start a fresh hash state.
-    fn init() -> Self::State;
-
-    /// Absorb a byte slice into the state.
-    fn absorb(state: &mut Self::State, bytes: &[u8]);
-
-    /// Finalize the state into a [`Digest`].
-    fn finish(state: Self::State) -> Digest;
-}
-
-/// An in-crate reference hasher (no crypto, no unsafe), **non-cryptographic** (4-lane FNV-1a with
-/// a SplitMix64 finalizer), producing a 256-bit [`Digest`].
-///
-/// It is deterministic and diffuses input well enough to detect tampering in
-/// tests and demos, but it is **not** collision-resistant. Swap in a
-/// [`ChainHasher`] backed by a cryptographic hash for any adversarial setting —
-/// the rest of the crate is unchanged.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Fnv256;
-
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-const FNV_BASIS: [u64; 4] = [
-    0xcbf2_9ce4_8422_2325,
-    0x9e37_79b9_7f4a_7c15,
-    0x5851_f42d_4c95_7f2d,
-    0x1405_7b7e_f767_814f,
-];
-
-/// SplitMix64 finalizer — cheap, well-studied avalanche for the output lanes.
-#[inline]
-fn splitmix(mut z: u64) -> u64 {
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
-}
-
-impl ChainHasher for Fnv256 {
-    type State = [u64; 4];
-
-    #[inline]
-    fn init() -> [u64; 4] {
-        FNV_BASIS
+/// Preimage = `u64be(len(domain)) || domain || for each part: u64be(len) || part`.
+pub fn sha512_domain(domain: &[u8], parts: &[&[u8]]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update((domain.len() as u64).to_be_bytes());
+    h.update(domain);
+    for p in parts {
+        h.update((p.len() as u64).to_be_bytes());
+        h.update(p);
     }
+    h.finalize().into()
+}
 
-    #[inline]
-    fn absorb(state: &mut [u64; 4], bytes: &[u8]) {
-        for &b in bytes {
-            for (lane_idx, lane) in state.iter_mut().enumerate() {
-                let mixed =
-                    (*lane ^ (b as u64).wrapping_add(lane_idx as u64)).wrapping_mul(FNV_PRIME);
-                // Per-lane rotation makes the four lanes diverge so the 256-bit
-                // output is not just the 64-bit hash repeated.
-                *lane = mixed.rotate_left((lane_idx as u32 * 7 + 1) & 63);
+/// Merkle leaf hash: `sha512(0x00 || data)`.
+pub fn merkle_leaf(data: &[u8]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update([0x00u8]);
+    h.update(data);
+    h.finalize().into()
+}
+
+/// Merkle interior node hash: `sha512(0x01 || l || r)`.
+pub fn merkle_node(l: &[u8; 64], r: &[u8; 64]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update([0x01u8]);
+    h.update(l);
+    h.update(r);
+    h.finalize().into()
+}
+
+/// Bind the leaf count into a raw tree root. Odd-node promotion alone does not
+/// commit the leaf count (a proof for `n` leaves can verify under `n + 1` when
+/// the path shape coincides), so the published root is
+/// `sha512_domain("affidavit/merkle-root/v26.12.8", [u64be(count), tree_root])`.
+pub fn bind_leaf_count(tree_root: &[u8; 64], leaf_count: u64) -> [u8; 64] {
+    sha512_domain(
+        b"affidavit/merkle-root/v26.12.8",
+        &[&leaf_count.to_be_bytes(), tree_root],
+    )
+}
+
+/// Merkle root over already-hashed leaves, bound to the leaf count by
+/// [`bind_leaf_count`]. An odd trailing node is promoted unchanged inside the
+/// tree; the empty tree hashes to `sha512(b"")`.
+pub fn merkle_root(leaves: &[[u8; 64]]) -> [u8; 64] {
+    if leaves.is_empty() {
+        return sha512(b"");
+    }
+    bind_leaf_count(&tree_root(leaves), leaves.len() as u64)
+}
+
+fn tree_root(leaves: &[[u8; 64]]) -> [u8; 64] {
+    if leaves.is_empty() {
+        return sha512(b"");
+    }
+    let mut level: Vec<[u8; 64]> = leaves.to_vec();
+    while level.len() > 1 {
+        let mut next: Vec<[u8; 64]> = Vec::with_capacity(level.len().div_ceil(2));
+        for pair in level.chunks(2) {
+            match pair {
+                [l, r] => next.push(merkle_node(l, r)),
+                [single] => next.push(*single),
+                _ => {}
             }
         }
+        level = next;
     }
-
-    #[inline]
-    fn finish(state: [u64; 4]) -> Digest {
-        let mut out = [0u8; 32];
-        for (lane_idx, &lane) in state.iter().enumerate() {
-            let v = splitmix(lane ^ (lane_idx as u64).wrapping_mul(FNV_PRIME));
-            out[lane_idx * 8..lane_idx * 8 + 8].copy_from_slice(&v.to_be_bytes());
-        }
-        Digest(out)
-    }
+    level.first().copied().unwrap_or_else(|| sha512(b""))
 }
 
-/// A **cryptographic** chain hasher delegating entirely to the external
-/// `blake3` crate (unconditional dependency, `default-features = false`).
+/// Constant-time equality of two 64-byte digests.
+pub fn ct_eq64(a: &[u8; 64], b: &[u8; 64]) -> bool {
+    a.ct_eq(b).into()
+}
+
+fn select64(a: &[u8; 64], b: &[u8; 64], choice: Choice) -> [u8; 64] {
+    let mut out = [0u8; 64];
+    for ((o, x), y) in out.iter_mut().zip(a.iter()).zip(b.iter()) {
+        *o = u8::conditional_select(x, y, choice);
+    }
+    out
+}
+
+/// Verify a Merkle inclusion proof against `root`.
 ///
-/// Per the no-in-crate-crypto operator law, no part of the BLAKE3 algorithm is
-/// implemented here: [`ChainHasher::State`] is `blake3::Hasher`, and the three
-/// seam calls map 1:1 onto `blake3::Hasher::new` / `update` / `finalize`.
-/// Finalization takes the first 32 output bytes (the BLAKE3 default
-/// `OUT_LEN = 32`), which is exactly the plain `finalize()` hash.
-///
-/// Unlike [`Fnv256`], this hasher is collision-resistant, so chains folded
-/// through it are tamper-*evident* against adversaries, not just against
-/// accidental corruption.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Blake3Hasher;
-
-impl ChainHasher for Blake3Hasher {
-    /// The external BLAKE3 running state.
-    type State = blake3::Hasher;
-
-    #[inline]
-    fn init() -> Self::State {
-        blake3::Hasher::new()
+/// The proof binds `leaf_count`: the tree shape (odd node promotion) fixes the
+/// exact number of path elements for `index`, and `path.len()` must equal it.
+/// The walk runs a fixed [`MAX_DEPTH`] iterations with branchless hash
+/// selection; the final comparison is constant-time. Rejects `leaf_count == 0`,
+/// `leaf_count > 1024`, `index >= leaf_count` and `path.len() > 10`.
+pub fn verify_inclusion(
+    root: &[u8; 64],
+    leaf: &[u8; 64],
+    index: u64,
+    leaf_count: u64,
+    path: &[[u8; 64]],
+) -> bool {
+    if leaf_count == 0 || leaf_count > (1u64 << MAX_DEPTH) || index >= leaf_count {
+        return false;
     }
-
-    #[inline]
-    fn absorb(state: &mut Self::State, bytes: &[u8]) {
-        blake3::Hasher::update(state, bytes);
+    if path.len() > MAX_DEPTH {
+        return false;
     }
-
-    #[inline]
-    fn finish(state: Self::State) -> Digest {
-        Digest(*state.finalize().as_bytes())
+    let zero = [0u8; 64];
+    let mut cur = *leaf;
+    let mut idx = index;
+    let mut n = leaf_count;
+    let mut pos: usize = 0;
+    let mut ok = Choice::from(1u8);
+    for _ in 0..MAX_DEPTH {
+        let active = n > 1;
+        let promoted = (n & 1 == 1) && idx == n - 1;
+        let consume = active && !promoted;
+        let sib_opt = if consume { path.get(pos) } else { None };
+        if consume && sib_opt.is_none() {
+            ok &= Choice::from(0u8);
+        }
+        let sib = sib_opt.unwrap_or(&zero);
+        let right = Choice::from((idx & 1) as u8);
+        let l = select64(&cur, sib, right);
+        let r = select64(sib, &cur, right);
+        let hashed = merkle_node(&l, &r);
+        cur = select64(&cur, &hashed, Choice::from(consume as u8));
+        if consume {
+            pos = pos.saturating_add(1);
+        }
+        if active {
+            idx /= 2;
+            n = n.div_ceil(2);
+        }
     }
+    ok &= Choice::from((n == 1) as u8);
+    ok &= Choice::from((pos == path.len()) as u8);
+    ok &= bind_leaf_count(&cur, leaf_count).ct_eq(root);
+    ok.into()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::chain::compute_chain_hash;
-    use crate::Event;
 
-    fn event(seq: u64, id: &'static str, commitment: Digest) -> Event<'static> {
-        Event {
-            seq,
-            event_id: id,
-            event_type: "build",
-            commitment,
-        }
-    }
-
-    /// Known-answer vector: `blake3(b"abc")`, folded through the
-    /// `ChainHasher` interface with the **external** `blake3` implementation —
-    /// proves the seam admits a real cryptographic algorithm without any
-    /// in-crate crypto. Expected value is taken from the dependency itself
-    /// (`blake3::hash`), not hardcoded, so the vector stays honest if the
-    /// pinned `blake3` version ever changes.
-    #[test]
-    fn external_blake3_chain_hasher_kat_abc() {
-        let mut s = Blake3Hasher::init();
-        Blake3Hasher::absorb(&mut s, b"abc");
-        let d = Blake3Hasher::finish(s);
-        assert_eq!(d.as_bytes(), blake3::hash(b"abc").as_bytes());
-        // One-shot blake3 must equal the streamed seam path byte-for-byte.
-        let mut streamed = blake3::Hasher::new();
-        streamed.update(b"a");
-        streamed.update(b"bc");
-        assert_eq!(d.as_bytes(), streamed.finalize().as_bytes());
-        assert_ne!(d, Fnv256::finish(Fnv256::init()));
-    }
-
-    /// Hasher identity: folding the same bytes through [`Fnv256`] and
-    /// [`Blake3Hasher`] must produce different digests — the turbofish choice
-    /// is visible in the output.
-    #[test]
-    fn hasher_identity_fnv_vs_blake3_differ() {
-        let mut s = Blake3Hasher::init();
-        Blake3Hasher::absorb(&mut s, b"abc");
-        let b3 = Blake3Hasher::finish(s);
-
-        let mut f = Fnv256::init();
-        Fnv256::absorb(&mut f, b"abc");
-        let fnv = Fnv256::finish(f);
-
-        assert_ne!(b3, fnv);
-        assert_ne!(
-            compute_chain_hash::<Blake3Hasher>(&[]),
-            compute_chain_hash::<Fnv256>(&[]),
-        );
-    }
-
-    /// Two-event chain hash is deterministic: same events + same hasher =>
-    /// byte-identical head, on both hashers (in-crate reference + external).
-    #[test]
-    fn two_event_chain_hash_deterministic() {
-        let mk = || {
-            vec![
-                event(0, "evt-0", Digest([1u8; 32])),
-                event(1, "evt-1", Digest([2u8; 32])),
-            ]
-        };
-        let a = compute_chain_hash::<Blake3Hasher>(&mk());
-        let b = compute_chain_hash::<Blake3Hasher>(&mk());
-        let f = compute_chain_hash::<Fnv256>(&mk());
-        assert_eq!(a, b, "same events+hasher must reproduce the same head");
-        assert!(!a.is_zero(), "head must not be the unset sentinel");
-        assert_ne!(a, f, "hasher identity must be visible in the head");
-    }
-}
-
-/// Keyed domain separation over the hasher seam: derive a digest from an
-/// input bound to a fixed context string.
-///
-/// This is the KDF-flavored extension of [`ChainHasher`]. The default folds
-/// `context || input` through the implementing hasher's own three-call
-/// interface, so any [`ChainHasher`] gets a `derive` for free; a cryptographic
-/// hasher is expected to override it with its dependency's real keyed/derive
-/// mode (see [`Blake3Hasher`]).
-///
-/// **No cryptographic algorithm is implemented in this crate**: the BLAKE3
-/// override delegates entirely to the external `blake3` crate's
-/// `Hasher::new_derive_key` (keyed mode), and [`Fnv256`]'s inherited default
-/// is — like all of [`Fnv256`] — **non-cryptographic** and must not be used
-/// adversarially.
-pub trait ChainKdf {
-    /// Derive a [`Digest`] from `input` under `context`.
-    ///
-    /// Two different contexts applied to the same input must yield different
-    /// digests (domain separation is real, not cosmetic). The path is
-    /// allocation-free beyond what the underlying hasher itself uses.
-    fn derive(&self, input: &[u8], context: &str) -> Digest;
-
-    /// Extend the derivation into an arbitrary-length XOF stream.
-    ///
-    /// Fills `out` entirely and also returns the fixed 32-byte [`Digest`]
-    /// for the same (input, context). The XOF stream is prefix-consistent:
-    /// the first 32 bytes of any fill must equal [`ChainKdf::derive`] for
-    /// the same arguments.
-    ///
-    /// Implementations that cannot offer a real extendable stream pin their
-    /// typed standing here rather than silently emitting a wrong one.
-    fn derive_xof(&self, input: &[u8], context: &str, out: &mut [u8]) -> Digest;
-
-    /// Inherited default: fold `context || input` through this hasher's own
-    /// [`ChainHasher`] interface. Deterministic and diffusing, but carries
-    /// whatever (non-)cryptographic standing the hasher itself has.
-    fn derive_default(input: &[u8], context: &str) -> Digest
-    where
-        Self: ChainHasher,
-    {
-        let mut state = Self::init();
-        Self::absorb(&mut state, context.as_bytes());
-        Self::absorb(&mut state, input);
-        Self::finish(state)
-    }
-}
-
-impl ChainKdf for Blake3Hasher {
-    /// Delegates entirely to the external `blake3` crate: keyed
-    /// (`new_derive_key`) mode, then `finalize_xof().fill(out)`. No BLAKE3
-    /// rounds are implemented here, so `out` receives the real BLAKE3
-    /// extendable-output stream, prefix-consistent with
-    /// [`ChainKdf::derive`] by construction of the underlying dependency.
-    #[inline]
-    fn derive_xof(&self, input: &[u8], context: &str, out: &mut [u8]) -> Digest {
-        let mut hasher = blake3::Hasher::new_derive_key(context);
-        hasher.update(input);
-        hasher.finalize_xof().fill(out);
-        Digest(*hasher.finalize().as_bytes())
-    }
-    /// Delegates entirely to the external `blake3` crate's keyed
-    /// (`new_derive_key`) mode — no BLAKE3 rounds are implemented here.
-    /// Allocation on this path is whatever `blake3` itself performs; nothing
-    /// is allocated in this crate.
-    #[inline]
-    fn derive(&self, input: &[u8], context: &str) -> Digest {
-        let mut hasher = blake3::Hasher::new_derive_key(context);
-        hasher.update(input);
-        Digest(*hasher.finalize().as_bytes())
-    }
-}
-
-impl ChainKdf for Fnv256 {
-    /// **UNSUPPORTED(xof)**: FNV-1a is a plain iterated hash with no
-    /// extendable-output mode. Pinned behavior: `out` is left **untouched**
-    /// (zero bytes written — never a fake stream) and the plain
-    /// [`ChainKdf::derive`] digest is returned, so an unsupported standing
-    /// is detectable (`derive_xof(...) == derive(...)`) instead of silently
-    /// wrong. Non-cryptographic regardless: tests/demos only.
-    #[inline]
-    fn derive_xof(&self, input: &[u8], context: &str, _out: &mut [u8]) -> Digest {
-        self.derive(input, context)
-    }
-
-    /// [`Fnv256`] uses the inherited `context || input` fold; like everything
-    /// FNV-based here it is **non-cryptographic** (no collision resistance,
-    /// no keyed security) and is for tests/demos only.
-    #[inline]
-    fn derive(&self, input: &[u8], context: &str) -> Digest {
-        Self::derive_default(input, context)
-    }
-}
-
-#[cfg(test)]
-mod kdf_tests {
-    use super::*;
-
-    /// Context domain separation is real: same input, two different contexts
-    /// produce different digests on both hashers.
-    #[test]
-    fn kdf_different_contexts_differ_on_same_input() {
-        for ctx in ["a", "affidavit receipt chain v1", "x".repeat(64).as_str()] {
-            let b1 = Blake3Hasher.derive(b"payload", ctx);
-            let b2 = Blake3Hasher.derive(b"payload", "unrelated other context");
-            assert_ne!(b1, b2, "blake3 derive must separate contexts");
-
-            let f1 = Fnv256.derive(b"payload", ctx);
-            let f2 = Fnv256.derive(b"payload", "unrelated other context");
-            assert_ne!(f1, f2, "fnv derive_default must separate contexts");
-        }
-    }
-
-    /// Domain separation is not cosmetic: `derive(input, ctx)` must differ
-    /// from the plain chain-hash of `input` alone.
-    #[test]
-    fn kdf_derive_differs_from_plain_chain_hash() {
-        let plain = {
-            let mut s = Blake3Hasher::init();
-            Blake3Hasher::absorb(&mut s, b"payload");
-            Blake3Hasher::finish(s)
-        };
-        let derived = Blake3Hasher.derive(b"payload", "ctx");
-        assert_ne!(plain, derived, "blake3 keyed mode must domain-separate");
-
-        let fnv_plain = {
-            let mut s = Fnv256::init();
-            Fnv256::absorb(&mut s, b"payload");
-            Fnv256::finish(s)
-        };
-        assert_ne!(
-            fnv_plain,
-            Fnv256.derive(b"payload", "ctx"),
-            "fnv context-prefix fold must differ from the bare fold"
-        );
-    }
-
-    /// Determinism: identical (input, context) pairs reproduce byte-identical
-    /// digests on both hashers.
-    #[test]
-    fn kdf_deterministic_same_args_identical_digests() {
-        for _ in 0..2 {
-            assert_eq!(
-                Blake3Hasher.derive(b"determinism", "ctx-a"),
-                Blake3Hasher.derive(b"determinism", "ctx-a")
-            );
-            assert_eq!(
-                Fnv256.derive(b"determinism", "ctx-a"),
-                Fnv256.derive(b"determinism", "ctx-a")
-            );
-        }
-    }
-
-    /// Positive control (vacuity sweep): emptying the context string changes
-    /// the digest. If this ever fails, the context is not being absorbed and
-    /// the tests above are vacuous.
-    #[test]
-    fn kdf_vacuity_empty_context_changes_digest() {
-        assert_ne!(
-            Blake3Hasher.derive(b"payload", ""),
-            Blake3Hasher.derive(b"payload", "nonempty")
-        );
-        assert_ne!(
-            Fnv256.derive(b"payload", ""),
-            Fnv256.derive(b"payload", "nonempty")
-        );
-        // And the degenerate case: empty context is NOT the plain hash.
-        let plain = {
-            let mut s = Blake3Hasher::init();
-            Blake3Hasher::absorb(&mut s, b"payload");
-            Blake3Hasher::finish(s)
-        };
-        assert_ne!(Blake3Hasher.derive(b"payload", ""), plain);
-    }
-
-    /// Court 1 — prefix property: the first 32 bytes of a 64-byte XOF fill
-    /// are byte-identical to the 32-byte `derive` digest. A re-hash
-    /// "XOF" (hashing the stream again) drifts from this.
-    #[test]
-    fn xof_prefix_property_matches_derive_digest() {
-        let input = b"xof prefix court";
-        let ctx = "affidavit xof v1";
-        let expected = Blake3Hasher.derive(input, ctx);
-
+    fn unhex(s: &str) -> [u8; 64] {
+        let b = s.as_bytes();
         let mut out = [0u8; 64];
-        let head = Blake3Hasher.derive_xof(input, ctx, &mut out);
-        assert_eq!(head, expected, "returned digest must equal derive");
-        assert_eq!(&out[..32], &expected.0[..], "XOF[0..32] must equal derive");
-        assert_ne!(
-            &out[32..],
-            &expected.0[..],
-            "XOF[32..64] must be new stream bytes, not a repeat of the digest"
+        for (i, o) in out.iter_mut().enumerate() {
+            let hi = (b[2 * i] as char).to_digit(16).unwrap();
+            let lo = (b[2 * i + 1] as char).to_digit(16).unwrap();
+            *o = (hi * 16 + lo) as u8;
+        }
+        out
+    }
+
+    #[test]
+    fn sha512_empty_kat() {
+        let want = unhex(
+            "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce\
+             47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
         );
+        assert_eq!(sha512(b""), want);
     }
 
-    /// Court 2 — same position, same bytes: filling two different window
-    /// sizes yields identical bytes in the shared prefix, and the returned
-    /// digest is window-independent.
     #[test]
-    fn xof_same_position_same_fill_bytes() {
-        let input = b"position court";
-        let ctx = "affidavit xof v1";
-
-        let mut short = [0u8; 16];
-        let mut long = [0u8; 96];
-        let h1 = Blake3Hasher.derive_xof(input, ctx, &mut short);
-        let h2 = Blake3Hasher.derive_xof(input, ctx, &mut long);
-        assert_eq!(h1, h2);
-        assert_eq!(short[..], long[..16], "stream prefix must be stable");
-    }
-
-    /// Court 3 — determinism: two calls with identical arguments fill
-    /// byte-identical streams.
-    #[test]
-    fn xof_deterministic_two_calls() {
-        let mut a = [0u8; 64];
-        let mut b = [0u8; 64];
-        Blake3Hasher.derive_xof(b"det", "affidavit xof v1", &mut a);
-        Blake3Hasher.derive_xof(b"det", "affidavit xof v1", &mut b);
-        assert_eq!(a, b);
-    }
-
-    /// Court 4 — vacuity sweep: the empty context must change the XOF
-    /// stream; if it did not, the context would not be reaching the keyed
-    /// mode and every domain-separation claim above would be vacuous.
-    #[test]
-    fn xof_vacuity_empty_context_changes_stream() {
-        let mut with = [0u8; 64];
-        let mut without = [0u8; 64];
-        Blake3Hasher.derive_xof(b"payload", "affidavit xof v1", &mut with);
-        Blake3Hasher.derive_xof(b"payload", "", &mut without);
-        assert_ne!(with, without);
-    }
-
-    /// Typed UNSUPPORTED(xof) standing, pinned: Fnv256 writes nothing to
-    /// `out` and returns the plain `derive` digest, so the unsupported
-    /// standing is detectable rather than silently wrong.
-    #[test]
-    fn xof_fnv_unsupported_pins_untouched_out_and_plain_digest() {
-        let input = b"fnv";
-        let ctx = "affidavit xof v1";
-        let plain = Fnv256.derive(input, ctx);
-
-        let mut out = [7u8; 32];
-        let got = Fnv256.derive_xof(input, ctx, &mut out);
-        assert_eq!(got, plain, "must return the plain derive digest");
-        assert!(
-            out.iter().all(|&b| b == 7),
-            "out must be left untouched by the UNSUPPORTED(xof) impl"
+    fn sha512_abc_kat() {
+        let want = unhex(
+            "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a\
+             2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
         );
+        assert_eq!(sha512(b"abc"), want);
+    }
+
+    #[test]
+    fn domain_binds_lengths() {
+        let a = sha512_domain(b"d", &[b"ab", b"c"]);
+        let b = sha512_domain(b"d", &[b"a", b"bc"]);
+        assert_ne!(a, b);
+        let mut pre = Vec::new();
+        pre.extend_from_slice(&1u64.to_be_bytes());
+        pre.extend_from_slice(b"d");
+        pre.extend_from_slice(&2u64.to_be_bytes());
+        pre.extend_from_slice(b"ab");
+        pre.extend_from_slice(&1u64.to_be_bytes());
+        pre.extend_from_slice(b"c");
+        assert_eq!(a, sha512(&pre));
+    }
+
+    #[test]
+    fn leaf_node_prefixes() {
+        let mut pre = alloc::vec![0u8];
+        pre.extend_from_slice(b"x");
+        assert_eq!(merkle_leaf(b"x"), sha512(&pre));
+        let l = merkle_leaf(b"l");
+        let r = merkle_leaf(b"r");
+        let mut n = alloc::vec![1u8];
+        n.extend_from_slice(&l);
+        n.extend_from_slice(&r);
+        assert_eq!(merkle_node(&l, &r), sha512(&n));
+    }
+
+    #[test]
+    fn empty_root() {
+        assert_eq!(merkle_root(&[]), sha512(b""));
+    }
+
+    #[test]
+    fn single_leaf_root_is_leaf() {
+        let l = merkle_leaf(b"only");
+        assert_eq!(merkle_root(&[l]), bind_leaf_count(&l, 1));
+        assert!(verify_inclusion(&merkle_root(&[l]), &l, 0, 1, &[]));
+        assert!(!verify_inclusion(&merkle_root(&[l]), &l, 0, 2, &[]));
+    }
+
+    /// Build the authentication path by naive tree construction.
+    fn path_for(leaves: &[[u8; 64]], index: usize) -> Vec<[u8; 64]> {
+        let mut level = leaves.to_vec();
+        let mut idx = index;
+        let mut path = Vec::new();
+        while level.len() > 1 {
+            let sib = idx ^ 1;
+            if sib < level.len() {
+                path.push(level[sib]);
+            }
+            let mut next = Vec::new();
+            for c in level.chunks(2) {
+                if c.len() == 2 {
+                    next.push(merkle_node(&c[0], &c[1]));
+                } else {
+                    next.push(c[0]);
+                }
+            }
+            level = next;
+            idx /= 2;
+        }
+        path
+    }
+
+    #[test]
+    fn inclusion_all_sizes_and_indices() {
+        for n in 1usize..=17 {
+            let leaves: Vec<[u8; 64]> = (0..n).map(|i| merkle_leaf(&[i as u8])).collect();
+            let root = merkle_root(&leaves);
+            for i in 0..n {
+                let p = path_for(&leaves, i);
+                assert!(
+                    verify_inclusion(&root, &leaves[i], i as u64, n as u64, &p),
+                    "n={n} i={i}"
+                );
+                // wrong leaf_count binding
+                assert!(!verify_inclusion(
+                    &root,
+                    &leaves[i],
+                    i as u64,
+                    n as u64 + 1,
+                    &p
+                ));
+                // wrong index
+                let j = (i + 1) % n;
+                if j != i {
+                    assert!(!verify_inclusion(&root, &leaves[i], j as u64, n as u64, &p));
+                }
+                // tampered path
+                if let Some(first) = p.first() {
+                    let mut bad = p.clone();
+                    let mut t = *first;
+                    t[0] ^= 1;
+                    bad[0] = t;
+                    assert!(!verify_inclusion(
+                        &root, &leaves[i], i as u64, n as u64, &bad
+                    ));
+                    // truncated / extended paths
+                    assert!(!verify_inclusion(
+                        &root,
+                        &leaves[i],
+                        i as u64,
+                        n as u64,
+                        &p[1..]
+                    ));
+                }
+                let mut longer = p.clone();
+                longer.push([0u8; 64]);
+                assert!(!verify_inclusion(
+                    &root, &leaves[i], i as u64, n as u64, &longer
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn inclusion_bounds() {
+        let l = merkle_leaf(b"a");
+        assert!(!verify_inclusion(&l, &l, 0, 0, &[]));
+        assert!(!verify_inclusion(&l, &l, 1, 1, &[]));
+        assert!(!verify_inclusion(&l, &l, 0, 2000, &[]));
+        let long = [[0u8; 64]; 11];
+        assert!(!verify_inclusion(&l, &l, 0, 1024, &long));
+    }
+
+    #[test]
+    fn ct_eq64_behaviour() {
+        let a = sha512(b"a");
+        let mut b = a;
+        assert!(ct_eq64(&a, &b));
+        b[63] ^= 0x80;
+        assert!(!ct_eq64(&a, &b));
     }
 }

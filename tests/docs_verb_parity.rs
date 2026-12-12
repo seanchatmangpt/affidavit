@@ -197,7 +197,7 @@ fn docs_verb_parity_registry_is_100_verbs() {
     // a legitimate registry change, update this constant AND regenerate:
     assert_eq!(
         affidavit::registry::verb_count(),
-        107, // +aod {seal,verify,witness,rotate,fold}
+        113, // +aod {seal,verify,witness,rotate,fold} +6 (v26.12.8 PQC^2 verbs)
         "verb_count moved — update the pinned count here and run `{}`",
         REGEN_CMD
     );

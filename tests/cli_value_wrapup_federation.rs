@@ -70,34 +70,42 @@ fn admitted_source(dir: &Path) -> String {
     "source.json".to_string()
 }
 
-const ALIVE_OBSERVATION: &str = r#"{
-  "subject": {
-    "subject": "seanchatmangpt/affidavit",
-    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "candidate": "cccccccccccccccccccccccccccccccccccccccc"
-  },
-  "observation_commitment": "0000000000000000000000000000000000000000000000000000000000000000",
-  "standing": "ALIVE",
-  "execution": {
-    "command": "cargo test --all-targets",
-    "exit_code": 0,
-    "result_commitment": "1111111111111111111111111111111111111111111111111111111111111111"
-  },
-  "verification": {
-    "command": "cargo clippy --all-targets -- -D warnings",
-    "exit_code": 0,
-    "report_commitment": "2222222222222222222222222222222222222222222222222222222222222222"
-  },
-  "replay": {
-    "command": "cargo test --test cli_value_wrapup_federation",
-    "environment_commitment": "3333333333333333333333333333333333333333333333333333333333333333"
-  },
-  "previous_receipt": null
-}"#;
+/// A SHA-512 commitment (128 lowercase hex chars) filled with one nibble.
+fn digest(nibble: char) -> String {
+    nibble.to_string().repeat(128)
+}
+
+fn alive_observation() -> String {
+    serde_json::json!({
+        "subject": {
+            "subject": "seanchatmangpt/affidavit",
+            "base": "a".repeat(40),
+            "tree": "b".repeat(40),
+            "candidate": "c".repeat(40),
+        },
+        "observation_commitment": digest('0'),
+        "standing": "ALIVE",
+        "execution": {
+            "command": "cargo test --all-targets",
+            "exit_code": 0,
+            "result_commitment": digest('1'),
+        },
+        "verification": {
+            "command": "cargo clippy --all-targets -- -D warnings",
+            "exit_code": 0,
+            "report_commitment": digest('2'),
+        },
+        "replay": {
+            "command": "cargo test --test cli_value_wrapup_federation",
+            "environment_commitment": digest('3'),
+        },
+        "previous_receipt": null,
+    })
+    .to_string()
+}
 
 fn seal_standing(dir: &Path, source: &str, out: &str) -> (i32, String, String) {
-    let observation = write(dir, "standing-observation.json", ALIVE_OBSERVATION);
+    let observation = write(dir, "standing-observation.json", &alive_observation());
     run_in(
         dir,
         &[
@@ -124,7 +132,7 @@ fn errc_observation_json() -> String {
             "tree": "b".repeat(40),
             "candidate": "c".repeat(40),
         },
-        "observation_commitment": "5".repeat(64),
+        "observation_commitment": digest('5'),
         "claims": [{
             "id": "eliminate-unreachable-kernel",
             "target": "affi CLI surface over the federation kernel",
@@ -135,16 +143,16 @@ fn errc_observation_json() -> String {
                 "baseline": 4,
                 "candidate": 0,
             },
-            "evidence_commitment": "6".repeat(64),
+            "evidence_commitment": digest('6'),
         }],
         "preserved_invariants": [{
             "id": "certify-not-decide",
             "statement": "The CLI reaches the kernel's laws; it never adds one.",
-            "evidence_commitment": "7".repeat(64),
+            "evidence_commitment": digest('7'),
         }],
         "replay": {
             "command": "cargo test --test cli_value_wrapup_federation",
-            "environment_commitment": "8".repeat(64),
+            "environment_commitment": digest('8'),
         },
         "previous_receipt": null,
     })
@@ -174,7 +182,7 @@ fn witness_ledger() -> String {
         "verifier": "cargo test --test cli_value_wrapup_federation",
         "evidence_locator": "tests/cli_value_wrapup_federation.rs",
         "observed_result": "federation verbs reachable from the affi binary",
-        "evidence_commitment": "9".repeat(64),
+        "evidence_commitment": digest('9'),
         "exclusions": ["Does not establish operational utility."],
     }])
     .to_string()
@@ -251,7 +259,11 @@ fn standing_verify_rejects_a_tampered_receipt() {
 fn standing_certify_refuses_an_unbounded_scope() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(dir.path());
-    let observation = write(dir.path(), "standing-observation.json", ALIVE_OBSERVATION);
+    let observation = write(
+        dir.path(),
+        "standing-observation.json",
+        &alive_observation(),
+    );
     let (code, stdout, stderr) = run_in(
         dir.path(),
         &[
@@ -302,7 +314,7 @@ fn ecosystem_certify_federates_then_verifies() {
             "tree": "b".repeat(40),
             "candidate": "c".repeat(40),
         },
-        "observation_commitment": "4".repeat(64),
+        "observation_commitment": digest('4'),
         "requirements": [{ "role": "RUNTIME_EXECUTION", "minimum_alive": 1 }],
         "members": [{ "role": "RUNTIME_EXECUTION", "standing_receipt": member }],
         "previous_receipt": null,
@@ -368,7 +380,7 @@ fn ecosystem_verify_rejects_a_tampered_receipt() {
             "tree": "b".repeat(40),
             "candidate": "c".repeat(40),
         },
-        "observation_commitment": "4".repeat(64),
+        "observation_commitment": digest('4'),
         "requirements": [{ "role": "RUNTIME_EXECUTION", "minimum_alive": 1 }],
         "members": [{ "role": "RUNTIME_EXECUTION", "standing_receipt": member }],
         "previous_receipt": null,
@@ -427,7 +439,7 @@ fn ecosystem_certify_with_unmet_quorum_does_not_reach_alive() {
             "tree": "b".repeat(40),
             "candidate": "c".repeat(40),
         },
-        "observation_commitment": "4".repeat(64),
+        "observation_commitment": digest('4'),
         "requirements": [{ "role": "RUNTIME_EXECUTION", "minimum_alive": 2 }],
         "members": [{ "role": "RUNTIME_EXECUTION", "standing_receipt": member }],
         "previous_receipt": null,

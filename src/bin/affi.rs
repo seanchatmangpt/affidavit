@@ -1,7 +1,7 @@
 //! `affi` — The Provenance CLI
 //!
 //! A cryptographic provenance engine for high-assurance systems. Assembles, seals,
-//! and certifies append-only BLAKE3 chains of operation-events (receipts).
+//! and certifies append-only SHA-512 chains of operation-events (receipts).
 //!
 //! **Philosophy:** Certify, don't decide. The verifier checks a receipt against
 //! a format standard without deciding whether work is honest (Rice's theorem).

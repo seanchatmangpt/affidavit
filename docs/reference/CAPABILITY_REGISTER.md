@@ -3,6 +3,12 @@
 Coordinator-owned register. Next waves: dedupe against this file before dispatch.
 Standing: all UNKNOWN until falsifier runs on the exact subject.
 
+> **v26.12.8 supersession:** this register is a 2026-10 historical record. Under the
+> zero-BLAKE3 strict CNSA 2.0 policy every row naming the former hash dependency
+> (`blake3`, `blake3::Hash`, `Blake3Hasher`, keyed/XOF/mmap/zeroize seams) is
+> SUPERSEDED: digests are SHA-512 (`digest::sha512`, `sha512_domain`), and the
+> rows' seams no longer exist. Treat the dependency column as historical.
+
 Disposition (2026-10-17 reconciliation vs `git log`): **50 LANDED** (+1 merged: row 43 -> 31), **2 ADJUDICATION** (92, 96), **49 OPEN**. Delete-class: 1 UNSUPPORTED(dep) (clnrm-core ARX sponge), 2 OPEN. Lane hygiene: 4 LANDED + 2 previously DONE.
 
 ## Ranked queue (ERRC order; delete/reduce before generate)

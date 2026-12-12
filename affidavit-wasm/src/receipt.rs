@@ -1,6 +1,5 @@
-//! The `core/v1` receipt: canonical bytes, the rolling BLAKE3 chain, and the
-//! 7-stage certify pipeline — a faithful port of the root crate's
-//! `types::canonical_bytes`, `chain::recompute_chain` and `verifier::verify`.
+//! The `core/v1` receipt: canonical bytes, the rolling SHA-512 chain
+//! (`affidavit_core::digest`), and the 7-stage certify pipeline.
 //!
 //! Doctrine, preserved: this module *certifies* a receipt against the format
 //! standard. It never decides whether the recorded work was honest.
@@ -10,15 +9,11 @@ use serde::{Deserialize, Serialize};
 /// Format version this verifier certifies (root `chain::FORMAT_VERSION`).
 pub const FORMAT_VERSION: &str = "core/v1";
 
-/// Genesis seed. Derived from this crate's version, never typed, so a receipt
-/// only verifies under the exact release that assembled it (root bug B4). The
-/// root crate's release-identity tests hold this version equal to `affi`'s.
-/// Frozen at the deployed wasm generation (v26.9.28) so receipts stay
-/// verifiable across crate versions; bump deliberately with a migration note
-/// if the genesis law ever changes.
-pub const GENESIS_SEED: &str = "affidavit-v26.9.28-genesis";
+/// Genesis seed, frozen at the SHA-512 generation (v26.12.8); the prior
+/// generation's chains are not verifiable under this seed by design.
+pub const GENESIS_SEED: &str = "affidavit-v26.12.8-genesis";
 
-const HASH_HEX_LEN: usize = 64;
+const HASH_HEX_LEN: usize = 128;
 
 /// A qualified object reference (root `types::ObjectRef`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,7 +38,7 @@ pub struct OperationEvent {
     pub event_type: String,
     /// Objects this event relates to.
     pub objects: Vec<ObjectRef>,
-    /// BLAKE3 commitment (lowercase hex) to the payload bytes.
+    /// SHA-512 commitment (lowercase hex, 128 chars) to the payload bytes.
     pub payload_commitment: String,
 }
 
@@ -84,9 +79,20 @@ pub struct Verdict {
     pub reason: String,
 }
 
-/// BLAKE3 of `bytes` as lowercase hex.
-pub fn blake3_hex(bytes: &[u8]) -> String {
-    blake3::hash(bytes).to_hex().to_string()
+/// SHA-512 of `bytes` as lowercase hex (128 chars), via `affidavit_core::digest`.
+pub fn sha512_hex(bytes: &[u8]) -> String {
+    const D: &[u8; 16] = b"0123456789abcdef";
+    let digest = affidavit_core::digest::sha512(bytes);
+    let mut s = String::with_capacity(HASH_HEX_LEN);
+    for &x in &digest {
+        s.push(char::from(
+            D.get((x >> 4) as usize).copied().unwrap_or(b'0'),
+        ));
+        s.push(char::from(
+            D.get((x & 15) as usize).copied().unwrap_or(b'0'),
+        ));
+    }
+    s
 }
 
 /// Canonical bytes: compact JSON with every object's keys sorted (byte-wise).
@@ -101,22 +107,22 @@ fn fold_event(prev_hex: &str, event: &OperationEvent) -> Result<String, serde_js
     let mut buf = Vec::with_capacity(prev_hex.len() + event_bytes.len());
     buf.extend_from_slice(prev_hex.as_bytes());
     buf.extend_from_slice(&event_bytes);
-    Ok(blake3_hex(&buf))
+    Ok(sha512_hex(&buf))
 }
 
-/// Recompute the rolling chain hash: `h0 = blake3(GENESIS_SEED)`,
-/// `hn = blake3(h(n-1).hex || canonical_bytes(event_n))`.
+/// Recompute the rolling chain hash: `h0 = sha512(GENESIS_SEED)`,
+/// `hn = sha512(h(n-1).hex || canonical_bytes(event_n))`.
 pub fn recompute_chain(events: &[OperationEvent]) -> Result<String, serde_json::Error> {
-    let mut acc = blake3_hex(GENESIS_SEED.as_bytes());
+    let mut acc = sha512_hex(GENESIS_SEED.as_bytes());
     for event in events {
         acc = fold_event(&acc, event)?;
     }
     Ok(acc)
 }
 
-/// Content address of a receipt: `blake3(canonical_bytes(receipt))`.
+/// Content address of a receipt: `sha512(canonical_bytes(receipt))`.
 pub fn content_address(receipt: &Receipt) -> Result<String, serde_json::Error> {
-    Ok(blake3_hex(&canonical_bytes(receipt)?))
+    Ok(sha512_hex(&canonical_bytes(receipt)?))
 }
 
 /// Seal `events` into a receipt, recomputing `seq` from position is the
@@ -265,7 +271,7 @@ fn stage_verify_commitments(r: &Receipt) -> CheckOutcome {
     outcome(
         "verify_commitments",
         true,
-        "all commitments are well-formed BLAKE3 digests".to_string(),
+        "all commitments are well-formed SHA-512 digests".to_string(),
     )
 }
 
@@ -307,7 +313,7 @@ mod tests {
                 obj_type: "artifact".into(),
                 qualifier: None,
             }],
-            payload_commitment: blake3_hex(payload),
+            payload_commitment: sha512_hex(payload),
         }
     }
 
@@ -329,7 +335,7 @@ mod tests {
             text,
             format!(
                 "{{\"event_type\":\"t\",\"id\":\"a\",\"objects\":[{{\"id\":\"obj-a\",\"obj_type\":\"artifact\",\"qualifier\":null}}],\"payload_commitment\":\"{}\",\"seq\":3}}",
-                blake3_hex(b"x")
+                sha512_hex(b"x")
             )
         );
     }
@@ -345,15 +351,15 @@ mod tests {
     #[test]
     fn genesis_seed_is_frozen_not_version_derived() {
         assert_eq!(
-            GENESIS_SEED, "affidavit-v26.9.28-genesis",
-            "seed is frozen to the deployed wasm generation, independent of CARGO_PKG_VERSION"
+            GENESIS_SEED, "affidavit-v26.12.8-genesis",
+            "seed is frozen to the SHA-512 generation, independent of CARGO_PKG_VERSION"
         );
     }
 
     #[test]
     fn tampered_commitment_breaks_chain_integrity_only() {
         let mut r = two();
-        r.events[1].payload_commitment = blake3_hex(b"tampered");
+        r.events[1].payload_commitment = sha512_hex(b"tampered");
         let v = verify(&r);
         assert!(!v.accepted);
         assert!(v.reason.starts_with("chain_integrity: chain hash mismatch"));
@@ -389,7 +395,7 @@ mod tests {
     #[test]
     fn empty_chain_is_the_genesis_hash() {
         let r = seal(vec![]).unwrap();
-        assert_eq!(r.chain_hash, blake3_hex(GENESIS_SEED.as_bytes()));
+        assert_eq!(r.chain_hash, sha512_hex(GENESIS_SEED.as_bytes()));
         assert!(verify(&r).accepted);
     }
 }

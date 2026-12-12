@@ -1,11 +1,13 @@
-//! Shared envelope check — O(1) framing + BLAKE3 + seal commitment
+//! Shared envelope check — O(1) framing + SHA-512 Merkle root + seal commitment
 //! (AFFI-SPEC-26.11.19 §4.3). Zero heap allocation.
 
 use super::layout::{
-    blake3_of, verify_seal_commitment, AodHeader, AodShadow, BufferEntry, AOD_DIR_ENTRY_LEN,
-    AOD_HEADER_LEN, AOD_MIN_FILE_LEN, AOD_SHADOW_LEN,
+    checked_align64, page_digest_lo, payload_merkle_root, verify_seal_commitment, AodHeader,
+    AodShadow, BufferEntry, AOD_DIR_ENTRY_LEN, AOD_HEADER_LEN, AOD_MIN_FILE_LEN, AOD_SHADOW_LEN,
 };
 use super::refuse::AodRefusal;
+use crate::digest::ct_eq64;
+use subtle::ConstantTimeEq;
 
 /// Borrowed view of a file that passed the shared envelope check.
 #[derive(Clone, Copy, Debug)]
@@ -22,8 +24,8 @@ pub struct EnvelopeOk<'a> {
 
 /// Shared envelope check (live and witness).
 ///
-/// Checks alignment demand (length ≥ 416), magic, reserved, trailer offset,
-/// zero-padding of the directory pad region, BLAKE3(payload) == shadow digest,
+/// Checks alignment demand (length ≥ 480), magic, reserved, trailer offset,
+/// zero-padding of the directory pad region, SHA-512 Merkle root(payload) == shadow digest,
 /// and the domain-separated seal commitment.
 pub fn shared_envelope_check(raw: &[u8]) -> Result<EnvelopeOk<'_>, AodRefusal> {
     if raw.len() < AOD_MIN_FILE_LEN {
@@ -62,8 +64,9 @@ pub fn shared_envelope_check(raw: &[u8]) -> Result<EnvelopeOk<'_>, AodRefusal> {
         let dir_end = usize::try_from(dir_end_u64).map_err(|_| AodRefusal::BoundsOrSlack)?;
         let padded = usize::try_from(padded_u64).map_err(|_| AodRefusal::BoundsOrSlack)?;
         // Pad bytes must be zero.
-        if raw[dir_end..padded].iter().any(|&b| b != 0) {
-            return Err(AodRefusal::NonZeroPadding);
+        let pad = raw.get(dir_end..padded).ok_or(AodRefusal::BoundsOrSlack)?;
+        if pad.iter().any(|&b| b != 0) {
+            return Err(AodRefusal::NonzeroPadding);
         }
         (dir_end, padded)
     };
@@ -72,25 +75,25 @@ pub fn shared_envelope_check(raw: &[u8]) -> Result<EnvelopeOk<'_>, AodRefusal> {
         return Err(AodRefusal::BoundsOrSlack);
     }
 
-    let shadow_off = header.trailer_offset as usize;
-    let shadow = AodShadow::decode(&raw[shadow_off..])?;
+    let shadow_off =
+        usize::try_from(header.trailer_offset).map_err(|_| AodRefusal::BoundsOrSlack)?;
+    let shadow_bytes = raw.get(shadow_off..).ok_or(AodRefusal::BoundsOrSlack)?;
+    let shadow = AodShadow::decode(shadow_bytes)?;
 
-    let payload = &raw[..shadow_off];
-    let digest = blake3_of(payload);
-    if digest.0 != shadow.payload_digest {
+    let payload = raw.get(..shadow_off).ok_or(AodRefusal::BoundsOrSlack)?;
+    let digest = payload_merkle_root(payload);
+    if !ct_eq64(&digest, &shadow.payload_digest) {
         return Err(AodRefusal::DigestMismatch);
     }
     verify_seal_commitment(&shadow)?;
 
-    let entries = if header.buffer_count == 0 {
-        &raw[AOD_HEADER_LEN..AOD_HEADER_LEN]
-    } else {
-        &raw[AOD_HEADER_LEN..dir_end]
-    };
+    let entries = raw
+        .get(AOD_HEADER_LEN..dir_end)
+        .ok_or(AodRefusal::BoundsOrSlack)?;
     // Validate each directory entry is well-formed (offset % 64).
-    for i in 0..header.buffer_count as usize {
-        let start = i * AOD_DIR_ENTRY_LEN;
-        let _ = BufferEntry::decode(&entries[start..start + AOD_DIR_ENTRY_LEN])?;
+    #[allow(clippy::chunks_exact_to_as_chunks)] // as_chunks is newer than MSRV 1.88
+    for chunk in entries.chunks_exact(AOD_DIR_ENTRY_LEN) {
+        let _ = BufferEntry::decode(chunk)?;
     }
 
     Ok(EnvelopeOk {
@@ -99,6 +102,88 @@ pub fn shared_envelope_check(raw: &[u8]) -> Result<EnvelopeOk<'_>, AodRefusal> {
         raw,
         entries,
     })
+}
+
+/// Canonical layout validation shared by the live gate and rematerialization.
+///
+/// Walks the directory and requires: every entry offset equals the running
+/// 64-byte-aligned cursor (contiguous, no aliasing, nothing overlapping the
+/// header or directory), `page_digest_lo` matches, padding is zero, and the
+/// cursor lands exactly on the trailer. When `strides` is `Some`, the buffer
+/// count and each `byte_length == stride * row_count` are enforced too.
+/// All arithmetic is checked and every integer narrowing is `try_from`.
+pub fn validate_layout(ok: &EnvelopeOk<'_>, strides: Option<&[u64]>) -> Result<(), AodRefusal> {
+    let raw = ok.raw;
+    let buffer_count =
+        usize::try_from(ok.header.buffer_count).map_err(|_| AodRefusal::BoundsOrSlack)?;
+    if let Some(s) = strides {
+        if s.len() != buffer_count {
+            return Err(AodRefusal::BufferCountMismatch);
+        }
+    }
+    let trailer =
+        usize::try_from(ok.header.trailer_offset).map_err(|_| AodRefusal::BoundsOrSlack)?;
+    let mut cursor = if buffer_count == 0 {
+        AOD_HEADER_LEN
+    } else {
+        let dir_len = buffer_count
+            .checked_mul(AOD_DIR_ENTRY_LEN)
+            .ok_or(AodRefusal::BoundsOrSlack)?;
+        let dir_end = AOD_HEADER_LEN
+            .checked_add(dir_len)
+            .ok_or(AodRefusal::BoundsOrSlack)?;
+        checked_align64(dir_end).ok_or(AodRefusal::BoundsOrSlack)?
+    };
+
+    for i in 0..buffer_count {
+        let start = i
+            .checked_mul(AOD_DIR_ENTRY_LEN)
+            .ok_or(AodRefusal::BoundsOrSlack)?;
+        let entry_end = start
+            .checked_add(AOD_DIR_ENTRY_LEN)
+            .ok_or(AodRefusal::BoundsOrSlack)?;
+        let entry_bytes = ok
+            .entries
+            .get(start..entry_end)
+            .ok_or(AodRefusal::BoundsOrSlack)?;
+        let entry = BufferEntry::decode(entry_bytes)?;
+        let off = usize::try_from(entry.byte_offset).map_err(|_| AodRefusal::BoundsOrSlack)?;
+        if off != cursor {
+            return Err(AodRefusal::BoundsOrSlack);
+        }
+        if let Some(s) = strides {
+            let stride = s.get(i).ok_or(AodRefusal::BufferCountMismatch)?;
+            let expected = stride
+                .checked_mul(ok.header.row_count)
+                .ok_or(AodRefusal::FixedStrideViolation)?;
+            if entry.byte_length != expected {
+                return Err(AodRefusal::FixedStrideViolation);
+            }
+        }
+        let len = usize::try_from(entry.byte_length).map_err(|_| AodRefusal::BoundsOrSlack)?;
+        let end = off.checked_add(len).ok_or(AodRefusal::BoundsOrSlack)?;
+        if end > trailer {
+            return Err(AodRefusal::BoundsOrSlack);
+        }
+        let page = raw.get(off..end).ok_or(AodRefusal::BoundsOrSlack)?;
+        let got_lo = page_digest_lo(page);
+        if !bool::from(got_lo.as_slice().ct_eq(entry.page_digest_lo.as_slice())) {
+            return Err(AodRefusal::DigestMismatch);
+        }
+        let padded_end = checked_align64(end).ok_or(AodRefusal::BoundsOrSlack)?;
+        if padded_end > trailer {
+            return Err(AodRefusal::BoundsOrSlack);
+        }
+        let pad = raw.get(end..padded_end).ok_or(AodRefusal::BoundsOrSlack)?;
+        if pad.iter().fold(0u8, |a, &b| a | b) != 0 {
+            return Err(AodRefusal::NonzeroPadding);
+        }
+        cursor = padded_end;
+    }
+    if cursor != trailer {
+        return Err(AodRefusal::BoundsOrSlack);
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -112,16 +197,16 @@ mod tests {
             flags: 0,
             row_count: 0,
             buffer_count: 0,
-            ontology_hash: [0x11; 32],
+            ontology_hash: [0x11; 64],
             trailer_offset: AOD_HEADER_LEN as u64,
         };
         raw[..AOD_HEADER_LEN].copy_from_slice(&header.encode());
-        let payload_digest = blake3_of(&raw[..AOD_HEADER_LEN]);
+        let payload_digest = payload_merkle_root(&raw[..AOD_HEADER_LEN]);
         let mut shadow = AodShadow {
-            payload_digest: payload_digest.0,
+            payload_digest,
             lease_epoch: 1,
-            lease_nullifier: [0x22; 32],
-            folded_receipt: [0x33; 32],
+            lease_nullifier: [0x22; 64],
+            folded_receipt: [0x33; 64],
             pqc_seal: [0u8; super::super::layout::AOD_PQC_SEAL_LEN],
         };
         shadow.pqc_seal = compute_seal_commitment(
@@ -161,7 +246,7 @@ mod tests {
     #[test]
     fn digest_tamper_refuses_e50b() {
         let mut raw = minimal_unsigned_empty();
-        raw[24] ^= 0xFF; // flip ontology_hash byte inside payload
+        raw[70] ^= 0xFF; // flip ontology_hash byte inside payload
         let err = shared_envelope_check(&raw).unwrap_err();
         assert_eq!(err.machine_code(), 0xE50B);
     }

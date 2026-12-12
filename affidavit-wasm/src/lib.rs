@@ -1,7 +1,7 @@
 //! # affidavit-wasm
 //!
 //! affidavit's provenance layer as a WebAssembly module. A host (Elixir/Wasmex,
-//! Node, Python, a browser, an edge runtime) can verify, assemble and mine
+//! Node, Python, a browser, an edge runtime) can verify and assemble
 //! receipt chains without shelling out to `affi` — and gets **the same verdict
 //! `affi verify` gives**, because the chain construction, canonical JSON and
 //! seven-stage pipeline are a byte-for-byte port, held to real `affi` output by
@@ -10,8 +10,8 @@
 //! All behaviour lives in the safe, natively testable [`abi`] module. The only
 //! `unsafe` in this crate is the generated `ffi` module: the pointer handling needed to
 //! exchange buffers with the host through linear memory. Its `af_*` exports are
-//! `wasm32` only. `ffi` and [`abi_meta`] are rendered by `ggen sync` from
-//! `ontology/affi-wasm.ttl`; never edit them by hand.
+//! `wasm32` only. [`abi_meta`] is rendered by `ggen sync` from
+//! `ontology/affi-wasm.ttl`; never edit it by hand. Digests are SHA-512 (64 B).
 //!
 //! Protocol (integers are wasm `i32`/`i64`):
 //! 1. `af_alloc(len) -> ptr` — host reserves `len` bytes and writes a UTF-8 JSON
@@ -29,18 +29,35 @@
 
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
+#![allow(
+    deprecated,
+    clippy::chunks_exact_to_as_chunks,
+    clippy::manual_is_multiple_of
+)] // newer std APIs exceed MSRV 1.88
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::unwrap_in_result,
+        clippy::panic
+    )
+)]
 
 pub mod abi;
 #[rustfmt::skip] // generated; byte-identical to the ggen render
 pub mod abi_meta;
 mod advanced;
 pub mod crypto;
-mod external_evidence;
 pub mod pqc;
 pub mod receipt;
 pub mod signature;
 
-// Generated FFI shell (rust-wasi-wasmex-pack). Exports are wasm32-only; the helpers
-// and their tests also build natively.
-#[rustfmt::skip] // generated; byte-identical to the ggen render
-mod ffi;
+// Hand-written FFI shell: 64-byte-aligned `af_alloc`, JSON `af_call`, numeric `affi_op`
+// dispatcher (0x0500 JSON, 0x0503 ML-DSA-87 + LMS verify, 0x0505 `.aod` v2 SHA-512
+// commitment seal: unkeyed, integrity only, not a signature) and the CTRT v2 token producer
+// `affi_admit_and_seal` (a producer, not an admission court; the host supplies a nonzero GMAC
+// `iv_base` per instance). Exports are wasm32-only; the `*_raw` / `*_core` helpers and their
+// tests also build natively.
+pub mod ffi;

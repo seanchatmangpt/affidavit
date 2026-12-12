@@ -7,7 +7,8 @@
 //! (RFC 8785) canonical JSON line at the graph's store file. The record
 //! alone is not enough to re-verify a takeover — it carries key IDS, not the
 //! successor public keys — so each line is a format-stamped envelope
-//! `{format, record, successor_public_es256, successor_public_mldsa65}`:
+//! `{format, record, successor_public_es256, successor_public_mldsa65}`
+//! (the `mldsa65` field name is a frozen wire name; the key itself is ML-DSA-87):
 //! the successor's hybrid public material travels BESIDE the record it
 //! signed, and every load re-runs the rotation module's
 //! [`crate::crypto_trust_rotation::verify_rotation`] per record against that
@@ -82,7 +83,7 @@ pub struct RotationStoreEnvelope {
     pub record: RotationRecord,
     /// Successor ES256 SEC1 point (classical half of the hybrid key).
     pub successor_public_es256: Vec<u8>,
-    /// Successor raw ML-DSA-65 encoded public key (PQ half).
+    /// Successor raw ML-DSA-87 encoded public key (PQ half).
     pub successor_public_mldsa65: Vec<u8>,
 }
 
@@ -97,7 +98,7 @@ pub struct VerifiedRotation {
     pub record: RotationRecord,
     /// The successor ES256 SEC1 point the record verified under.
     pub successor_public_es256: Vec<u8>,
-    /// The successor ML-DSA-65 public key the record verified under.
+    /// The successor ML-DSA-87 public key the record verified under.
     pub successor_public_mldsa65: Vec<u8>,
 }
 
@@ -195,7 +196,7 @@ impl RotationStore {
         successor_public_mldsa65: &[u8],
     ) -> Result<u64, RotationStoreError> {
         let line = self.next_line_number()?;
-        match verify_rotation(record, successor_public_es256, successor_public_mldsa65) {
+        match verify_rotation(record, successor_public_mldsa65) {
             Ok(true) => {}
             Ok(false) => {
                 return Err(RotationStoreError::Verification {
@@ -249,11 +250,7 @@ impl RotationStore {
                     found: envelope.format,
                 });
             }
-            match verify_rotation(
-                &envelope.record,
-                &envelope.successor_public_es256,
-                &envelope.successor_public_mldsa65,
-            ) {
+            match verify_rotation(&envelope.record, &envelope.successor_public_mldsa65) {
                 Ok(true) => verified.push(VerifiedRotation {
                     line,
                     record: envelope.record,
@@ -343,9 +340,19 @@ mod tests {
     use crate::crypto_trust_canonical::DOMAIN_TAG as CANONICAL_DOMAIN_TAG;
     use crate::crypto_trust_es256::Es256SigningKey;
     use crate::crypto_trust_keys::KeyId;
-    use crate::crypto_trust_pqc::{ml_dsa65_from_seed, HybridSecret, ML_DSA_65_SIGNATURE_LEN};
-    use crate::crypto_trust_rotation::rotate_es256_to_hybrid;
+    use crate::crypto_trust_keys::{fingerprint_public_key, AlgorithmId, PublicKeyMaterial};
+    use crate::crypto_trust_pqc::{
+        ml_dsa87_from_seed, ML_DSA_87_SEED_LEN, ML_DSA_87_SIGNATURE_LEN,
+    };
+    use crate::crypto_trust_rotation::rotate_es256_to_mldsa87;
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    /// Successor material fixture: an ES256 key (carried beside the record
+    /// as the classical half) plus the ML-DSA-87 seed that signs the record.
+    struct HybridSecret {
+        es256: Es256SigningKey,
+        mldsa87_seed: [u8; ML_DSA_87_SEED_LEN],
+    }
 
     const OLD_SEED: [u8; 32] = [0x11u8; 32];
     const OLD_SEED_2: [u8; 32] = [0x22u8; 32];
@@ -372,38 +379,39 @@ mod tests {
         Es256SigningKey::from_seed(seed).expect("valid p256 scalar")
     }
 
-    fn hybrid_secret() -> crate::crypto_trust_pqc::HybridSecret {
-        crate::crypto_trust_pqc::HybridSecret {
+    fn hybrid_secret() -> HybridSecret {
+        HybridSecret {
             es256: Es256SigningKey::from_seed(&HYBRID_ES_SEED).expect("valid p256 scalar"),
-            mldsa65_seed: HYBRID_ML_SEED,
+            mldsa87_seed: HYBRID_ML_SEED,
         }
     }
 
-    fn successor_pks(secret: &crate::crypto_trust_pqc::HybridSecret) -> (Vec<u8>, Vec<u8>) {
+    fn successor_pks(secret: &HybridSecret) -> (Vec<u8>, Vec<u8>) {
         (
             secret.es256.public_key_sec1(),
-            ml_dsa65_from_seed(&secret.mldsa65_seed).public,
+            ml_dsa87_from_seed(&secret.mldsa87_seed).public.clone(),
         )
     }
 
     /// One honest ceremony: `old_seed`'s CLASSICAL key rotates to THE hybrid
     /// successor at `at`.
     fn ceremony(old_seed: &[u8; 32], at: u64) -> RotationRecord {
-        rotate_es256_to_hybrid(&old_key(old_seed), &hybrid_secret(), at).expect("admitted rotation")
+        ceremony_under(&hybrid_secret(), old_seed, at)
     }
 
-    /// A SECOND, distinct hybrid successor (own ES256 + ML-DSA-65 seeds) so
+    /// A SECOND, distinct hybrid successor (own ES256 + ML-DSA-87 seeds) so
     /// tests can exercise successor-identity refusals honestly.
     fn other_hybrid_secret() -> HybridSecret {
         HybridSecret {
             es256: Es256SigningKey::from_seed(&OTHER_HYBRID_ES_SEED).expect("valid p256 scalar"),
-            mldsa65_seed: OTHER_HYBRID_ML_SEED,
+            mldsa87_seed: OTHER_HYBRID_ML_SEED,
         }
     }
 
     /// One honest ceremony under the GIVEN successor secret.
     fn ceremony_under(secret: &HybridSecret, old_seed: &[u8; 32], at: u64) -> RotationRecord {
-        rotate_es256_to_hybrid(&old_key(old_seed), secret, at).expect("admitted rotation")
+        rotate_es256_to_mldsa87(&old_key(old_seed), &secret.mldsa87_seed, at)
+            .expect("admitted rotation")
     }
 
     fn store_in(dir: &Path) -> RotationStore {
@@ -453,7 +461,7 @@ mod tests {
         assert_eq!(got.successor_public_es256, es_pk);
         assert_eq!(got.successor_public_mldsa65, ml_pk);
         // The loaded record still re-verifies under its carried material.
-        assert!(verify_rotation(&got.record, &es_pk, &ml_pk).expect("re-verify"));
+        assert!(verify_rotation(&got.record, &ml_pk).expect("re-verify"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -488,7 +496,7 @@ mod tests {
         let wrong_es = Es256SigningKey::from_seed(&OTHER_HYBRID_ES_SEED)
             .expect("valid p256 scalar")
             .public_key_sec1();
-        let wrong_ml = ml_dsa65_from_seed(&OTHER_HYBRID_ML_SEED).public;
+        let wrong_ml = ml_dsa87_from_seed(&OTHER_HYBRID_ML_SEED).public.clone();
         let err = store
             .append(&honest, &wrong_es, &wrong_ml)
             .expect_err("record under foreign successor material must be refused");
@@ -501,7 +509,7 @@ mod tests {
         let mut truncated = ceremony(&OLD_SEED, AT);
         truncated
             .successor_signature
-            .truncate(ML_DSA_65_SIGNATURE_LEN - 1);
+            .truncate(ML_DSA_87_SIGNATURE_LEN - 1);
         let err = store
             .append(&truncated, &es_pk, &ml_pk)
             .expect_err("undecodable signature must be refused");
@@ -762,7 +770,7 @@ mod tests {
         // a constant).
         std::fs::write(&path, &intact).expect("restore store");
         rewrite_line(&path, 1, |value| {
-            value["record"]["to_profile"] = serde_json::json!("PQC");
+            value["record"]["to_profile"] = serde_json::json!("HYBRID");
         });
         let err = store.load().expect_err("tampered line 1 must refuse");
         assert!(
@@ -790,19 +798,19 @@ mod tests {
             .append(&ceremony_under(&second, &OLD_SEED_2, AT + 1), &es2, &ml2)
             .expect("second append");
 
-        // Replace line 2's successor ES256 material with line 1's: the
-        // stored record's key id no longer matches its carried keys, so the
+        // Replace line 2's successor ML-DSA-87 material with line 1's: the
+        // stored record's key id no longer matches its carried key, so the
         // identity digest refuses — the store detects a key-swap attack
         // without any signature work.
-        let first_es: Vec<u8> = {
+        let first_ml: Vec<u8> = {
             let text = file_text(&path);
             let line: serde_json::Value =
                 serde_json::from_str(text.lines().next().expect("line 1")).expect("parse");
-            serde_json::from_value(line["successor_public_es256"].clone()).expect("es bytes")
+            serde_json::from_value(line["successor_public_mldsa65"].clone()).expect("ml bytes")
         };
         rewrite_line(&path, 2, |value| {
-            value["successor_public_es256"] =
-                serde_json::Value::Array(first_es.iter().map(|&b| serde_json::json!(b)).collect());
+            value["successor_public_mldsa65"] =
+                serde_json::Value::Array(first_ml.iter().map(|&b| serde_json::json!(b)).collect());
         });
         let err = store.load().expect_err("swapped material must refuse");
         assert!(
@@ -929,13 +937,18 @@ mod tests {
         store
             .append(&ceremony(&OLD_SEED, AT), &es_pk, &ml_pk)
             .expect("append");
-        // Same total length (the fixed-length hybrid split still succeeds),
-        // broken DER structure in the classical half: the provider refuses.
+        // A carried successor key of the wrong length whose fingerprint the
+        // record's new_key_id names: identity and signature shape pass, the
+        // provider refuses the malformed public key.
+        let short_pk: Vec<u8> = vec![1u8, 2, 3];
+        let short_kid = crate::crypto_trust_keys::KeyId::from_fingerprint(&fingerprint_public_key(
+            AlgorithmId::MlDsa87,
+            &PublicKeyMaterial::MlDsa87(short_pk.clone()),
+        ))
+        .to_string();
         rewrite_line(&path, 1, |value| {
-            let sig = value["record"]["successor_signature"][0]
-                .as_u64()
-                .expect("byte");
-            value["record"]["successor_signature"][0] = serde_json::json!(sig ^ 0xFF);
+            value["successor_public_mldsa65"] = serde_json::json!(short_pk);
+            value["record"]["new_key_id"] = serde_json::json!(short_kid);
         });
         let err = store.load().expect_err("broken DER must be refused");
         assert!(
@@ -982,9 +995,9 @@ mod tests {
             crate::crypto_trust_rotation::ROTATION_DOMAIN_TAG
         );
         // The successor identity the store indexes by IS the trust-plane
-        // key id format (afk1_ + 16 hex chars).
-        let kid = KeyId::from_fingerprint(&crate::crypto_trust_keys::KeyFingerprint([7u8; 32]));
-        assert_eq!(kid.to_string().len(), 21);
+        // key id format (afk1_ + 128 hex chars).
+        let kid = KeyId::from_fingerprint(&crate::crypto_trust_keys::KeyFingerprint([7u8; 64]));
+        assert_eq!(kid.to_string().len(), 5 + 128);
         assert!(kid.to_string().starts_with("afk1_"));
     }
 }

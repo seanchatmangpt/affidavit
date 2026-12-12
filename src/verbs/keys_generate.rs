@@ -13,7 +13,7 @@
 
 use clap_noun_verb::Result;
 use clap_noun_verb_macros::verb;
-/// Generate a real ES256 signing key and append its public record to the key store (the secret never touches disk)
+/// Generate a key (ml-dsa-87, ml-kem-1024) and emit its public record; the secret seed is written only to --secret-out (0600, exclusive create) or supplied via --seed-hex, never printed
 #[rustfmt::skip]
 #[verb("generate", "keys")]
 pub fn keys_generate(
@@ -22,10 +22,14 @@ pub fn keys_generate(
     #[arg(index = 2)]
     custodian: String,
     out: Option<String>,
+    secret_out: Option<String>,
+    seed_hex: Option<String>,
 ) -> Result<()> {
     crate::handlers::keys_generate(
         algorithm,
         custodian,
         out,
+        secret_out,
+        seed_hex,
     )
 }

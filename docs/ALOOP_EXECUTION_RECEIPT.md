@@ -40,7 +40,7 @@ Mapping onto R v2 (`~/.zcode/dfcm/receipt.schema.json`):
   top level stays open on purpose; the dfcm **validator** refuses un-namespaced
   extension keys with `R_missing_identity` (typed, in the gate, not the schema);
 * `identity.subject_sha` keeps git-commit semantics and is verified by
-  `git cat-file` against `identity.repo`. Non-commit subjects (sha256/blake3 pack
+  `git cat-file` against `identity.repo`. Non-commit subjects (sha256/sha512 pack
   digests) route through the explicit `identity.subject_digest` field and never
   through `subject_sha`. A repo that cannot be locally verified is REFUSED
   (fail-closed), never silently passed.

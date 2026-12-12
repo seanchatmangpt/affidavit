@@ -1,151 +1,73 @@
-//! SMT-backed authority fence: `PREPARE` → `FENCE` → `DO` with cryptographic
-//! revocation checks (RFC-SA2A-004 §10/§11/§27 composition).
+//! Merkle-backed authority fence: `PREPARE` -> `FENCE` -> `DO` with cryptographic
+//! revocation checks (RFC-SA2A-004 section 10/11/27 composition).
 //!
-//! The fence commits revocations into a sparse Merkle tree. Immediately
-//! before `DO`, the effector requires a witness against the **current**
-//! revocation-set root:
+//! The fence commits revocations into a sorted set whose SHA-512 Merkle root
+//! (`affidavit_core::digest::merkle_root`, bound to the leaf count) is the live
+//! revocation-set root. Immediately before `DO`, the effector requires a
+//! witness against the **current** root:
 //!
-//! - a revocation refuses via inclusion: the authority id provably maps to
-//!   a tombstone under the live root;
-//! - an admissible authority proves **absence** on its own path: no entry
-//!   routes to its id at the live root — a sub-millisecond, local,
-//!   zero-trust check with no broker round-trip.
+//! - a revocation refuses via inclusion: the authority id provably maps to a
+//!   tombstone leaf under the live root;
+//! - an admissible authority proves **absence**: its two sorted neighbours
+//!   (predecessor and successor) are proven adjacent leaves under the live
+//!   root, so no leaf can exist between them - a local, zero-trust check with
+//!   no broker round-trip.
 //!
 //! A witness produced at an older root fails the `DO` gate: staleness is
 //! cryptographic, not timestamp-heuristic.
 //!
+//! The revocation set is bounded at [`MAX_REVOCATIONS`] entries (the core
+//! Merkle verifier accepts at most 1024 leaves).
+//!
 //! ## Doctrine: Certify, Don't Decide
 //!
 //! The fence certifies "this id is not in the committed revocation set at
-//! this root". It does not decide whether the underlying grant was lawful —
+//! this root". It does not decide whether the underlying grant was lawful -
 //! that admission happened upstream and is receipted separately.
 
-use crate::smt::{
-    common_prefix_len, verify_absence, verify_inclusion, AbsenceWitness, InclusionProof, StateKey,
-    StateRoot, StateTree, StateValue,
-};
-use bitvec::prelude::{BitSlice, Msb0};
-use bitvec::view::BitView;
+use std::collections::BTreeSet;
+
+use affidavit_core::digest::{merkle_leaf, merkle_node, merkle_root, verify_inclusion};
 use thiserror::Error;
 
-// --- Fast-path actuation gate ------------------------------------------------
-// Cost-ordered composition of the cheap screens ahead of any expensive
-// cryptography: cuckoo replay screen O(1) → HLC monotonicity O(1) → SMT
-// revocation absence O(log 256). Heavy witnesses (threshold signatures, ZK
-// range proofs) are verified only AFTER the fast path admits — and the
-// permit is re-confirmed against the live root at actuation time.
-#[cfg(all(feature = "hlc", feature = "replay-filter"))]
-pub mod fast_path {
-    use super::{gate_do, AuthorityFence, DoWitness, FenceError, StateRoot};
-    use crate::hlc::{HlcClock, HlcError, HlcTimestamp};
-    use crate::replay_filter::ReplayFilter;
-
-    /// The claim an effector presents at the fast-path gate.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct ConsequenceClaim {
-        /// Replay-screen key (nonce): first sight admits, any resubmission
-        /// refuses. Note: the id is burned at screen time even if a later
-        /// stage refuses — a refused claim can never be replayed.
-        pub consequence_id: [u8; 32],
-        /// The authority whose revocation status the fence checks.
-        pub authority_id: [u8; 32],
-        /// The upstream causal stamp to absorb into the local clock.
-        pub received: HlcTimestamp,
-    }
-
-    /// Fast-path refusals, named in the order they can fire.
-    #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-    pub enum FastPathRefusal {
-        /// The cuckoo screen has already seen this consequence id.
-        #[error("replay refused: consequence id already witnessed")]
-        Replay,
-        /// The received stamp violates causality or the skew bound.
-        #[error("temporal order refused: {0}")]
-        ClockSkew(#[from] HlcError),
-        /// The authority id is in the revocation set at the live root.
-        #[error("authority revoked at live root")]
-        Revoked,
-        /// A fence-internal refusal (stale, unknown, or tree failure).
-        #[error("fence refused: {0}")]
-        Fence(#[from] FenceError),
-    }
-
-    /// Everything the caller needs to actuate after heavy checks: the
-    /// revocation permit cut at gate time, the causal stamp the gate
-    /// issued, and the root the permit was cut against.
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct AdmittedProof {
-        /// The revocation-set permit (inclusion or absence witness).
-        pub permit: DoWitness,
-        /// The stamp the gate issued after absorbing the claim's stamp.
-        pub admitted_at: HlcTimestamp,
-        /// The revocation-set root at gate time. Re-check against the live
-        /// root before actuation: [`AdmittedProof::confirm`].
-        pub gate_root: Option<StateRoot>,
-    }
-
-    impl AdmittedProof {
-        /// Re-confirm the permit against the fence's **live** root.
-        ///
-        /// Call this after any expensive work (signature aggregation, ZK
-        /// verification) and immediately before `DO`: if the root advanced
-        /// between gate and actuation, the refusal is typed, not silent.
-        ///
-        /// # Errors
-        ///
-        /// See [`gate_do`].
-        pub fn confirm(&self, fence: &AuthorityFence) -> Result<(), FenceError> {
-            gate_do(&self.permit, fence.root())
-        }
-    }
-
-    /// The fast-path actuation gate: screens in strict cost order, then
-    /// issues a permit for post-crypto confirmation.
-    ///
-    /// 1. **Cuckoo replay screen** — O(1), sub-microsecond: catches replays
-    ///    before anything else runs.
-    /// 2. **HLC monotonicity** — O(1) integer compare: catches temporal
-    ///    drift and causality violations.
-    /// 3. **SMT revocation absence** — O(log 256) hash path: catches
-    ///    revoked leases without any broker round-trip.
-    ///
-    /// Heavy cryptography (FROST aggregation, ZK range proofs) belongs
-    /// AFTER this gate, followed by [`AdmittedProof::confirm`].
-    ///
-    /// # Errors
-    ///
-    /// Typed refusals in [`FastPathRefusal`]; never panics.
-    pub fn verify_fast_path(
-        fence: &mut AuthorityFence,
-        replay: &mut ReplayFilter,
-        clock: &mut HlcClock,
-        claim: &ConsequenceClaim,
-    ) -> Result<AdmittedProof, FastPathRefusal> {
-        // Stage 1 (cheapest): replay screen. Commit-on-claim.
-        if !replay
-            .witness(&claim.consequence_id)
-            .map_err(|e| FenceError::Tree(e.to_string()))?
-        {
-            return Err(FastPathRefusal::Replay);
-        }
-        // Stage 2: causal order. Absorbing refuses future-skewed stamps.
-        let admitted_at = clock.receive(claim.received)?;
-        // Stage 3: revocation absence at the live root.
-        let permit = match fence.prepare_do_permit(&claim.authority_id) {
-            Ok(witness) => witness,
-            Err(FenceError::Revoked) => return Err(FastPathRefusal::Revoked),
-            Err(e) => return Err(FastPathRefusal::Fence(e)),
-        };
-        Ok(AdmittedProof {
-            permit,
-            admitted_at,
-            gate_root: fence.root(),
-        })
-    }
-}
+/// A 32-byte authority identifier.
+pub type StateKey = [u8; 32];
+/// A 32-byte committed value.
+pub type StateValue = [u8; 32];
+/// A 64-byte SHA-512 Merkle root over the revocation set.
+pub type StateRoot = [u8; 64];
 
 /// Marker value committed under a revoked authority id.
 pub const REVOCATION_TOMBSTONE: StateValue = [0xFF; 32];
+
+/// Maximum number of simultaneously revoked ids (core verifier bound: 2^10).
+pub const MAX_REVOCATIONS: usize = 1024;
+
+/// Merkle inclusion proof of a tombstone leaf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InclusionProof {
+    /// The revoked key the leaf commits.
+    pub key: StateKey,
+    /// Leaf index in sorted order.
+    pub index: u64,
+    /// Number of leaves in the tree the proof was cut from.
+    pub leaf_count: u64,
+    /// Sibling hashes, leaf to root.
+    pub path: Vec<[u8; 64]>,
+}
+
+/// Proof that no leaf exists for `queried_key`: the sorted neighbours are
+/// adjacent leaves under the root. Both neighbours `None` is the structural
+/// empty-fence permit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AbsenceWitness {
+    /// The id proven absent.
+    pub queried_key: StateKey,
+    /// Greatest committed key below `queried_key`, if any.
+    pub predecessor: Option<InclusionProof>,
+    /// Least committed key above `queried_key`, if any.
+    pub successor: Option<InclusionProof>,
+}
 
 /// Errors and refusals produced by the authority fence.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -168,9 +90,9 @@ pub enum FenceError {
 }
 
 /// The revocation-set fence.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct AuthorityFence {
-    tree: StateTree,
+    revoked: BTreeSet<StateKey>,
 }
 
 /// Witness produced at `PREPARE`/`FENCE` time, checked again at `DO`.
@@ -188,6 +110,53 @@ pub enum DoWitness {
     Admitted(AbsenceWitness),
 }
 
+fn leaf_bytes(key: &StateKey) -> [u8; 64] {
+    let mut buf = [0u8; 64];
+    for (dst, src) in buf
+        .iter_mut()
+        .zip(key.iter().chain(REVOCATION_TOMBSTONE.iter()))
+    {
+        *dst = *src;
+    }
+    merkle_leaf(&buf)
+}
+
+/// Sibling path for `index`, mirroring the core tree shape (odd trailing node
+/// promoted unchanged).
+fn build_path(leaves: &[[u8; 64]], index: usize) -> Option<Vec<[u8; 64]>> {
+    let mut level: Vec<[u8; 64]> = leaves.to_vec();
+    let mut idx = index;
+    let mut path = Vec::new();
+    while level.len() > 1 {
+        let n = level.len();
+        let promoted = n % 2 == 1 && idx == n - 1;
+        if !promoted {
+            path.push(*level.get(idx ^ 1)?);
+        }
+        let mut next = Vec::with_capacity(n.div_ceil(2));
+        for pair in level.chunks(2) {
+            match pair {
+                [l, r] => next.push(merkle_node(l, r)),
+                [single] => next.push(*single),
+                _ => {}
+            }
+        }
+        level = next;
+        idx /= 2;
+    }
+    Some(path)
+}
+
+fn verify_proof(root: &StateRoot, proof: &InclusionProof) -> bool {
+    verify_inclusion(
+        root,
+        &leaf_bytes(&proof.key),
+        proof.index,
+        proof.leaf_count,
+        &proof.path,
+    )
+}
+
 impl AuthorityFence {
     /// An empty fence: nothing revoked.
     #[must_use]
@@ -195,84 +164,153 @@ impl AuthorityFence {
         Self::default()
     }
 
-    /// The live revocation-set root. `None` when nothing has ever been
-    /// revoked.
+    fn leaves(&self) -> Vec<[u8; 64]> {
+        self.revoked.iter().map(leaf_bytes).collect()
+    }
+
+    /// The live revocation-set root. `None` when nothing is revoked.
     #[must_use]
     pub fn root(&self) -> Option<StateRoot> {
-        self.tree.root()
+        if self.revoked.is_empty() {
+            None
+        } else {
+            Some(merkle_root(&self.leaves()))
+        }
+    }
+
+    fn prove_at(&self, leaves: &[[u8; 64]], index: usize) -> Result<InclusionProof, FenceError> {
+        let key = *self
+            .revoked
+            .iter()
+            .nth(index)
+            .ok_or_else(|| FenceError::Tree("leaf index out of range".to_string()))?;
+        let path = build_path(leaves, index)
+            .ok_or_else(|| FenceError::Tree("merkle path construction failed".to_string()))?;
+        Ok(InclusionProof {
+            key,
+            index: index as u64,
+            leaf_count: leaves.len() as u64,
+            path,
+        })
     }
 
     /// Revoke an authority id: commit the tombstone under the live root.
     ///
     /// # Errors
     ///
-    /// Returns [`FenceError::AlreadyRevoked`] if the id is already in the
-    /// revocation set.
+    /// [`FenceError::AlreadyRevoked`] if the id is already in the set;
+    /// [`FenceError::Tree`] if the set is at [`MAX_REVOCATIONS`].
     pub fn revoke(&mut self, id: &StateKey) -> Result<StateRoot, FenceError> {
-        if matches!(self.tree.get(id), Ok(Some(_))) {
+        if self.revoked.contains(id) {
             return Err(FenceError::AlreadyRevoked(hex_id(id)));
         }
-        self.tree
-            .insert(id, &REVOCATION_TOMBSTONE)
-            .map_err(|e| FenceError::Tree(e.to_string()))
+        if self.revoked.len() >= MAX_REVOCATIONS {
+            return Err(FenceError::Tree("revocation set full".to_string()));
+        }
+        self.revoked.insert(*id);
+        self.root()
+            .ok_or_else(|| FenceError::Tree("root unavailable after insert".to_string()))
     }
 
     /// Lift a revocation (lease renewal): remove the tombstone.
     ///
     /// # Errors
     ///
-    /// Returns [`FenceError::NotRevoked`] if no tombstone is committed.
+    /// [`FenceError::NotRevoked`] if no tombstone is committed.
     pub fn unrevoke(&mut self, id: &StateKey) -> Result<Option<StateRoot>, FenceError> {
-        if !matches!(self.tree.get(id), Ok(Some(_))) {
+        if !self.revoked.remove(id) {
             return Err(FenceError::NotRevoked(hex_id(id)));
         }
-        self.tree
-            .remove(id)
-            .map_err(|e| FenceError::Tree(e.to_string()))
+        Ok(self.root())
     }
 
     /// Produce a revocation-inclusion witness for an auditor.
     ///
     /// # Errors
     ///
-    /// Returns [`FenceError::NotRevoked`] if the id has no tombstone.
+    /// [`FenceError::NotRevoked`] if the id has no tombstone.
     pub fn prove_revoked(&mut self, id: &StateKey) -> Result<DoWitness, FenceError> {
-        let proof = self
-            .tree
-            .prove_inclusion(id)
-            .map_err(|_| FenceError::NotRevoked(hex_id(id)))?;
+        let index = self
+            .revoked
+            .iter()
+            .position(|k| k == id)
+            .ok_or_else(|| FenceError::NotRevoked(hex_id(id)))?;
+        let leaves = self.leaves();
+        let proof = self.prove_at(&leaves, index)?;
         Ok(DoWitness::Revoked { id: *id, proof })
     }
 
-    /// Produce the `DO` permit: an absence witness for the id under the
-    /// live root.
+    /// Produce the `DO` permit: an absence witness for the id under the live
+    /// root.
     ///
     /// # Errors
     ///
-    /// Returns [`FenceError::Revoked`] if the id *is* revoked (the caller
-    /// asked for a permit for a revoked id), or [`FenceError::Tree`] on
-    /// internal failures. An empty fence yields an unconditional permit.
+    /// [`FenceError::Revoked`] if the id *is* revoked, or
+    /// [`FenceError::Tree`] on internal failures. An empty fence yields an
+    /// unconditional structural permit.
     pub fn prepare_do_permit(&mut self, id: &StateKey) -> Result<DoWitness, FenceError> {
-        if self.tree.is_empty() {
+        if self.revoked.is_empty() {
             return Ok(DoWitness::Admitted(AbsenceWitness {
                 queried_key: *id,
-                neighbor_key: *id,
-                neighbor_proof: InclusionProof {
-                    key: *id,
-                    steps: Vec::new(),
-                },
-                claimed_prefix_bits: 0,
+                predecessor: None,
+                successor: None,
             }));
         }
-        if matches!(self.tree.get(id), Ok(Some(_))) {
+        if self.revoked.contains(id) {
             return Err(FenceError::Revoked);
         }
-        let witness = self
-            .tree
-            .prove_absence(id)
-            .map_err(|e| FenceError::Tree(e.to_string()))?;
-        Ok(DoWitness::Admitted(witness))
+        let leaves = self.leaves();
+        // Number of committed keys strictly below `id` = successor index.
+        let below = self.revoked.range(..*id).count();
+        let predecessor = match below.checked_sub(1) {
+            Some(i) => Some(self.prove_at(&leaves, i)?),
+            None => None,
+        };
+        let successor = if below < self.revoked.len() {
+            Some(self.prove_at(&leaves, below)?)
+        } else {
+            None
+        };
+        Ok(DoWitness::Admitted(AbsenceWitness {
+            queried_key: *id,
+            predecessor,
+            successor,
+        }))
     }
+}
+
+fn verify_absence(root: &StateRoot, absence: &AbsenceWitness) -> bool {
+    let q = &absence.queried_key;
+    let leaf_count = match (&absence.predecessor, &absence.successor) {
+        (None, None) => return false,
+        (Some(p), None) => p.leaf_count,
+        (None, Some(s)) => s.leaf_count,
+        (Some(p), Some(s)) => {
+            if p.leaf_count != s.leaf_count || s.index != p.index.saturating_add(1) {
+                return false;
+            }
+            p.leaf_count
+        }
+    };
+    if let Some(p) = &absence.predecessor {
+        if !(p.key < *q) || !verify_proof(root, p) {
+            return false;
+        }
+    } else if let Some(s) = &absence.successor {
+        if s.index != 0 {
+            return false;
+        }
+    }
+    if let Some(s) = &absence.successor {
+        if !(s.key > *q) || !verify_proof(root, s) {
+            return false;
+        }
+    } else if let Some(p) = &absence.predecessor {
+        if p.index.saturating_add(1) != leaf_count {
+            return false;
+        }
+    }
+    true
 }
 
 /// The `DO` gate: admit the effector only if the witness holds under the
@@ -280,18 +318,14 @@ impl AuthorityFence {
 ///
 /// # Errors
 ///
-/// - [`FenceError::WitnessStaleOrInvalid`] for witnesses that fail under
-///   the live root (stale, tampered, or from a different fence).
+/// - [`FenceError::WitnessStaleOrInvalid`] for witnesses that fail under the
+///   live root (stale, tampered, or from a different fence).
 /// - [`FenceError::Revoked`] for a valid revocation-inclusion witness
 ///   presented at the gate (the effector must not run).
 pub fn gate_do(witness: &DoWitness, live_root: Option<StateRoot>) -> Result<(), FenceError> {
-    // An empty structural permit is valid only against an empty fence: a
-    // fence that has revoked anything has a Some root and the structural
-    // shortcut must not pass through it.
+    // The structural empty-fence permit is valid only against an empty fence.
     let is_structural_permit = matches!(witness, DoWitness::Admitted(absence)
-        if absence.claimed_prefix_bits == 0
-            && absence.queried_key == absence.neighbor_key
-            && absence.neighbor_proof.steps.is_empty());
+        if absence.predecessor.is_none() && absence.successor.is_none());
     if is_structural_permit {
         if live_root.is_none() {
             return Ok(());
@@ -301,33 +335,21 @@ pub fn gate_do(witness: &DoWitness, live_root: Option<StateRoot>) -> Result<(), 
 
     let root = live_root.ok_or(FenceError::WitnessStaleOrInvalid)?;
     match witness {
-        DoWitness::Revoked { proof, .. } => {
-            if verify_inclusion(&root, &REVOCATION_TOMBSTONE, proof) {
+        DoWitness::Revoked { id, proof } => {
+            if proof.key == *id && verify_proof(&root, proof) {
                 Err(FenceError::Revoked)
             } else {
                 Err(FenceError::WitnessStaleOrInvalid)
             }
         }
         DoWitness::Admitted(absence) => {
-            // The verifier needs the neighbor's committed value to check
-            // the inclusion half; recompute it from the tombstone law: the
-            // only value ever committed is the tombstone.
-            if verify_absence(&root, &REVOCATION_TOMBSTONE, absence) {
+            if verify_absence(&root, absence) {
                 Ok(())
             } else {
                 Err(FenceError::WitnessStaleOrInvalid)
             }
         }
     }
-}
-
-/// Bit-level check used by tests and auditors: does the queried key route
-/// into the neighbor's sibling slot at `depth`?
-#[must_use]
-pub fn routes_to_sibling_slot(queried: &StateKey, neighbor: &StateKey, depth: usize) -> bool {
-    let q: &BitSlice<u8, Msb0> = queried.view_bits::<Msb0>();
-    let n: &BitSlice<u8, Msb0> = neighbor.view_bits::<Msb0>();
-    common_prefix_len(q, n) == depth && q.get(depth) != n.get(depth)
 }
 
 fn hex_id(id: &StateKey) -> String {
@@ -357,8 +379,6 @@ mod tests {
         let mut fence = AuthorityFence::new();
         fence.revoke(&id(1)).expect("revoke");
         assert_eq!(fence.prepare_do_permit(&id(1)), Err(FenceError::Revoked));
-        // The auditor's inclusion witness also refuses at the gate — with
-        // the revocation verdict.
         let witness = fence.prove_revoked(&id(1)).expect("revocation witness");
         assert_eq!(gate_do(&witness, fence.root()), Err(FenceError::Revoked));
     }
@@ -368,7 +388,6 @@ mod tests {
         let mut fence = AuthorityFence::new();
         fence.revoke(&id(0x80)).expect("revoke");
         let witness = fence.prepare_do_permit(&id(0x40)).expect("permit");
-        // The root advances after the witness was cut.
         fence.revoke(&id(0x01)).expect("revoke again");
         assert_eq!(
             gate_do(&witness, fence.root()),
@@ -404,8 +423,6 @@ mod tests {
         let mut fence = AuthorityFence::new();
         let witness = fence.prepare_do_permit(&id(4)).expect("permit");
         gate_do(&witness, fence.root()).expect("admitted");
-        // A fabricated "empty fence" witness must not pass against a
-        // non-empty fence.
         let mut other = AuthorityFence::new();
         other.revoke(&id(0x80)).expect("revoke");
         assert_eq!(
@@ -415,137 +432,51 @@ mod tests {
     }
 
     #[test]
-    fn routing_law_holds_on_real_witnesses() {
-        let mut fence = AuthorityFence::new();
-        fence.revoke(&id(0b1000_0000)).expect("revoke");
-        let witness = fence.prepare_do_permit(&id(0b0111_1111)).expect("permit");
-        if let DoWitness::Admitted(absence) = &witness {
-            assert!(routes_to_sibling_slot(
-                &absence.queried_key,
-                &absence.neighbor_key,
-                absence.claimed_prefix_bits
-            ));
-        } else {
-            panic!("expected absence witness");
+    fn absence_holds_for_every_position_in_odd_and_even_sets() {
+        for count in 1u8..=9 {
+            let mut fence = AuthorityFence::new();
+            for i in 0..count {
+                fence.revoke(&id(10 + 2 * i)).expect("revoke");
+            }
+            // below, between, and above every committed key
+            for probe in 0u8..40 {
+                if probe >= 10 && probe < 10 + 2 * count && probe % 2 == 0 {
+                    continue;
+                }
+                let w = fence.prepare_do_permit(&id(probe)).expect("permit");
+                gate_do(&w, fence.root()).expect("absence verifies");
+            }
         }
-        gate_do(&witness, fence.root()).expect("admitted");
-    }
-}
-
-#[cfg(all(test, feature = "hlc", feature = "replay-filter"))]
-mod fast_path_tests {
-    use super::fast_path::{verify_fast_path, ConsequenceClaim, FastPathRefusal};
-    use super::AuthorityFence;
-    use crate::hlc::{timestamp, HlcClock};
-    use crate::replay_filter::ReplayFilter;
-
-    fn id(seed: u8) -> [u8; 32] {
-        let mut k = [0u8; 32];
-        k[0] = seed;
-        k
     }
 
     #[test]
-    fn honest_claim_admits_with_permit_and_stamp() {
+    fn forged_gap_witness_is_refused() {
         let mut fence = AuthorityFence::new();
-        let mut replay = ReplayFilter::new(1_000);
-        let mut clock = HlcClock::with_skew_bound(1_000);
-        let upstream = clock.send();
-        let claim = ConsequenceClaim {
-            consequence_id: id(1),
-            authority_id: id(2),
-            received: upstream,
+        for s in [10u8, 20, 30, 40] {
+            fence.revoke(&id(s)).expect("revoke");
+        }
+        // Claim 30 is absent by presenting non-adjacent neighbours 20 and 40.
+        let honest = fence.prepare_do_permit(&id(25)).expect("permit");
+        let (Some(pred), Some(succ)) = (
+            match &honest {
+                DoWitness::Admitted(a) => a.predecessor.clone(),
+                DoWitness::Revoked { .. } => None,
+            },
+            fence.prove_revoked(&id(40)).ok().and_then(|w| match w {
+                DoWitness::Revoked { proof, .. } => Some(proof),
+                DoWitness::Admitted(_) => None,
+            }),
+        ) else {
+            panic!("fixture witnesses present");
         };
-        let proof =
-            verify_fast_path(&mut fence, &mut replay, &mut clock, &claim).expect("admitted");
-        assert_eq!(proof.gate_root, fence.root());
-        proof.confirm(&fence).expect("confirm at live root");
-    }
-
-    #[test]
-    fn replayed_claim_refused_at_the_screen() {
-        let mut fence = AuthorityFence::new();
-        let mut replay = ReplayFilter::new(1_000);
-        let mut clock = HlcClock::with_skew_bound(1_000);
-        let stamp = clock.send();
-        let claim = ConsequenceClaim {
-            consequence_id: id(9),
-            authority_id: id(2),
-            received: stamp,
-        };
-        verify_fast_path(&mut fence, &mut replay, &mut clock, &claim).expect("first admits");
+        let forged = DoWitness::Admitted(AbsenceWitness {
+            queried_key: id(30),
+            predecessor: Some(pred),
+            successor: Some(succ),
+        });
         assert_eq!(
-            verify_fast_path(&mut fence, &mut replay, &mut clock, &claim),
-            Err(FastPathRefusal::Replay),
-            "second sight is the replay refusal"
-        );
-    }
-
-    #[test]
-    fn revoked_authority_refused_before_heavy_work() {
-        let mut fence = AuthorityFence::new();
-        fence.revoke(&id(3)).expect("revoke");
-        let mut replay = ReplayFilter::new(1_000);
-        let mut clock = HlcClock::with_skew_bound(1_000);
-        let stamp = clock.send();
-        let claim = ConsequenceClaim {
-            consequence_id: id(4),
-            authority_id: id(3),
-            received: stamp,
-        };
-        assert_eq!(
-            verify_fast_path(&mut fence, &mut replay, &mut clock, &claim),
-            Err(FastPathRefusal::Revoked)
-        );
-    }
-
-    #[test]
-    fn root_advance_between_gate_and_actuation_refuses_confirm() {
-        let mut fence = AuthorityFence::new();
-        fence
-            .revoke(&id(0x80))
-            .expect("seed revocation so root is Some");
-        let mut replay = ReplayFilter::new(1_000);
-        let mut clock = HlcClock::with_skew_bound(1_000);
-        let stamp = clock.send();
-        let claim = ConsequenceClaim {
-            consequence_id: id(5),
-            authority_id: id(6),
-            received: stamp,
-        };
-        let proof = verify_fast_path(&mut fence, &mut replay, &mut clock, &claim)
-            .expect("admitted at gate");
-        // Root advances after the gate cut the permit.
-        fence.revoke(&id(0x40)).expect("advance root");
-        assert_eq!(
-            proof.confirm(&fence),
-            Err(super::FenceError::WitnessStaleOrInvalid),
-            "stale permit refuses at actuation"
-        );
-    }
-
-    #[test]
-    fn skew_bound_refuses_far_future_stamps() {
-        let mut fence = AuthorityFence::new();
-        let mut replay = ReplayFilter::new(1_000);
-        let mut clock = HlcClock::with_skew_bound(1_000);
-        let far_future = timestamp(u64::MAX / 2, 0);
-        let claim = ConsequenceClaim {
-            consequence_id: id(7),
-            authority_id: id(8),
-            received: far_future,
-        };
-        assert!(matches!(
-            verify_fast_path(&mut fence, &mut replay, &mut clock, &claim),
-            Err(FastPathRefusal::ClockSkew(
-                crate::hlc::HlcError::ClockSkewExceeded { .. }
-            ))
-        ));
-        // The claim's consequence id was burned at the screen even though a
-        // later stage refused — a refused claim can never be replayed.
-        assert!(
-            !replay.witness(&id(7)).expect("capacity"),
-            "id must already be recorded"
+            gate_do(&forged, fence.root()),
+            Err(FenceError::WitnessStaleOrInvalid)
         );
     }
 }

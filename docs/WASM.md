@@ -4,7 +4,7 @@
 module (**718736 B** pinned — provenance ABI only). Hosts (Elixir/Wasmex, Node,
 Python, edge runtimes) verify, assemble and mine receipt chains **without
 shelling out to `affi`** and get the verdict `affi verify` gives — same canonical
-JSON, same rolling BLAKE3 chain, same seven stages, same wording. The design
+JSON, same rolling SHA-512 chain, same seven stages, same wording. The design
 mirrors graphlaw's `graphlaw-wasm`: a tiny `unsafe` FFI shell over a safe,
 natively testable JSON ABI.
 
@@ -127,7 +127,7 @@ The mapping is identity only; a matching pin grants no authority.
 | Op | Request | Response (besides `ok`, `op`) |
 |---|---|---|
 | `capabilities` | `{}` | `module` (`affidavit-wasm`), `version`, `abi_version`, `format_version` (`core/v1`), `genesis_seed`, `hash`, `ops`, `limits` (`max_request_bytes`, `max_json_depth`), `error_codes` |
-| `commit` | `{payload}` or `{payload_hex}` | `commitment` (BLAKE3 hex), `bytes` |
+| `commit` | `{payload}` or `{payload_hex}` | `commitment` (SHA-512 hex, 128 chars), `bytes` |
 | `assemble` | `{events:[{event_type, payload\|payload_hex\|payload_commitment, id?, objects?}]}` | `receipt`, `content_address`, `chain_hash` |
 | `verify` | `{receipt}` | `accepted`, `profile`, `outcomes[6]` (`stage`,`passed`,`detail`), `reason`, `content_address` |
 | `mine` | `{receipts:[…]}` | `activities`, `edges`, `start`, `end`, `activity_frequency`, `variants`, `distinct_variants`, `footprint`, `trace_count`, `event_count`, `all_accepted`, `rejected_receipts` |
@@ -135,13 +135,13 @@ The mapping is identity only; a matching pin grants no authority.
 | `certify_authzen_evidence` | `{request, decision, policy_decision_point, expected_policy_decision_point, expected_principal, expected_effect_digest}` | `certified`, `standard`, `policy_allows`, `principal`, `action`, `authority` (`NONE`), `consequence` (`EVIDENCE_ONLY`), `evidence_digest`, `evidence` |
 | `certify_spiffe_evidence` | `{spiffe_id, expected_spiffe_id, expected_trust_domain, bundle_digest, verified, svid_type, allow_jwt?}` | `certified`, `spiffe_id`, `trust_domain`, `path`, `svid_type`, `authority` (`NONE`), `consequence` (`EVIDENCE_ONLY`), `evidence_digest`, `evidence` (x509 only unless `allow_jwt`) |
 | `conform` | `{model:[receipts], trace: receipt}` | `verdict`, `fitness`, `legal_moves`, `total_moves`, `start_ok`, `end_ok`, `first_violation`, `trace_accepted`, `model_all_accepted` |
-| `jcs_canonicalize` | `{json}` | `canonical_json` (RFC 8785), `commitment` (BLAKE3 of the canonical bytes) |
+| `jcs_canonicalize` | `{json}` | `canonical_json` (RFC 8785), `commitment` (SHA-512 of the canonical bytes) |
 | `smt_absence_verify` | `{root_hex, queried_key_hex, neighbor_key_hex, neighbor_value_hex, claimed_prefix_bits, proof_steps}` | `admitted` |
 | `range_proof_verify` | `{commitment_hex, proof_hex, bits, label}` | `admitted` (bulletproofs: Pedersen commitment carries a value in `[0, 2^bits)` under `label`) |
-| `derive_subject_digest` | `{domain_tag, subject\|subject_hex}` | `digest_hex`, `pre_image_hex` (domain-separated BLAKE3; the exact hashed bytes, for audit) |
+| `derive_subject_digest` | `{domain_tag, subject\|subject_hex}` | `digest_hex`, `pre_image_hex` (domain-separated SHA-512; the exact hashed bytes, for audit) |
 | `verify_signature` | `{alg, public_key_hex, signature_hex, signing_input\|signing_input_hex}` | `valid`, `refusal` (ES256/ES256K/Ed25519) |
 | `pqc_assemble` | `{events, ml_dsa_sig_hex, ml_dsa_pk_hex, pqc_profile}` | `receipt`, `content_address`, `chain_hash`, `pqc` (profile-gated seal; signed message is the compact JSON of `events`) |
-| `pqc_verify` | `{msg\|msg_hex, sig_hex, pk_hex, slh_dsa_sig_hex?, slh_dsa_pk_hex?, profile?, ctx\|ctx_hex?}` | `profile`, `algorithm`, `accepted`, `refusal` (verdict JSON, never an error; `pqc(dual)` judges ML-DSA-65 first, then SLH-DSA; optional `ctx`/`ctx_hex` is the FIPS 204 context for the ML-DSA-65 half — empty default) |
+| `pqc_verify` | `{msg\|msg_hex, sig_hex, pk_hex, slh_dsa_sig_hex?, slh_dsa_pk_hex?, profile?, ctx\|ctx_hex?}` | `profile`, `algorithm`, `accepted`, `refusal` (verdict JSON, never an error; the signature suite is ML-DSA-87, FIPS 204 / CNSA 2.0, pk 2592 B, sig 4627 B; SLH-DSA is a reserved id only; optional `ctx`/`ctx_hex` is the FIPS 204 context for the ML-DSA-87 signature — empty default) |
 
 Notes:
 
@@ -228,7 +228,7 @@ edits the web files.
   genesis seed working as designed, not a bug.
 - **Signature verification, not signing.** The ABI verifies signatures —
   classical curves (ES256/ES256K/Ed25519 via `p256`/`k256`/`ed25519-dalek`)
-  and PQC (ML-DSA-65 and SLH-DSA-SHA2-128s via `affidavit-core`'s
+  and PQC (ML-DSA-87 via `affidavit-core`'s
   external-crate adapters, through `verify_signature`/`pqc_verify`/
   `pqc_assemble`) — but the boundary stays asymmetric: signing and
   key-generation live outside the ABI. This wasm build depends on more than

@@ -4,7 +4,7 @@
 #
 # GENERATED FILE — DO NOT EDIT.
 # Generator: python3 scripts/generate_completions.py
-# Source: src/registry.rs — Registry verbs: 107, Registry nouns: 14
+# Source: src/registry.rs — Registry verbs: 113, Registry nouns: 19
 # Regenerate after every registry change; tests/completions_drift.rs enforces it.
 #
 # Install: add `source /path/to/completions/affi.nu` to your config.nu.
@@ -13,17 +13,22 @@ def "nu-complete affi nouns" [] {
     [
         {value: "affi", description: "1 verbs"}
         {value: "aod", description: "5 verbs"}
+        {value: "artifact", description: "2 verbs"}
+        {value: "c2", description: "2 verbs"}
         {value: "certificate", description: "1 verbs"}
-        {value: "dossier", description: "4 verbs"}
+        {value: "dod", description: "2 verbs"}
+        {value: "dossier", description: "2 verbs"}
         {value: "ecosystem", description: "2 verbs"}
         {value: "envelope", description: "4 verbs"}
         {value: "errc", description: "4 verbs"}
         {value: "evidence", description: "4 verbs"}
         {value: "guide", description: "1 verbs"}
         {value: "keys", description: "5 verbs"}
+        {value: "lease", description: "2 verbs"}
         {value: "legal-hold", description: "1 verbs"}
-        {value: "receipt", description: "72 verbs"}
+        {value: "receipt", description: "71 verbs"}
         {value: "restitution", description: "1 verbs"}
+        {value: "serve", description: "1 verbs"}
         {value: "standing", description: "2 verbs"}
     ]
 }
@@ -41,14 +46,24 @@ def "nu-complete affi verbs" [context: string] {
             {value: "verify", description: "Live Gate: match CompiledOntology, burn monoatomic lease nullifier, exit 0 or 0xE5xx"}
             {value: "witness", description: "Historical Witness on expired/rotated fossils: envelope-only, zero Region 3 mapping"}
         ]
+        "artifact" => [
+            {value: "sign", description: "Sign an artifact with ML-DSA-87 (CNSA 2.0) over a SHA-512 domain-separated digest"}
+            {value: "verify", description: "Verify an ML-DSA-87 artifact signature against a public key"}
+        ]
+        "c2" => [
+            {value: "approve-ref", description: "Emit a C2 approval reference bound to a CTRT v2 receipt (HC2 WebAuthn + ML-DSA-87)"}
+            {value: "verify-v2", description: "Verify a C2 v2 approval reference against its CTRT v2 receipt"}
+        ]
         "certificate" => [
             {value: "fre-902", description: "Generates self-authenticating electronic records affidavit under FRE 902(14)"}
         ]
+        "dod" => [
+            {value: "seal", description: "Seal a definition-of-done bundle into a SHA-512 Merkle commitment with ML-DSA-87 signature"}
+            {value: "verify", description: "Verify a sealed definition-of-done bundle: Merkle commitment and signature"}
+        ]
         "dossier" => [
             {value: "emit", description: "[crypto-trust] Emit a signed NATO STANAG 4107 JSON dossier from 20 court receipts (N01..N20.json)"}
-            {value: "inspect", description: "[crypto-trust] Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-65 signature"}
-            {value: "seal", description: "[ctdd] Seal a directory of 352-byte court records into a signed sealed-dossier wire file"}
-            {value: "verify", description: "[ctdd] Verify a sealed-dossier wire file against the local ML-DSA-65 key store"}
+            {value: "inspect", description: "[crypto-trust] Inspect an AFFI-DOSSIER-v2 dossier: recompute the Merkle root, optionally verify the ML-DSA-87 signature"}
         ]
         "ecosystem" => [
             {value: "certify", description: "Federate sealed member standing receipts into one quorum-scored receipt"}
@@ -82,6 +97,10 @@ def "nu-complete affi verbs" [context: string] {
             {value: "revoke", description: "[crypto-trust] Revoke a registered key: append a tamper-evident revocation entry to the checksummed sidecar beside the key store"}
             {value: "rotate", description: "[crypto-trust] Rotate a registered ES256 key to a freshly generated ES256 successor: the successor signs the rotation record and its public record joins the store"}
         ]
+        "lease" => [
+            {value: "issue", description: "Issue a PHI lease v2 (192-byte, epoch-bound, nullifier-burned on use)"}
+            {value: "verify", description: "Verify a PHI lease v2 and burn its nullifier; refuses spent or expired leases"}
+        ]
         "legal-hold" => [
             {value: "status", description: "Audits local OCEL and CTRT event chains to certify FRCP 37(e) evidentiary hold integrity"}
         ]
@@ -95,7 +114,6 @@ def "nu-complete affi verbs" [context: string] {
             {value: "bus-factor", description: "Compute the bus factor for each object in the chain based on contributor events"}
             {value: "catalog", description: "Index a directory of receipts into a local catalog for fast search and lookup"}
             {value: "causality-chain", description: "Build a causality chain graph linking events by causal relationships"}
-            {value: "chain-verify", description: "[ctdd] Replay the BLAKE3 receipt chain across all court records in a directory"}
             {value: "conformance", description: "Check a receipt against custom conformance rules or a named profile"}
             {value: "coverage-analysis", description: "Measure what fraction of defined event types appear in the receipt"}
             {value: "dependency-matrix", description: "Build an object-to-object dependency matrix from co-occurrence in receipt events"}
@@ -111,6 +129,7 @@ def "nu-complete affi verbs" [context: string] {
             {value: "emit-from-monitoring", description: "Ingest events from monitoring/observability systems (Datadog, Prometheus, PagerDuty)"}
             {value: "emit-from-sbom", description: "Ingest SBOM document events (CycloneDX or SPDX) into the receipt chain"}
             {value: "emit-from-security", description: "Ingest security scan events (Snyk, Trivy, Dependabot, SARIF) into the receipt chain"}
+            {value: "erase", description: "Produce an AFFI-ERASE-v1 erasure record for a receipt payload and verify it"}
             {value: "explain-incident", description: "Generate a structured incident explanation from events surrounding a failure"}
             {value: "find-blast-radius", description: "Find all receipt events transitively affected by a given failing event"}
             {value: "fix", description: "Apply a safe structural repair: quarantine a tampered receipt or finalize a working one. Use --dry-run to preview."}
@@ -130,7 +149,7 @@ def "nu-complete affi verbs" [context: string] {
             {value: "predict", description: "Forecast future chain state or failure probability based on historical receipt patterns"}
             {value: "profile", description: "Profile the performance of verify and assemble operations on a receipt"}
             {value: "proof-carrying", description: "Mint a seal/v2 subject from grounded OCEL DFG fitness/precision (admit_flat → digest)"}
-            {value: "proof-carrying-verify", description: "Verify an ML-DSA-65 seal/v2 over a proof-carrying conformance subject"}
+            {value: "proof-carrying-verify", description: "Verify an ML-DSA-87 seal/v2 over a proof-carrying conformance subject"}
             {value: "query", description: "Query receipt events using a filter expression (event_type, object, seq range)"}
             {value: "receipt-throughput", description: "Measure how many receipts per second the local store can verify under load"}
             {value: "replay", description: "Re-execute chain from stored events, optionally applying custom handlers"}
@@ -150,7 +169,6 @@ def "nu-complete affi verbs" [context: string] {
             {value: "tech-debt", description: "Identify stale or low-quality events that signal accumulated technical debt"}
             {value: "timeline", description: "Render a temporal timeline of events ordered by sequence number"}
             {value: "trend-analysis", description: "Compute rolling trends over event frequency, latency, and error rates across receipts"}
-            {value: "validate", description: "[ctdd] Validate one 352-byte CTRT court receipt record (file or stdin)"}
             {value: "variance", description: "Measure variance in event timing and payload size across a collection of receipts"}
             {value: "verify", description: "Run the 7-stage certify pipeline against a receipt (exit 0=ACCEPT, 2=REJECT)"}
             {value: "verify-compliance", description: "Check evidence presence for a compliance framework (evidence present/absent — not a legal determination)"}
@@ -161,6 +179,9 @@ def "nu-complete affi verbs" [context: string] {
         ]
         "restitution" => [
             {value: "calculate", description: "Computes liquidated avoided-cost distributions under Restatement of Restitution § 42"}
+        ]
+        "serve" => [
+            {value: "stdio", description: "Serve the affi verb surface over a length-prefixed stdio protocol"}
         ]
         "standing" => [
             {value: "certify", description: "Seal a standing claim over an admitted receipt (affidavit/standing/v2)"}

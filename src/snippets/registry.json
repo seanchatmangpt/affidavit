@@ -25,10 +25,10 @@
       "description": "Demonstrate that tampering a commitment breaks chain integrity",
       "language": "rust",
       "imports": [
-        "affidavit::types::Blake3Hash",
+        "affidavit::types::Sha512Hash",
         "affidavit::verifier::verify"
       ],
-      "code": "let mut tampered = receipt.clone();\ntampered.events[0].payload_commitment = Blake3Hash::from_bytes(b\"evil\");\nlet verdict = verify(&tampered);\nassert!(!verdict.accepted);\nassert_eq!(verdict.outcomes[2].stage, \"chain_integrity\");"
+      "code": "let mut tampered = receipt.clone();\ntampered.events[0].payload_commitment = Sha512Hash::from_bytes(b\"evil\");\nlet verdict = verify(&tampered);\nassert!(!verdict.accepted);\nassert_eq!(verdict.outcomes[2].stage, \"chain_integrity\");"
     },
     {
       "name": "object-reference",
@@ -63,12 +63,12 @@
         "code": "diff(&receipt_a, &receipt_b);"
     },
     {
-        "name": "blake3-hash",
+        "name": "sha512-hash",
         "tags": ["hash", "crypto"],
-        "description": "Create a Blake3Hash from bytes",
+        "description": "Create a Sha512Hash from bytes",
         "language": "rust",
-        "imports": ["affidavit::types::Blake3Hash"],
-        "code": "let hash = Blake3Hash::from_bytes(b\"data\");"
+        "imports": ["affidavit::types::Sha512Hash"],
+        "code": "let hash = Sha512Hash::from_bytes(b\"data\");"
     },
     {
         "name": "discover-stages",

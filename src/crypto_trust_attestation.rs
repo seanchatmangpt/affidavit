@@ -280,6 +280,7 @@ pub fn verify_attestation(
             Err(AttestationError::BadSignature)
         }
         Err(Es256Error::P256(detail)) => Err(AttestationError::Serialization(detail)),
+        Err(Es256Error::Downgrade) => Err(AttestationError::BadSignature),
     }
 }
 

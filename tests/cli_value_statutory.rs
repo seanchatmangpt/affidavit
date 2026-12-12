@@ -110,7 +110,7 @@ fn assemble_chain(dir: &TempDir, name: &str) {
         .stderr(predicate::str::contains("verdict: ACCEPT"));
 }
 
-/// The BLAKE3 chain hash of a receipt file, read from its own bytes.
+/// The SHA-512 chain hash of a receipt file, read from its own bytes.
 fn chain_hash(dir: &TempDir, name: &str) -> String {
     let raw =
         fs::read_to_string(dir.path().join("receipts").join(name)).expect("receipt file exists");
@@ -122,7 +122,7 @@ fn chain_hash(dir: &TempDir, name: &str) -> String {
 }
 
 /// Flip a commitment-covered field of a receipt (event_type of seq 0) so the
-/// recomputed rolling BLAKE3 no longer matches the stored chain hash.
+/// recomputed rolling SHA-512 no longer matches the stored chain hash.
 fn tamper_event_type(dir: &TempDir, name: &str) {
     let p = dir.path().join("receipts").join(name);
     let raw = fs::read_to_string(&p).expect("receipt exists");
@@ -151,7 +151,7 @@ fn legal_hold_derives_chain_and_event_counts_from_real_chains() {
         &[
             ("build", "repo:main"),
             ("test", "suite:unit"),
-            ("test", "suite:e2e"),
+            ("test", "e2e:suite"),
         ],
     );
     assemble_chain(&dir, "chain_a.json");
@@ -232,9 +232,9 @@ fn restitution_three_schedules_one_chain_three_distinct_figures() {
     emit_events(
         &dir,
         &[
-            ("build", "repo:a"),
-            ("build", "repo:b"),
-            ("build", "repo:c"),
+            ("build", "repo-a:git"),
+            ("build", "repo-b:git"),
+            ("build", "repo-c:git"),
             ("test", "suite:unit"),
         ],
     );
@@ -333,11 +333,14 @@ fn fre_902_certifies_verifiable_chains_embedding_actual_chain_hashes() {
 
     let (code, out, err) = run_std(&dir, &["certificate", "fre-902"]);
     assert_eq!(code, xc::OK, "out={out} err={err}");
-    assert!(out.contains("FEDERAL RULE OF EVIDENCE 902(14)"));
+    assert!(out.contains("FRE 902(14)"));
     let j = stdout_json(&out);
-    assert_eq!(j["status"], "SELF_AUTHENTICATING_FRE_902_VALID");
-    assert_eq!(j["chains_certified"], 2);
-    assert_eq!(j["events_certified"], 3);
+    assert_eq!(
+        j["status"],
+        "CHAIN_INTEGRITY_VERIFIED_PENDING_QUALIFIED_PERSON_CERTIFICATION"
+    );
+    assert_eq!(j["chains_verified"], 2);
+    assert_eq!(j["events_verified"], 3);
     // The affidavit embeds the actual chain hashes, not placeholders.
     assert!(
         out.contains(&hash_a) && out.contains(&hash_b),
@@ -357,7 +360,7 @@ fn fre_902_tampered_chain_is_typed_refused_chain_unloadable_224() {
     assert_eq!(code, xc::CLI_EXEC_ERROR, "out={out} err={err}");
     assert!(err.contains(REFUSED_CHAIN_UNLOADABLE), "stderr: {err}");
     assert!(
-        !out.contains("SELF_AUTHENTICATING"),
+        !out.contains("CHAIN_INTEGRITY_VERIFIED"),
         "no affidavit over tampered evidence"
     );
 }
@@ -381,7 +384,7 @@ fn fre_902_verifier_rejected_chain_is_typed_refusal_224() {
     emit_events(&dir, &[("build", "repo:main"), ("test", "suite:unit")]);
     assemble_chain(&dir, "chain.json");
 
-    // Rewrite the receipt with a broken chain hash: parseable JSON, wrong BLAKE3.
+    // Rewrite the receipt with a broken chain hash: parseable JSON, wrong SHA-512.
     let p = dir.path().join("receipts/chain.json");
     let raw = fs::read_to_string(&p).expect("receipt exists");
     let mut v: serde_json::Value = serde_json::from_str(&raw).expect("JSON");
@@ -404,7 +407,7 @@ fn fre_902_verifier_rejected_chain_is_typed_refusal_224() {
     let typed = err.contains("REFUSED_CHAIN_UNLOADABLE") || err.contains("REFUSED_CHAIN_REJECTED");
     assert!(typed, "typed chain-law refusal in stderr: {err}");
     assert!(
-        !out.contains("SELF_AUTHENTICATING"),
+        !out.contains("CHAIN_INTEGRITY_VERIFIED"),
         "no affidavit over rejected chain"
     );
 }

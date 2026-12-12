@@ -21,7 +21,7 @@
 
 use crate::error::OcelError;
 use crate::quality::{CodeQualityMetrics, QualityViolation};
-use crate::types::{Blake3Hash, ObjectRef, OperationEvent};
+use crate::types::{ObjectRef, OperationEvent, Sha512Hash};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -280,7 +280,7 @@ pub fn measure_to_ocel_event(
         seq,
         event_type: "quality:measure".to_string(),
         objects: objects.to_vec(),
-        payload_commitment: Blake3Hash::from_bytes(&payload_bytes),
+        payload_commitment: Sha512Hash::from_bytes(&payload_bytes),
     };
 
     Ok(OcelQualityEvent {
@@ -353,7 +353,7 @@ pub fn violation_to_ocel_event(
         seq,
         event_type: "quality:violation".to_string(),
         objects: objects.to_vec(),
-        payload_commitment: Blake3Hash::from_bytes(&payload_bytes),
+        payload_commitment: Sha512Hash::from_bytes(&payload_bytes),
     };
 
     Ok(OcelQualityEvent {

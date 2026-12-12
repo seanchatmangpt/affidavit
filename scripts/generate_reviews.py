@@ -98,7 +98,7 @@ for proj_path in projects:
         f.write("## 3. Cryptographic Provenance Integration\n")
         f.write("How can `" + proj_name + "` generate verifiable, append-only truth?\n")
         f.write("*   **Current State:** Likely relies on standard application logging (e.g., stdout, unstructured JSON), which is forgeable and structurally agnostic.\n")
-        f.write("*   **Nexus Upgrade Path:** All state-mutating actions within `" + proj_name + "` must be wrapped in the `affidavit::emit!` macro. Every significant operation must yield a BLAKE3 cryptographic receipt. If the project interacts with other systems, it must pass the cryptographic seal to establish a verifiable chain of custody.\n\n")
+        f.write("*   **Nexus Upgrade Path:** All state-mutating actions within `" + proj_name + "` must be wrapped in the `affidavit::emit!` macro. Every significant operation must yield a SHA-512 cryptographic receipt. If the project interacts with other systems, it must pass the cryptographic seal to establish a verifiable chain of custody.\n\n")
         f.write("## 4. Process Mining & Conformance (wasm4pm)\n")
         f.write("*   **Current State:** Process execution is hidden within code paths. Deviations are only caught if a specific unit test fails.\n")
         f.write("*   **Nexus Upgrade Path:** By adopting the Affidavit event emission standard, `" + proj_name + "` automatically becomes compatible with the Heuristic Inductive Miner and alignment-based conformance checking. We can now mathematically prove whether its runtime behavior conforms to its design topology.\n\n")

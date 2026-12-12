@@ -1,7 +1,7 @@
 # Architecture overview
 
 `affidavit` is **the provenance layer**. It assembles and certifies *provenance
-receipts*: append-only, content-addressed [BLAKE3](https://github.com/BLAKE3-team/BLAKE3)
+receipts*: append-only, content-addressed SHA-512 (FIPS 180-4; 64-byte digests, 128 lowercase hex)
 chains of operation-events that record what a process did. The `affi` binary
 emits events, finalizes them into an immutable receipt, and certifies that
 receipt against a fixed format standard.
@@ -33,9 +33,9 @@ receipt, then certifies it.
 ```mermaid
 flowchart TD
     U([User / process]) --> E["affi receipt emit<br/>--type T --object id:type[:qualifier] --payload F"]
-    E -->|"append event, commitment = blake3(payload)"| W[(".affi/working.json<br/>append-only events")]
+    E -->|"append event, commitment = sha512(payload)"| W[(".affi/working.json<br/>append-only events")]
     W --> A["affi receipt assemble"]
-    A -->|"fold rolling BLAKE3 chain, seal via ChainAssembler::finalize"| R[("receipt.json<br/>sealed + content-addressed")]
+    A -->|"fold rolling SHA-512 chain, seal via ChainAssembler::finalize"| R[("receipt.json<br/>sealed + content-addressed")]
     R --> V["affi receipt verify"]
     R --> S["affi receipt show"]
     V --> P{{"7-stage certify pipeline"}}
@@ -46,8 +46,8 @@ flowchart TD
 
 | Verb | What it does |
 | --- | --- |
-| `affi receipt emit --type <event_type> --object <id:type[:qualifier]> ... --payload <file\|->` | Appends one operation-event to the working receipt (`.affi/working.json`). The stored commitment is `blake3(payload)`; the raw payload is never persisted. |
-| `affi receipt assemble [--out <path>]` | Finalizes the working events into an immutable receipt, folding the rolling BLAKE3 chain and **sealing** the result. The default filename is the content address (BLAKE3 of canonical bytes). |
+| `affi receipt emit --type <event_type> --object <id:type[:qualifier]> ... --payload <file\|->` | Appends one operation-event to the working receipt (`.affi/working.json`). The stored commitment is `sha512(payload)`; the raw payload is never persisted. |
+| `affi receipt assemble [--out <path>]` | Finalizes the working events into an immutable receipt, folding the rolling SHA-512 chain and **sealing** the result. The default filename is the content address (SHA-512 of canonical bytes). |
 | `affi receipt verify <receipt.json>` | Runs the 7-stage certify pipeline. Prints per-stage outcomes and a final verdict; exits `0` on ACCEPT, non-zero on REJECT. |
 | `affi receipt show <receipt.json>` | Human-readable dump of the chain. This is the *non-adjudicating* half of the pair — it never renders a verdict. |
 
@@ -75,9 +75,9 @@ flowchart LR
     subgraph PIPE["verifier.rs :: verify - pure over receipt bytes"]
         direction LR
         S1["1. decode<br/>structure + version parse"] --> S2["2. check_format<br/>format_version == core/v1"]
-        S2 --> S3["3. chain_integrity<br/>recompute rolling BLAKE3 == stored chain_hash"]
+        S2 --> S3["3. chain_integrity<br/>recompute rolling SHA-512 == stored chain_hash"]
         S3 --> S4["4. continuity<br/>seq contiguous from 0, unique ids"]
-        S4 --> S5["5. verify_commitments<br/>each commitment well-formed BLAKE3"]
+        S4 --> S5["5. verify_commitments<br/>each commitment well-formed SHA-512"]
         S5 --> S6["6. evaluate_profile<br/>core/v1: event_type + commitment present"]
         S6 --> S7["7. emit_verdict"]
     end
@@ -89,9 +89,9 @@ flowchart LR
 | --- | --- | --- |
 | 1 | `decode` | Receipt is structurally present and the version field parses. |
 | 2 | `check_format` | `format_version` equals the standard this verifier knows (`core/v1`). |
-| 3 | `chain_integrity` | Recompute the rolling BLAKE3 chain hash from event bytes and compare to the stored `chain_hash`. |
+| 3 | `chain_integrity` | Recompute the rolling SHA-512 chain hash from event bytes and compare to the stored `chain_hash`. |
 | 4 | `continuity` | `seq` is contiguous from 0 with no gaps; event ids are unique. |
-| 5 | `verify_commitments` | Every payload commitment is a well-formed BLAKE3 digest (commitments only — never raw payloads). |
+| 5 | `verify_commitments` | Every payload commitment is a well-formed SHA-512 digest (128 lowercase hex; commitments only — never raw payloads). |
 | 6 | `evaluate_profile` | Profile `core/v1`: each event carries an `event_type` and a commitment. |
 | 7 | `emit_verdict` | ACCEPT iff every prior stage passed; otherwise REJECT with the first failing stage's reason. |
 
@@ -112,9 +112,9 @@ everything else builds on it.
 flowchart TD
     BIN["src/bin/affi.rs<br/>binary entry"] --> CLI["src/cli.rs + src/verbs/*<br/>clap noun-verb dispatch"]
     CLI --> OCEL["src/ocel.rs<br/>OCEL event/object model + builders"]
-    CLI --> CHAIN["src/chain.rs<br/>assembly, rolling BLAKE3 chain, persistence"]
+    CLI --> CHAIN["src/chain.rs<br/>assembly, rolling SHA-512 chain, persistence"]
     CLI --> VER["src/verifier.rs<br/>7-stage certify pipeline"]
-    OCEL --> TYPES["src/types.rs<br/>shared types: Receipt, OperationEvent, Verdict, Blake3Hash"]
+    OCEL --> TYPES["src/types.rs<br/>shared types: Receipt, OperationEvent, Verdict, Sha512Hash"]
     CHAIN --> TYPES
     VER --> TYPES
     CHAIN -. "private _seal field (E0451)" .-> TYPES
@@ -131,16 +131,16 @@ flowchart TD
 | `src/bin/affi.rs` | Binary entry point. |
 | `src/cli.rs` + `src/verbs/*` | clap noun-verb parsing and 65+ command implementations across 9 verb families: core provenance, emit variants, assemble variants, verify variants, SBOM, quality/monitoring, audit/compliance, analysis, and developer tools. |
 | `src/ocel.rs` | OCEL event/object/relationship model and builders (`object_ref`, `parse_object_ref`, `build_event`). |
-| `src/chain.rs` | Receipt assembly: the rolling BLAKE3 chain hash (seeded by `GENESIS_SEED`), serialize/deserialize, persistence, and the sealing seam `ChainAssembler::finalize`. |
+| `src/chain.rs` | Receipt assembly: the rolling SHA-512 chain hash (seeded by `GENESIS_SEED`), serialize/deserialize, persistence, and the sealing seam `ChainAssembler::finalize`. |
 | `src/verifier.rs` | The 7-stage certify pipeline. |
-| `src/types.rs` | Shared types: `OperationEvent`, `Receipt` (private `_seal`), `Verdict`, `CheckOutcome`, `ProfileId`, `Blake3Hash`. |
+| `src/types.rs` | Shared types: `OperationEvent`, `Receipt` (private `_seal`), `Verdict`, `CheckOutcome`, `ProfileId`, `Sha512Hash`. |
 | `src/admission.rs` | The `Raw → Admitted` gate; mints `Admitted` only after the certify pipeline returns ACCEPT. |
 | `src/quality.rs` + `src/quality_*.rs` | Western Electric statistical process control (SPC) monitoring; real-time anomaly detection and trend analysis. |
 | `src/sbom.rs` + `src/sbom_*.rs` | Software Bill of Materials (SBOM) generation, parsing, NTIA compliance checking, and vulnerability aggregation. |
 | `src/tracing.rs` | OpenTelemetry span emission wrapping `verify`. |
 | `src/lib.rs` | Module declarations and re-exports. |
 | `web/` | Next.js UI that renders real receipts, verdicts, and benchmarks (see [`../REPRESENTATION_MAP.md`](../REPRESENTATION_MAP.md)). |
-| `src/crypto_trust_canonical.rs` | JCS (RFC 8785) canonical JSON and domain-separated BLAKE3 digests — the byte law every signature is computed over. |
+| `src/crypto_trust_canonical.rs` | JCS (RFC 8785) canonical JSON and domain-separated SHA-512 digests — the byte law every signature is computed over. |
 | `src/crypto_trust_keys.rs` | Algorithm ids, crypto profiles, `KeyId`/`KeyRecord`/fingerprints, custody identity and origin, in-memory key registry. |
 | `src/crypto_trust_lifecycle.rs` | Key epochs, rotation policy (default: 2 epochs in flight, 90-day max age), revocation list doubling as the revocation-epoch clock. |
 | `src/crypto_trust_envelope.rs` | The 12-field signed envelope (`CTP-ENVELOPE-v1`) and the nonce journal backing replay rejection. |
@@ -151,7 +151,7 @@ flowchart TD
 | `src/crypto_trust_store.rs` | Durable, tamper-evident public-key store. |
 | `src/crypto_trust_sa2a.rs` | SA2A wire interop (RFC-SA2A-007-errata): a `SignatureEnvelope` + signature is an SA2A approval, and vice versa. |
 | `src/crypto_trust_journal.rs` | Append-only, hash-chained journal of cryptographic standing receipts. |
-| `src/crypto_trust_transparency.rs` | RFC 9162-style append-only Merkle transparency log over envelope commitments (BLAKE3 in place of SHA-256). |
+| `src/crypto_trust_transparency.rs` | RFC 9162-style append-only Merkle transparency log over envelope commitments (SHA-512 in place of SHA-256). |
 | `src/crypto_trust_rotation.rs` | Key rotation ceremony and the classical → hybrid → PQC profile migration law. |
 | `src/crypto_trust_quorum.rs` | k-of-n signature quorum over one envelope signing pre-image, shares under distinct registered keys. |
 | `src/crypto_trust_revocation.rs` | Signed revocation publication (`CTP-CRL-v1`). |

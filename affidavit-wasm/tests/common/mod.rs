@@ -21,10 +21,12 @@ pub fn wasm_path() -> &'static PathBuf {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let target = root.join("target/wasm-abi");
         let status = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()))
-            .current_dir(&root)
+            .current_dir(root.parent().expect("workspace root"))
             .args([
                 "build",
-                "--lib",
+                "--locked",
+                "-p",
+                "affidavit-wasm",
                 "--target",
                 "wasm32-wasip1",
                 "--profile",

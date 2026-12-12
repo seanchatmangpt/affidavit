@@ -3,7 +3,7 @@ use affidavit::dfcm::{
     EvidenceKind, EvidenceWitness, ExactSubject, Obligation, ProofPath, SubjectObservation,
     SubjectRequirement, V26_9_18Subjects,
 };
-use affidavit::{Blake3Hash, Standing};
+use affidavit::{Sha512Hash, Standing};
 
 fn exact(repository: &str, candidate: &str) -> ExactSubject {
     ExactSubject {
@@ -18,7 +18,7 @@ fn evidence(kind: EvidenceKind, court: &str, seed: &str) -> EvidenceWitness {
             kind,
             court: court.to_string(),
         },
-        commitment: Blake3Hash::from_bytes(seed.as_bytes()),
+        commitment: Sha512Hash::from_bytes(seed.as_bytes()),
     }
 }
 

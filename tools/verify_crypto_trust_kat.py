@@ -37,8 +37,11 @@ Honest scope of this verifier:
   after splitting at its self-delimiting DER prefix. One negative control
   (a tampered message MUST be refused) proves the pipeline is not
   vacuously green.
-- ML-DSA-65 / SLH-DSA-SHA2-128s signatures (and the ML-DSA half of the
-  hybrid): no independent verifier exists outside the Rust crate here, so
+- ML-DSA / SLH-DSA-SHA2-128s signatures (and the ML-DSA half of the
+  hybrid): STALE NOTE -- the crate now implements ES256 + ML-DSA-87 only;
+  the ML-DSA-65, SLH-DSA and hybrid vectors this tool still handles
+  belong to the retired pre-migration fixture and must be regenerated
+  from src/crypto_trust_kat.rs. No independent verifier exists outside the Rust crate here, so
   they print SKIPPED(rust-only) -- never faked.
 
 Exit 0 iff every non-skipped check passes and at least one check ran.

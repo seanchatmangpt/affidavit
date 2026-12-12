@@ -1,11 +1,11 @@
-//! Receipt assembly: append events, compute the rolling BLAKE3 chain hash,
-//! serialize and deserialize receipts.
+//! Receipt assembly: append events, compute the rolling SHA-512 chain hash
+//! (64-byte digest, 128 lowercase hex chars), serialize and deserialize receipts.
 //!
 //! Owned by the `chain` phase-2 agent. Codes against `crate::types`.
 //!
 //! Chain rule (deterministic, append-only):
-//!   `chain_hash_0 = blake3(GENESIS)`
-//!   `chain_hash_n = blake3(chain_hash_{n-1}.as_bytes() || canonical_bytes(event_n))`
+//!   `chain_hash_0 = sha512(GENESIS)`
+//!   `chain_hash_n = sha512(chain_hash_{n-1}.as_bytes() || canonical_bytes(event_n))`
 //! The finalized `Receipt.chain_hash` is `chain_hash` after the last appended
 //! event. Any change to an event's bytes propagates through every subsequent
 //! link, so tampering is unconstructable without breaking the chain.
@@ -13,7 +13,7 @@
 use std::fs;
 use std::path::Path;
 
-use crate::types::{canonical_bytes, Blake3Hash, OperationEvent, Receipt};
+use crate::types::{canonical_bytes, ObjectRef, OperationEvent, Receipt, Sha512Hash};
 
 /// Format version stamped into assembled receipts.
 pub const FORMAT_VERSION: &str = "core/v1";
@@ -52,19 +52,19 @@ pub enum ChainError {
     },
 }
 
-/// Compute the genesis link `chain_hash_0 = blake3(GENESIS_SEED)`.
-fn genesis_hash() -> Blake3Hash {
-    Blake3Hash::from_bytes(GENESIS_SEED)
+/// Compute the genesis link `chain_hash_0 = sha512(GENESIS_SEED)`.
+fn genesis_hash() -> Sha512Hash {
+    Sha512Hash::from_bytes(GENESIS_SEED)
 }
 
 /// Fold one event into a running chain hash:
-/// `blake3(prev.as_hex().as_bytes() || canonical_bytes(event))`.
-fn fold_event(prev: &Blake3Hash, event: &OperationEvent) -> Result<Blake3Hash, ChainError> {
+/// `sha512(prev.as_hex().as_bytes() || canonical_bytes(event))`.
+fn fold_event(prev: &Sha512Hash, event: &OperationEvent) -> Result<Sha512Hash, ChainError> {
     let event_bytes = canonical_bytes(event).map_err(ChainError::Encode)?;
     let mut buf = Vec::with_capacity(prev.as_hex().len() + event_bytes.len());
     buf.extend_from_slice(prev.as_hex().as_bytes());
     buf.extend_from_slice(&event_bytes);
-    Ok(Blake3Hash::from_bytes(&buf))
+    Ok(Sha512Hash::from_bytes(&buf))
 }
 
 /// Purely recompute the rolling chain hash over an ordered slice of events.
@@ -73,7 +73,7 @@ fn fold_event(prev: &Blake3Hash, event: &OperationEvent) -> Result<Blake3Hash, C
 /// compare it against the receipt's stored `chain_hash`.
 ///
 /// # Example: see `examples/chain_build.rs` (run: `cargo run --example chain_build`).
-pub fn recompute_chain(events: &[OperationEvent]) -> Result<Blake3Hash, ChainError> {
+pub fn recompute_chain(events: &[OperationEvent]) -> Result<Sha512Hash, ChainError> {
     let mut acc = genesis_hash();
     for event in events {
         acc = fold_event(&acc, event)?;
@@ -90,7 +90,7 @@ pub fn recompute_chain(events: &[OperationEvent]) -> Result<Blake3Hash, ChainErr
 #[derive(Debug, Clone)]
 pub struct ChainAssembler {
     events: Vec<OperationEvent>,
-    running: Blake3Hash,
+    running: Sha512Hash,
 }
 
 impl Default for ChainAssembler {
@@ -176,12 +176,12 @@ impl ChainAssembler {
     }
 }
 
-/// Content address of a receipt: `blake3(canonical_bytes(receipt))`.
+/// Content address of a receipt: `sha512(canonical_bytes(receipt))`.
 ///
 /// Used as the assembled receipt's immutable filename.
-pub fn content_address(receipt: &Receipt) -> Result<Blake3Hash, ChainError> {
+pub fn content_address(receipt: &Receipt) -> Result<Sha512Hash, ChainError> {
     let bytes = canonical_bytes(receipt).map_err(ChainError::Encode)?;
-    Ok(Blake3Hash::from_bytes(&bytes))
+    Ok(Sha512Hash::from_bytes(&bytes))
 }
 
 /// Serialize a receipt to canonical (sorted-key) JSON bytes.
@@ -213,18 +213,57 @@ pub fn deserialize_receipt(bytes: &[u8]) -> Result<Receipt, ChainError> {
 /// whatever the file claimed. Run it through [`crate::verifier::verify`], which
 /// recomputes the chain and reports the failing stage by name.
 pub(crate) fn deserialize_receipt_unchecked(bytes: &[u8]) -> Result<Receipt, ChainError> {
+    // Hashes are read as plain strings here: the strict `Sha512Hash`
+    // deserializer would refuse a legacy 64-hex or uppercase digest at decode
+    // time (exit 1 framework error). The forensic seam exists so that
+    // verifier stages 3 and 5 adjudicate those inputs and answer REJECT.
+    #[derive(serde::Deserialize)]
+    struct UncheckedObject {
+        id: String,
+        obj_type: String,
+        qualifier: Option<String>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct UncheckedEvent {
+        id: String,
+        seq: u64,
+        event_type: String,
+        objects: Vec<UncheckedObject>,
+        payload_commitment: String,
+    }
+
     #[derive(serde::Deserialize)]
     struct UncheckedReceipt {
         format_version: String,
-        events: Vec<OperationEvent>,
-        chain_hash: Blake3Hash,
+        events: Vec<UncheckedEvent>,
+        chain_hash: String,
     }
 
     let raw: UncheckedReceipt = serde_json::from_slice(bytes).map_err(ChainError::Decode)?;
+    let events = raw
+        .events
+        .into_iter()
+        .map(|e| OperationEvent {
+            id: e.id,
+            seq: e.seq,
+            event_type: e.event_type,
+            objects: e
+                .objects
+                .into_iter()
+                .map(|o| ObjectRef {
+                    id: o.id,
+                    obj_type: o.obj_type,
+                    qualifier: o.qualifier,
+                })
+                .collect(),
+            payload_commitment: Sha512Hash::from_hex(e.payload_commitment),
+        })
+        .collect();
     Ok(Receipt::sealed(
         raw.format_version,
-        raw.events,
-        raw.chain_hash,
+        events,
+        Sha512Hash::from_hex(raw.chain_hash),
     ))
 }
 
@@ -288,7 +327,7 @@ mod tests {
                 obj_type: "artifact".to_string(),
                 qualifier: Some("input".to_string()),
             }],
-            payload_commitment: Blake3Hash::from_bytes(payload),
+            payload_commitment: Sha512Hash::from_bytes(payload),
         }
     }
 
@@ -304,7 +343,7 @@ mod tests {
         );
         assert_eq!(
             genesis_hash().as_hex(),
-            Blake3Hash::from_bytes(b"affidavit-v26.9.28-genesis").as_hex(),
+            Sha512Hash::from_bytes(b"affidavit-v26.9.28-genesis").as_hex(),
             "genesis link derives from the frozen seed literal"
         );
     }
@@ -341,7 +380,7 @@ mod tests {
         let honest = recompute_chain(&evs).unwrap();
 
         let mut tampered = evs.clone();
-        tampered[0].payload_commitment = Blake3Hash::from_bytes(b"forged");
+        tampered[0].payload_commitment = Sha512Hash::from_bytes(b"forged");
         let forged = recompute_chain(&tampered).unwrap();
 
         assert_ne!(
@@ -377,6 +416,29 @@ mod tests {
             content_address(&receipt).unwrap(),
             content_address(&receipt).unwrap()
         );
+    }
+
+    #[test]
+    fn unchecked_decode_admits_malformed_hashes_for_stage_adjudication() {
+        let mut asm = ChainAssembler::new();
+        asm.append(event(0, b"a")).unwrap();
+        let receipt = asm.finalize();
+        let mut json: serde_json::Value = serde_json::to_value(&receipt).unwrap();
+        json["chain_hash"] = serde_json::Value::String("ab".repeat(32));
+        json["events"][0]["payload_commitment"] =
+            serde_json::Value::String(receipt.chain_hash.as_hex().to_uppercase());
+        let bytes = serde_json::to_vec(&json).unwrap();
+
+        // The trusted path refuses at decode time.
+        assert!(deserialize_receipt(&bytes).is_err());
+        // The forensic seam decodes, and the verifier names the failing stages.
+        let suspect = deserialize_receipt_unchecked(&bytes).unwrap();
+        let verdict = crate::verifier::verify(&suspect);
+        assert!(!verdict.accepted);
+        for stage in ["chain_integrity", "verify_commitments"] {
+            let o = verdict.outcomes.iter().find(|o| o.stage == stage).unwrap();
+            assert!(!o.passed, "{stage} must fail on malformed hashes");
+        }
     }
 
     #[test]

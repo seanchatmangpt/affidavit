@@ -37,10 +37,10 @@ Algorithms and statuses (details and standing evidence in
 
 | algorithm | status |
 | --- | --- |
-| ES256 (P-256, SHA-256, RFC 6979 deterministic) | software signing: in use; enclave signing: PARTIAL_ALIVE (see below) |
-| ML-DSA-65 (FIPS 204) | software signing: in use |
-| SLH-DSA-SHA2-128s (FIPS 205) | software signing: in use |
-| hybrid ES256+ML-DSA-65 | in use; both halves must verify |
+| ES256 (P-256, SHA-256, RFC 6979 deterministic) | legacy, non-NSS (not a CNSA 2.0 suite; enclave-compatible only); software signing: in use; enclave signing: PARTIAL_ALIVE (see below) |
+| ML-DSA-87 (FIPS 204, CNSA 2.0; pk 2592 B, sig 4627 B) | software signing: in use |
+| SLH-DSA-SHA2-128s (FIPS 205) | removed (reserved id only); not a signing suite |
+| hybrid ES256+ML-DSA-87 | both halves must verify |
 
 **Custody model.** Software keys live in process memory and are exportable by
 definition; treat any host that holds a software signing key as the key. The
@@ -55,7 +55,7 @@ operate.
 
 **Replay and revocation.** Envelopes are `CTP-ENVELOPE-v1`: twelve fields, all
 inside the signed bytes, canonicalized with JCS (RFC 8785) and digested with
-domain-separated BLAKE3. Replay defense is the `(kid, nonce)` tuple over a
+domain-separated SHA-512. Replay defense is the `(kid, nonce)` tuple over a
 300-second window; every revocation advances a global revocation epoch that
 signatures stamp, with a 300-second staleness grace for propagation lag. Only
 `VALID` verdicts mint standing receipts; receipts are hash-sealed and refuse
@@ -64,7 +64,7 @@ tampering on load.
 **What is NOT claimed.**
 
 - No side-channel hardening claims of any kind are made for the software
-  implementations (pure-Rust `p256` / `ml-dsa` / `slh-dsa`): constant-time
+  implementations (pure-Rust `p256` / `ml-dsa`): constant-time
   behavior is whatever those libraries provide, and is not asserted here.
 - Secure Enclave signing is `PARTIAL_ALIVE`: the live known-answer tests are
   `#[ignore]`-gated. Witnessed limitation: unsigned/ad-hoc binaries cannot

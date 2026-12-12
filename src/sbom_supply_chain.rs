@@ -15,7 +15,7 @@
 //! - **Single points of failure** — chokepoint components an outsized share of
 //!   the graph transitively depends on.
 //! - **Provenance attestation** — a SLSA-provenance-*flavored* structural link
-//!   from the SBOM's BLAKE3 content address to its primary component, builder
+//!   from the SBOM's SHA-512 content address to its primary component, builder
 //!   tool and attested supplier.
 //!
 //! # Doctrine: certify, don't decide
@@ -400,7 +400,7 @@ pub fn single_points_of_failure(
 /// component), the producer (first tool) and the attested supplier.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProvenanceAttestation {
-    /// Lowercase hex of the SBOM's BLAKE3 content address.
+    /// Lowercase hex of the SBOM's SHA-512 content address (128 chars).
     pub sbom_address: String,
     /// `bom_ref` of the SBOM's primary component, if declared.
     pub primary_component: Option<String>,
@@ -766,7 +766,7 @@ mod tests {
         });
 
         let att = attest_provenance(&sbom, Some("receipt-123"));
-        assert_eq!(att.sbom_address.len(), 64); // BLAKE3 hex
+        assert_eq!(att.sbom_address.len(), 128); // SHA-512 hex
         assert_eq!(att.sbom_address, sbom.content_address().as_hex());
         assert_eq!(att.primary_component, Some("A".to_string()));
         assert_eq!(att.builder, Some("cdxgen".to_string()));

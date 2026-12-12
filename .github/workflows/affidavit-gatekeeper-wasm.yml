@@ -1,8 +1,14 @@
-# affidavit-gatekeeper-wasm.yml — slim verify_witness-only gatekeeper lane.
+# affidavit-gatekeeper-wasm.yml — slim gatekeeper lane (ABI 2).
 #
-# Standalone crate (not a root workspace member). Builds Ed25519 verify_strict
-# for wasm32-unknown-unknown, enforces ≤256000, checks the registry pin.
-# Does not touch affidavit-wasm.
+# Workspace member of the root manifest (shares the root Cargo.lock and target
+# profiles). Builds the PQC^2 foundry verify (LMS SP 800-208 + ML-DSA-87) and
+# strict low-s P-256 presence verify for wasm32-unknown-unknown, enforces
+# <= 256000 bytes, and checks the SHA-512 (128 hex) registry pin and the source
+# binding recorded in artifact-pin.json. Does not touch affidavit-wasm.
+#
+# The pin is reproducible only for the pinned binaryen release: the build script
+# refuses any wasm-opt that is not the version recorded in the pin, so CI installs
+# exactly that release instead of the distro package.
 name: affidavit-gatekeeper-wasm
 
 on:
@@ -10,13 +16,19 @@ on:
     branches: [main]
     paths:
       - "affidavit-gatekeeper-wasm/**"
+      - "affidavit-core/**"
       - "scripts/gatekeeper_wasm_build.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/affidavit-gatekeeper-wasm.yml"
   pull_request:
     paths:
       - "affidavit-gatekeeper-wasm/**"
+      - "affidavit-core/**"
       - "scripts/gatekeeper_wasm_build.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/affidavit-gatekeeper-wasm.yml"
 
@@ -27,9 +39,13 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Must equal EXPECT_WASM_OPT_TAG in scripts/gatekeeper_wasm_build.sh.
+  BINARYEN_TAG: version_112
+
 jobs:
   gatekeeper:
-    name: gatekeeper-wasm (build + size court ≤ 256000)
+    name: gatekeeper-wasm (build + size court <= 256000)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -43,13 +59,20 @@ jobs:
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
 
-      - name: Install binaryen (wasm-opt) for -Oz size pass
-        run: sudo apt-get update && sudo apt-get install -y binaryen
+      - name: Install the pinned binaryen release (wasm-opt)
+        run: |
+          set -euo pipefail
+          url="https://github.com/WebAssembly/binaryen/releases/download/${BINARYEN_TAG}/binaryen-${BINARYEN_TAG}-x86_64-linux.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/binaryen.tar.gz" "$url"
+          tar -xzf "$RUNNER_TEMP/binaryen.tar.gz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/binaryen-${BINARYEN_TAG}/bin/wasm-opt" /usr/local/bin/wasm-opt
+          wasm-opt --version | tee "$RUNNER_TEMP/wasm-opt.version"
+          grep -q "(${BINARYEN_TAG})" "$RUNNER_TEMP/wasm-opt.version"
 
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
-          workspaces: affidavit-gatekeeper-wasm
+          # Workspace member: cargo clippy/test use the root target/.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo fmt --check
@@ -64,30 +87,41 @@ jobs:
         working-directory: affidavit-gatekeeper-wasm
         run: cargo clippy --locked --lib --target wasm32-unknown-unknown -- -D warnings
 
-      - name: Native unit tests
+      - name: Native unit tests + positive-control vectors
         working-directory: affidavit-gatekeeper-wasm
-        run: cargo test --locked --lib
+        run: cargo test --locked --lib --test foundry_positive
 
       - name: Build + pin (wasm-opt -Oz, size court)
-        # Snapshot the committed pin first — the build script rewrites ARTIFACTS;
-        # CI must compare measured bytes/sha against that snapshot (fail-closed).
+        # Snapshot the committed pin first: the build script rewrites ARTIFACTS,
+        # so CI compares measured bytes/SHA-512 against the committed snapshot
+        # (fail-closed). A SHA-512 pin is 128 hex characters.
         run: |
           set -euo pipefail
-          pinned_sha="$(awk '$1=="wasm" && length($2)==64 {print $2}' affidavit-gatekeeper-wasm/registry/ARTIFACTS.sha256)"
-          pinned_bytes="$(awk '$1=="wasm" && length($2)==64 {print $3}' affidavit-gatekeeper-wasm/registry/ARTIFACTS.sha256)"
+          reg=affidavit-gatekeeper-wasm/registry/ARTIFACTS.sha256
+          pinned_sha="$(awk '$1=="wasm" && length($2)==128 {print $2}' "$reg")"
+          pinned_bytes="$(awk '$1=="wasm" && length($2)==128 {print $3}' "$reg")"
           test -n "$pinned_sha"
           test -n "$pinned_bytes"
+          cp affidavit-gatekeeper-wasm/registry/artifact-pin.json "$RUNNER_TEMP/artifact-pin.committed.json"
           ./scripts/gatekeeper_wasm_build.sh
           dist=affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm
-          got_sha="$(sha256sum "$dist" | awk '{print $1}')"
+          got_sha="$(sha512sum "$dist" | awk '{print $1}')"
           got_bytes="$(wc -c < "$dist" | tr -d ' ')"
-          echo "measured sha=${got_sha} bytes=${got_bytes}"
-          echo "pinned   sha=${pinned_sha} bytes=${pinned_bytes}"
+          test "${#got_sha}" -eq 128
+          echo "measured sha512=${got_sha} bytes=${got_bytes}"
+          echo "pinned   sha512=${pinned_sha} bytes=${pinned_bytes}"
           test "$got_bytes" -le 256000
           test "$got_sha" = "$pinned_sha"
           test "$got_bytes" = "$pinned_bytes"
+          # The regenerated pin must also carry the committed source binding.
+          for k in source_lib_sha512 source_manifest_sha512; do
+            want="$(grep "\"$k\"" "$RUNNER_TEMP/artifact-pin.committed.json")"
+            got="$(grep "\"$k\"" affidavit-gatekeeper-wasm/registry/artifact-pin.json)"
+            test -n "$want"
+            test "$want" = "$got"
+          done
           git checkout -- affidavit-gatekeeper-wasm/registry/ARTIFACTS.sha256 \
-            affidavit-gatekeeper-wasm/registry/artifact-pin.json || true
+            affidavit-gatekeeper-wasm/registry/artifact-pin.json
 
       - name: Size court test
         working-directory: affidavit-gatekeeper-wasm

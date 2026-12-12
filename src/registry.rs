@@ -9,7 +9,7 @@
 //! use affidavit::registry::{REGISTRY, VerbGroup, lookup, by_group, did_you_mean, verb_count};
 //!
 //! // Count all registered verbs
-//! assert_eq!(verb_count(), 107);
+//! assert_eq!(verb_count(), 113);
 //!
 //! // Look up by (verb, noun)
 //! let entry = lookup("emit", "receipt").unwrap();
@@ -294,7 +294,7 @@ pub static REGISTRY: &[VerbEntry] = &[
         "proof-carrying-verify",
         "receipt",
         VerbGroup::Analysis,
-        "Verify an ML-DSA-65 seal/v2 over a proof-carrying conformance subject",
+        "Verify an ML-DSA-87 seal/v2 over a proof-carrying conformance subject",
         &[
             "proof_carrying_verify",
             "proof-carrying-verify",
@@ -684,43 +684,10 @@ pub static REGISTRY: &[VerbEntry] = &[
         "inspect",
         "dossier",
         VerbGroup::Attestation,
-        "[crypto-trust] Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-65 signature",
+        "[crypto-trust] Inspect an AFFI-DOSSIER-v2 dossier: recompute the Merkle root, optionally verify the ML-DSA-87 signature",
         &["dossier", "nato", "stanag", "inspect", "merkle", "pqc"],
     )
-    .with_example("affi dossier inspect dossier.json --verify-pqc-signature ML-DSA-65"),
-    VerbEntry::new(
-        "seal",
-        "dossier",
-        VerbGroup::Attestation,
-        "[ctdd] Seal a directory of 352-byte court records into a signed sealed-dossier wire file",
-        &["dossier", "seal", "merkle", "chain", "court"],
-    )
-    .with_example("affi dossier seal ./records --output sealed.bin"),
-    VerbEntry::new(
-        "verify",
-        "dossier",
-        VerbGroup::Attestation,
-        "[ctdd] Verify a sealed-dossier wire file against the local ML-DSA-65 key store",
-        &["dossier", "verify", "merkle", "tamper", "pqc"],
-    )
-    .with_example("affi dossier verify sealed.bin"),
-    // ── ctdd ledger verbs (feature `ctdd`) ─────────────────────────────────
-    VerbEntry::new(
-        "validate",
-        "receipt",
-        VerbGroup::Core,
-        "[ctdd] Validate one 352-byte CTRT court receipt record (file or stdin)",
-        &["validate", "ctrt", "record", "court", "ledger"],
-    )
-    .with_example("affi receipt validate record.ctrt"),
-    VerbEntry::new(
-        "chain-verify",
-        "receipt",
-        VerbGroup::Core,
-        "[ctdd] Replay the BLAKE3 receipt chain across all court records in a directory",
-        &["chain", "verify", "ledger", "replay", "court"],
-    )
-    .with_example("affi receipt chain-verify ./records"),
+    .with_example("affi dossier inspect dossier.json --verify-pqc-signature ML-DSA-87"),
     VerbEntry::new(
         "search",
         "guide",
@@ -978,6 +945,87 @@ pub static REGISTRY: &[VerbEntry] = &[
         &["aod", "fold", "trajectory", "monoid", "ctrt"],
     )
     .with_example("affi aod fold A.aod B.aod"),
+    // ── v26.12.8 PQC^2 surface ──────────────────────────────────────────────
+    VerbEntry::new(
+        "sign",
+        "artifact",
+        VerbGroup::Attestation,
+        "Sign an artifact with ML-DSA-87 (CNSA 2.0) over a SHA-512 domain-separated digest",
+        &["artifact", "sign", "ml-dsa-87", "cnsa", "pqc", "sha512"],
+    )
+    .with_example("affi artifact sign FILE --key key.seed --out FILE.sig"),
+    VerbEntry::new(
+        "verify",
+        "artifact",
+        VerbGroup::Attestation,
+        "Verify an ML-DSA-87 artifact signature against a public key",
+        &["artifact", "verify", "ml-dsa-87", "cnsa", "pqc", "signature"],
+    )
+    .with_example("affi artifact verify FILE --sig FILE.sig --pk key.pub"),
+    VerbEntry::new(
+        "approve-ref",
+        "c2",
+        VerbGroup::Attestation,
+        "Emit a C2 approval reference bound to a CTRT v2 receipt (HC2 WebAuthn + ML-DSA-87)",
+        &["c2", "approve", "ref", "hc2", "webauthn", "ctrt"],
+    )
+    .with_example("affi c2 approve-ref --receipt r.ctrt --out approval.json"),
+    VerbEntry::new(
+        "verify-v2",
+        "c2",
+        VerbGroup::Attestation,
+        "Verify a C2 v2 approval reference against its CTRT v2 receipt",
+        &["c2", "verify", "v2", "hc2", "approval", "ctrt"],
+    )
+    .with_example("affi c2 verify-v2 --approval approval.json --receipt r.ctrt"),
+    VerbEntry::new(
+        "issue",
+        "lease",
+        VerbGroup::Attestation,
+        "Issue a PHI lease v2 (192-byte, epoch-bound, nullifier-burned on use)",
+        &["lease", "issue", "phi", "epoch", "nullifier"],
+    )
+    .with_example("affi lease issue --epoch 1 --out lease.bin"),
+    VerbEntry::new(
+        "verify",
+        "lease",
+        VerbGroup::Attestation,
+        "Verify a PHI lease v2 and burn its nullifier; refuses spent or expired leases",
+        &["lease", "verify", "phi", "burn", "replay", "expired"],
+    )
+    .with_example("affi lease verify lease.bin"),
+    VerbEntry::new(
+        "seal",
+        "dod",
+        VerbGroup::Attestation,
+        "Seal a definition-of-done bundle into a SHA-512 Merkle commitment with ML-DSA-87 signature",
+        &["dod", "seal", "merkle", "sha512", "ml-dsa-87"],
+    )
+    .with_example("affi dod seal ./evidence --out dod.sealed"),
+    VerbEntry::new(
+        "verify",
+        "dod",
+        VerbGroup::Attestation,
+        "Verify a sealed definition-of-done bundle: Merkle commitment and signature",
+        &["dod", "verify", "merkle", "tamper", "signature"],
+    )
+    .with_example("affi dod verify dod.sealed"),
+    VerbEntry::new(
+        "erase",
+        "receipt",
+        VerbGroup::Compliance,
+        "Produce an AFFI-ERASE-v1 erasure record for a receipt payload and verify it",
+        &["erase", "erasure", "gdpr", "receipt", "tombstone"],
+    )
+    .with_example("affi receipt erase receipt.json --out erase.json"),
+    VerbEntry::new(
+        "stdio",
+        "serve",
+        VerbGroup::Tooling,
+        "Serve the affi verb surface over a length-prefixed stdio protocol",
+        &["serve", "stdio", "daemon", "ipc", "server"],
+    )
+    .with_example("affi serve stdio"),
 ];
 
 // --- Compile-time projection cross-check ------------------------------------
@@ -1013,6 +1061,16 @@ const VERB_SOURCES: &[(&str, &str)] = &[
         "assemble_with_signature",
         include_str!("verbs/assemble_with_signature.rs"),
     ),
+    ("artifact_sign", include_str!("verbs/artifact_sign.rs")),
+    ("artifact_verify", include_str!("verbs/artifact_verify.rs")),
+    ("c2_approve_ref", include_str!("verbs/c2_approve_ref.rs")),
+    ("c2_verify_v2", include_str!("verbs/c2_verify_v2.rs")),
+    ("lease_issue", include_str!("verbs/lease_issue.rs")),
+    ("lease_verify", include_str!("verbs/lease_verify.rs")),
+    ("dod_seal", include_str!("verbs/dod_seal.rs")),
+    ("dod_verify", include_str!("verbs/dod_verify.rs")),
+    ("receipt_erase", include_str!("verbs/receipt_erase.rs")),
+    ("serve_stdio", include_str!("verbs/serve_stdio.rs")),
     ("attest", include_str!("verbs/attest.rs")),
     ("audit", include_str!("verbs/audit.rs")),
     ("bus_factor", include_str!("verbs/bus_factor.rs")),
@@ -1037,8 +1095,6 @@ const VERB_SOURCES: &[(&str, &str)] = &[
     ("dora_metrics", include_str!("verbs/dora_metrics.rs")),
     ("dossier_emit", include_str!("verbs/dossier_emit.rs")),
     ("dossier_inspect", include_str!("verbs/dossier_inspect.rs")),
-    ("dossier_seal", include_str!("verbs/dossier_seal.rs")),
-    ("dossier_verify", include_str!("verbs/dossier_verify.rs")),
     (
         "ecosystem_certify",
         include_str!("verbs/ecosystem_certify.rs"),
@@ -1141,16 +1197,8 @@ const VERB_SOURCES: &[(&str, &str)] = &[
     ),
     ("query", include_str!("verbs/query.rs")),
     (
-        "receipt_chain_verify",
-        include_str!("verbs/receipt_chain_verify.rs"),
-    ),
-    (
         "receipt_throughput",
         include_str!("verbs/receipt_throughput.rs"),
-    ),
-    (
-        "receipt_validate",
-        include_str!("verbs/receipt_validate.rs"),
     ),
     ("replay", include_str!("verbs/replay.rs")),
     (
@@ -1396,20 +1444,6 @@ pub fn search(query: &str) -> Vec<&'static VerbEntry> {
 // maps (duplicate nouns/verbs, empty nouns) over `command_structure()`-equivalent
 // data, plus the slice-vs-map duplicate detector the framework lacks.
 
-/// `#[verb]` stubs compiled only under the `ctdd` feature. Under default
-/// features these wrappers (and their framework registrations) do not exist,
-/// so the runtime court compares the runtime set against REGISTRY minus this
-/// table; with `--features ctdd` the table is empty and all 100 must appear.
-#[cfg(not(feature = "ctdd"))]
-pub(crate) const CTDD_GATED_VERBS: &[(&str, &str)] = &[
-    ("dossier", "seal"),
-    ("dossier", "verify"),
-    ("receipt", "validate"),
-    ("receipt", "chain-verify"),
-];
-#[cfg(feature = "ctdd")]
-pub(crate) const CTDD_GATED_VERBS: &[(&str, &str)] = &[];
-
 /// A `(noun, verb)` pair as seen by the framework runtime registry.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct RuntimeVerbPair {
@@ -1496,7 +1530,6 @@ pub fn validate_registry_runtime() -> Result<RuntimeRegistryReport, String> {
     // ── Check 2: command_structure() parity with the hand REGISTRY ─────────
     let hand_pairs_all: Vec<RuntimeVerbPair> = REGISTRY
         .iter()
-        .filter(|e| !CTDD_GATED_VERBS.contains(&(e.noun, e.verb)))
         .map(|e| RuntimeVerbPair {
             noun: e.noun.to_string(),
             verb: e.verb.to_string(),
@@ -1561,46 +1594,19 @@ mod tests {
         // The court: assembles the linkme-populated framework registry and
         // cross-checks validate()-class structure + command_structure() parity.
         let report = validate_registry_runtime().expect("runtime registry court failed");
-        // Pinned surface constants (v26.11.19): 107 verbs across 14 nouns in
-        // the hand REGISTRY (+aod seal/verify/witness/rotate/fold).
-        let expected = 107 - CTDD_GATED_VERBS.len();
+        // Pinned surface constants (v26.12.8): 113 verbs across 19 nouns in
+        // the hand REGISTRY (107 - 4 retired ctdd verbs + 10 PQC^2 verbs).
+        let expected = 113;
         assert_eq!(
             report.verb_registrations, expected,
             "raw #[verb] registrations"
         );
         assert_eq!(report.unique_verbs, expected);
-        assert_eq!(report.unique_nouns, 14);
-        #[cfg(feature = "ctdd")]
-        assert_eq!(expected, 107);
-        // Positive control: with the ctdd feature on, the four gated verbs must
-        // actually be present in the runtime slice (not merely tolerated absent).
-        const GATED_PAIRS: &[(&str, &str)] = &[
-            ("dossier", "seal"),
-            ("dossier", "verify"),
-            ("receipt", "validate"),
-            ("receipt", "chain-verify"),
-        ];
-        if cfg!(feature = "ctdd") {
-            for (noun, verb) in GATED_PAIRS {
-                let verbs = report
-                    .structure
-                    .iter()
-                    .find(|(n, _)| n == noun)
-                    .map(|(_, v)| v)
-                    .unwrap_or_else(|| panic!("ctdd noun {noun} missing from runtime registry"));
-                assert!(
-                    verbs.iter().any(|v| v == verb),
-                    "ctdd-gated verb ({verb}, {noun}) missing from runtime registry"
-                );
-            }
-        }
+        assert_eq!(report.unique_nouns, 19);
         // The report's structure is exactly the hand REGISTRY projection.
         let hand: Vec<(String, Vec<String>)> = {
             let mut m: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-            for e in REGISTRY
-                .iter()
-                .filter(|e| !CTDD_GATED_VERBS.contains(&(e.noun, e.verb)))
-            {
+            for e in REGISTRY.iter() {
                 m.entry(e.noun.to_string())
                     .or_default()
                     .push(e.verb.to_string());
@@ -1622,15 +1628,15 @@ mod tests {
         let raw = clap_noun_verb::cli::registry::__VERB_REGISTRY.len();
         assert_eq!(
             raw,
-            verb_count() - CTDD_GATED_VERBS.len(),
-            "raw #[verb] slice length diverges from hand REGISTRY (feature-adjusted)"
+            verb_count(),
+            "raw #[verb] slice length diverges from hand REGISTRY"
         );
     }
 
     #[test]
     fn registry_entry_count_matches_constant() {
         // Update this number whenever you add or remove verbs from REGISTRY.
-        let expected = 107; // +aod {seal,verify,witness,rotate,fold}
+        let expected = 113; // 107 - ctdd{dossier seal,dossier verify,receipt validate,receipt chain-verify} + artifact{sign,verify} c2{approve-ref,verify-v2} lease{issue,verify} dod{seal,verify} receipt erase serve stdio
         assert_eq!(
             verb_count(),
             expected,
@@ -1979,12 +1985,6 @@ mod tests {
             ("emit", "dossier"),
             ("inspect", "dossier"),
         ];
-        const CTDD: &[(&str, &str)] = &[
-            ("validate", "receipt"),
-            ("chain-verify", "receipt"),
-            ("seal", "dossier"),
-            ("verify", "dossier"),
-        ];
         for (verb, noun) in CRYPTO_TRUST {
             let entry =
                 lookup(verb, noun).unwrap_or_else(|| panic!("registry lost ({verb}, {noun})"));
@@ -1996,14 +1996,12 @@ mod tests {
                 entry.summary
             );
         }
-        for (verb, noun) in CTDD {
-            let entry =
-                lookup(verb, noun).unwrap_or_else(|| panic!("registry lost ({verb}, {noun})"));
+        for entry in REGISTRY {
             assert!(
-                entry.summary.starts_with("[ctdd] "),
-                "({verb}, {noun}) is ctdd-gated but its summary does not \
-                 carry the [ctdd] prefix: {:?}",
-                entry.summary
+                !entry.summary.starts_with("[ctdd] "),
+                "({}, {}) carries a retired [ctdd] feature prefix",
+                entry.verb,
+                entry.noun
             );
         }
     }

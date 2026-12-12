@@ -3,27 +3,96 @@
 //! `AFFIDAVIT_WASM` to test a prebuilt module; otherwise the module is built
 //! once into `target/wasm-abi`.
 //!
-//! The fixtures under `tests/fixtures/` were produced by the real `affi` binary
-//! (`affi receipt emit` x3 -> `assemble` -> `verify`), so passing here means the
-//! wasm module agrees with `affi`, not merely with itself.
+//! Receipts are NOT read from pasted literals. The expected receipt is derived
+//! here by an independent oracle (`affidavit_core::digest::sha512` over the
+//! documented chain law: `h0 = sha512(seed)`, `hn = sha512(h(n-1).hex ||
+//! canonical(event_n))`), so passing means the wasm module agrees with the
+//! SHA-512 law, not merely with itself.
 #![cfg(not(target_arch = "wasm32"))]
 
 mod common;
 
+use affidavit_core::digest::{sha512, sha512_domain};
 use common::Host;
 use serde_json::{json, Value};
 
-const GOLDEN: &str = include_str!("fixtures/golden_receipt.json");
-const TAMPERED: &str = include_str!("fixtures/tampered_receipt.json");
+/// Genesis seed of the SHA-512 generation (v26.12.8).
+const GENESIS_SEED: &str = "affidavit-v26.12.8-genesis";
+/// Domain tag of the `jcs_canonicalize` commitment.
+const JCS_DOMAIN_TAG: &[u8] = b"affidavit.crypto-trust-plane.v2";
 
-fn golden() -> Value {
-    serde_json::from_str(GOLDEN).unwrap()
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// KAT vector env-000-ES256 (rendered plane, fixtures/crypto_trust_kat_vectors.json
-/// surfaces.envelope[0]): canonical document + expected signing pre-image.
-const KAT_CANONICAL: &str = r#"{"algorithm":"ES256","audience":"affidavit.kat","expires_at":4102444800,"generation":1,"key_id":"afk1_a9c3bd446195e2e2","nonce":[25,107,217,46,141,94,95,54,120,72,204,59,49,154,244,42],"not_before":1700000000,"policy_epoch":1,"profile":"CLASSICAL","revocation_epoch":0,"subject_digest":[206,63,11,26,126,80,218,245,190,191,110,203,240,54,52,94,36,141,20,88,5,127,63,121,250,128,109,66,210,110,68,97],"version":"CTP-ENVELOPE-v1"}"#;
-const KAT_SIGNING_INPUT_HEX: &str = "6166666964617669742e63727970746f2d74727573742d706c616e652e7631006166666964617669742e63727970746f2d74727573742d706c616e652e76310000000000000001ac7b22616c676f726974686d223a224553323536222c2261756469656e6365223a226166666964617669742e6b6174222c22657870697265735f6174223a343130323434343830302c2267656e65726174696f6e223a312c226b65795f6964223a2261666b315f61396333626434343631393565326532222c226e6f6e6365223a5b32352c3130372c3231372c34362c3134312c39342c39352c35342c3132302c37322c3230342c35392c34392c3135342c3234342c34325d2c226e6f745f6265666f7265223a313730303030303030302c22706f6c6963795f65706f6368223a312c2270726f66696c65223a22434c4153534943414c222c227265766f636174696f6e5f65706f6368223a302c227375626a6563745f646967657374223a5b3230362c36332c31312c32362c3132362c38302c3231382c3234352c3139302c3139312c3131302c3230332c3234302c35342c35322c39342c33362c3134312c32302c38382c352c3132372c36332c3132312c3235302c3132382c3130392c36362c3231302c3131302c36382c39375d2c2276657273696f6e223a224354502d454e56454c4f50452d7631227d";
+fn sha512_hex(bytes: &[u8]) -> String {
+    hex(&sha512(bytes))
+}
+
+/// One oracle event in canonical (alphabetical-key) form.
+fn oracle_event(i: u64, event_type: &str, object: Value, payload: &str) -> Value {
+    json!({
+        "event_type": event_type,
+        "id": format!("evt-{i}"),
+        "objects": [object],
+        "payload_commitment": sha512_hex(payload.as_bytes()),
+        "seq": i,
+    })
+}
+
+/// The three events the `assemble` request below describes.
+fn oracle_events() -> Vec<Value> {
+    vec![
+        oracle_event(
+            0,
+            "build",
+            json!({"id": "repo", "obj_type": "git", "qualifier": "main"}),
+            "compile step\n",
+        ),
+        oracle_event(
+            1,
+            "test",
+            json!({"id": "suite", "obj_type": "test-suite", "qualifier": "unit"}),
+            "unit tests\n",
+        ),
+        oracle_event(
+            2,
+            "deploy",
+            json!({"id": "svc", "obj_type": "service", "qualifier": null}),
+            "ship it\n",
+        ),
+    ]
+}
+
+/// Independent recomputation of the rolling SHA-512 chain.
+fn oracle_chain(events: &[Value]) -> String {
+    let mut acc = sha512_hex(GENESIS_SEED.as_bytes());
+    for e in events {
+        let mut buf = acc.clone().into_bytes();
+        buf.extend(serde_json::to_vec(e).expect("event serializes"));
+        acc = sha512_hex(&buf);
+    }
+    acc
+}
+
+fn receipt_of(events: Vec<Value>, chain_hash: &str) -> Value {
+    json!({"chain_hash": chain_hash, "events": events, "format_version": "core/v1"})
+}
+
+/// The oracle receipt for the three-event request.
+fn golden() -> Value {
+    let events = oracle_events();
+    let chain = oracle_chain(&events);
+    receipt_of(events, &chain)
+}
+
+fn assemble_request() -> Value {
+    json!({"op": "assemble", "events": [
+        {"event_type": "build",  "objects": ["repo:git:main"],         "payload": "compile step\n"},
+        {"event_type": "test",   "objects": ["suite:test-suite:unit"], "payload": "unit tests\n"},
+        {"event_type": "deploy", "objects": ["svc:service"],           "payload": "ship it\n"},
+    ]})
+}
 
 #[test]
 fn exports_the_abi_and_reports_its_release_identity() {
@@ -32,11 +101,12 @@ fn exports_the_abi_and_reports_its_release_identity() {
     let caps = h.call(json!({"op": "capabilities"}));
     assert_eq!(caps["ok"], true);
     assert_eq!(caps["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(caps["genesis_seed"], "affidavit-v26.9.28-genesis");
+    assert_eq!(caps["genesis_seed"], GENESIS_SEED);
+    assert_eq!(caps["hash"], "sha512");
 }
 
 #[test]
-fn accepts_a_real_affi_receipt() {
+fn accepts_an_independently_derived_receipt() {
     let mut h = Host::new();
     let v = h.call(json!({"op": "verify", "receipt": golden()}));
     assert_eq!(v["ok"], true, "{v}");
@@ -60,39 +130,41 @@ fn accepts_a_real_affi_receipt() {
             "evaluate_profile"
         ]
     );
+    // Digests are SHA-512: 128 lowercase hex chars.
+    assert_eq!(golden()["chain_hash"].as_str().unwrap().len(), 128);
 }
 
 #[test]
-fn rejects_a_tampered_receipt_with_the_exact_reason_affi_gives() {
-    // Copied from `affi receipt verify tampered_receipt.json` on the same
-    // fixture: same stored and recomputed hashes, same wording.
+fn rejects_a_tampered_receipt_with_the_exact_reason() {
     let mut h = Host::new();
-    let receipt: Value = serde_json::from_str(TAMPERED).unwrap();
-    let v = h.call(json!({"op": "verify", "receipt": receipt}));
+    let stored = golden()["chain_hash"].as_str().unwrap().to_string();
+    let mut events = oracle_events();
+    events[1]["event_type"] = json!("tampered");
+    let recomputed = oracle_chain(&events);
+    assert_ne!(recomputed, stored, "the mutation must move the chain hash");
+    let v = h.call(json!({"op": "verify", "receipt": receipt_of(events, &stored)}));
+    assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["accepted"], false);
     assert_eq!(
         v["reason"],
-        "chain_integrity: chain hash mismatch: stored d6cd5e0c07671707d34d5e65c42964a82f06776b93d0e33457b5a6dcf7765be0, recomputed 1f1d040c94289281daa2c13b18d4cda9b1a28c59ba323285febc20971f461d7a"
+        format!("chain_integrity: chain hash mismatch: stored {stored}, recomputed {recomputed}")
     );
 }
 
 #[test]
-fn assemble_reproduces_affi_byte_for_byte() {
-    // The golden receipt came from three `affi receipt emit` calls whose payload
-    // files held these exact bytes (with trailing newline).
+fn assemble_reproduces_the_independent_oracle_byte_for_byte() {
     let mut h = Host::new();
-    let r = h.call(json!({"op": "assemble", "events": [
-        {"event_type": "build",  "objects": ["repo:git:main"],             "payload": "compile step\n"},
-        {"event_type": "test",   "objects": ["suite:test-suite:unit"],     "payload": "unit tests\n"},
-        {"event_type": "deploy", "objects": ["svc:service"],               "payload": "ship it\n"},
-    ]}));
+    let r = h.call(assemble_request());
     assert_eq!(r["ok"], true, "{r}");
     assert_eq!(
         r["receipt"],
         golden(),
-        "wasm assemble diverged from real affi output"
+        "wasm assemble diverged from the independent SHA-512 oracle"
     );
     assert_eq!(r["chain_hash"], golden()["chain_hash"]);
+    // The native rlib answers the same bytes.
+    let raw = serde_json::to_vec(&assemble_request()).unwrap();
+    assert_eq!(h.call_raw(&raw), affidavit_wasm::abi::call(&raw));
 }
 
 #[test]
@@ -103,37 +175,19 @@ fn native_and_wasm_answer_byte_identically() {
     let requests = [
         json!({"op": "capabilities"}),
         json!({"op": "verify", "receipt": golden()}),
+        assemble_request(),
         json!({"op": "commit", "payload": "héllo wörld ✓"}),
-        json!({"op": "mine", "receipts": [golden(), golden()]}),
+        json!({"op": "jcs_canonicalize", "json": "{\"b\":1,\"a\":2}"}),
+        json!({"op": "derive_subject_digest", "domain_tag": "affidavit-paid-delivery/v1",
+               "subject": "paid-delivery:evt-001"}),
+        json!({"op": "verify_signature", "alg": "ES256", "public_key_hex": "00",
+               "signature_hex": "00", "signing_input_hex": "72"}),
+        json!({"op": "mine", "receipts": [golden()]}),
         json!({"op": "conform", "model": [golden()], "trace": golden()}),
-        json!({
-            "op": "verify_signature_input",
-            "envelope_json": KAT_CANONICAL,
-            "expected_signing_input_hex": KAT_SIGNING_INPUT_HEX,
-        }),
-        json!({
-            "op": "certify_authzen_evidence",
-            "request": {
-                "subject": {"type": "user", "id": "alice@example.com"},
-                "resource": {"type": "account", "id": "123"},
-                "action": {"name": "can_read", "properties": {"method": "GET"}},
-                "context": {"time": "1985-10-26T01:22-07:00"}
-            },
-            "decision": true,
-            "policy_decision_point": "https://pdp.example.com",
-            "expected_policy_decision_point": "https://pdp.example.com",
-            "expected_principal": "alice@example.com",
-            "expected_effect_digest": "123"
-        }),
-        json!({
-            "op": "certify_spiffe_evidence",
-            "spiffe_id": "spiffe://prod.acme.com/billing/api",
-            "expected_spiffe_id": "spiffe://prod.acme.com/billing/api",
-            "expected_trust_domain": "prod.acme.com",
-            "svid_type": "x509",
-            "bundle_digest": "sha256:canonical-example-bundle",
-            "verified": true
-        }),
+        json!({"op": "verify_signature_input", "envelope_json": "{}",
+               "expected_signing_input_hex": "00"}),
+        json!({"op": "certify_authzen_evidence"}),
+        json!({"op": "certify_spiffe_evidence"}),
         json!({"op": "nope"}),
     ];
     for req in requests {
@@ -147,96 +201,73 @@ fn native_and_wasm_answer_byte_identically() {
 }
 
 #[test]
-fn verifies_a_kat_envelope_inside_the_sandbox() {
-    // The compiled module recomputes the envelope's signing pre-image and
-    // matches it against the rendered plane's known-answer vector — the
-    // signature-binding surface witnessed on the deployed subject, not just
-    // natively.
+fn retired_and_removed_ops_are_typed_refusals_in_the_sandbox() {
     let mut h = Host::new();
-    let r = h.call(json!({
-        "op": "verify_signature_input",
-        "envelope_json": KAT_CANONICAL,
-        "expected_signing_input_hex": KAT_SIGNING_INPUT_HEX,
-    }));
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(r["verified"], true, "{r}");
-    assert_eq!(r["signing_input_hex"], KAT_SIGNING_INPUT_HEX);
-
-    // One flipped bit in the expectation: a mismatch, not an error.
-    let mut expected = KAT_SIGNING_INPUT_HEX.to_string();
-    let last = expected.len() - 1;
-    let flip = if expected.ends_with('d') { "e" } else { "d" };
-    expected.replace_range(last.., flip);
-    let r = h.call(json!({
-        "op": "verify_signature_input",
-        "envelope_json": KAT_CANONICAL,
-        "expected_signing_input_hex": expected,
-    }));
-    assert_eq!(r["ok"], true, "{r}");
-    assert_eq!(r["verified"], false, "{r}");
+    let caps = h.call(json!({"op": "capabilities"}));
+    let advertised: Vec<&str> = caps["ops"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    for op in [
+        "mine",
+        "conform",
+        "verify_signature_input",
+        "certify_authzen_evidence",
+        "certify_spiffe_evidence",
+        "smt_absence_verify",
+        "smt_inclusion_verify",
+        "range_proof_verify",
+    ] {
+        assert!(!advertised.contains(&op), "`{op}` must not be advertised");
+        let r = h.call(json!({"op": op}));
+        assert_eq!(r["ok"], false, "{op}: {r}");
+        let code = r["error"]["code"].as_str().unwrap();
+        if op == "verify_signature_input" {
+            // Retired: either dropped from dispatch (unknown_op) or answered
+            // as a typed `unsupported` malformed refusal. Never a success.
+            let msg = r["error"]["message"].as_str().unwrap_or("");
+            assert!(
+                code == "unknown_op" || (code == "malformed" && msg.starts_with("unsupported")),
+                "{op}: {r}"
+            );
+        } else {
+            assert_eq!(code, "unknown_op", "{op}: {r}");
+        }
+    }
 }
 
 #[test]
-fn certifies_authzen_and_spiffe_evidence_inside_the_sandbox() {
+fn derives_the_sha512_subject_digest_inside_the_sandbox() {
     let mut h = Host::new();
-
-    let authzen = h.call(json!({
-        "op": "certify_authzen_evidence",
-        "request": {
-            "subject": {"type": "user", "id": "alice@example.com"},
-            "resource": {"type": "account", "id": "123"},
-            "action": {"name": "can_read", "properties": {"method": "GET"}},
-            "context": {"time": "1985-10-26T01:22-07:00"}
-        },
-        "decision": true,
-        "policy_decision_point": "https://pdp.example.com",
-        "expected_policy_decision_point": "https://pdp.example.com",
-        "expected_principal": "alice@example.com",
-        "expected_effect_digest": "123"
-    }));
-    assert_eq!(authzen["ok"], true, "{authzen}");
-    assert_eq!(authzen["certified"], true);
-    assert_eq!(authzen["authority"], "NONE");
-    assert_eq!(authzen["consequence"], "EVIDENCE_ONLY");
-    assert_eq!(authzen["action"], "can_read");
-
-    let spiffe = h.call(json!({
-        "op": "certify_spiffe_evidence",
-        "spiffe_id": "spiffe://prod.acme.com/billing/api",
-        "expected_spiffe_id": "spiffe://prod.acme.com/billing/api",
-        "expected_trust_domain": "prod.acme.com",
-        "svid_type": "x509",
-        "bundle_digest": "sha256:canonical-example-bundle",
-        "verified": true
-    }));
-    assert_eq!(spiffe["ok"], true, "{spiffe}");
-    assert_eq!(spiffe["certified"], true);
-    assert_eq!(spiffe["trust_domain"], "prod.acme.com");
-    assert_eq!(spiffe["path"], "/billing/api");
-    assert_eq!(spiffe["authority"], "NONE");
-
-    let jwt = h.call(json!({
-        "op": "certify_spiffe_evidence",
-        "spiffe_id": "spiffe://prod.acme.com/billing/api",
-        "expected_spiffe_id": "spiffe://prod.acme.com/billing/api",
-        "expected_trust_domain": "prod.acme.com",
-        "svid_type": "jwt",
-        "bundle_digest": "sha256:canonical-example-bundle",
-        "verified": true
-    }));
-    assert_eq!(jwt["ok"], false, "{jwt}");
-    assert_eq!(jwt["error"]["code"], "jwt_not_admitted");
+    let (tag, subject) = ("affidavit-paid-delivery/v1", "paid-delivery:evt-001");
+    let mut pre = Vec::new();
+    pre.extend_from_slice(tag.as_bytes());
+    pre.push(0);
+    pre.extend_from_slice(tag.as_bytes());
+    pre.push(0);
+    pre.extend_from_slice(&(subject.len() as u64).to_be_bytes());
+    pre.extend_from_slice(subject.as_bytes());
+    let r = h.call(json!({"op": "derive_subject_digest", "domain_tag": tag, "subject": subject}));
+    assert_eq!(r["ok"], true, "{r}");
+    assert_eq!(r["pre_image_hex"], hex(&pre));
+    assert_eq!(r["digest_hex"], sha512_hex(&pre));
+    assert_eq!(r["digest_hex"].as_str().unwrap().len(), 128);
 }
 
 #[test]
-fn mines_and_conforms_over_a_real_receipt() {
+fn canonicalizes_json_with_a_domain_separated_sha512_commitment() {
     let mut h = Host::new();
-    let m = h.call(json!({"op": "mine", "receipts": [golden()]}));
-    assert_eq!(m["activities"], json!(["build", "deploy", "test"]));
-    assert_eq!(m["all_accepted"], true);
-    let c = h.call(json!({"op": "conform", "model": [golden()], "trace": golden()}));
-    assert_eq!(c["verdict"], "conformant");
-    assert_eq!(c["fitness"], 1.0);
+    let r = h.call(json!({"op": "jcs_canonicalize", "json": "{\"b\":1,\"a\":2}"}));
+    assert_eq!(r["ok"], true, "{r}");
+    let canon: &[u8] = br#"{"a":2,"b":1}"#;
+    assert_eq!(r["canonical_json"], r#"{"a":2,"b":1}"#);
+    assert_eq!(
+        r["commitment"],
+        hex(&sha512_domain(JCS_DOMAIN_TAG, &[canon]))
+    );
+    assert_ne!(r["commitment"], sha512_hex(canon));
 }
 
 #[test]

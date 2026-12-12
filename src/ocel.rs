@@ -3,13 +3,13 @@
 //! Owned by the `ocel` phase-2 agent. Codes against `crate::types`.
 //!
 //! This module turns raw operation inputs into well-formed [`OperationEvent`]s.
-//! An event commits to its payload bytes (BLAKE3) rather than carrying them, so
+//! An event commits to its payload bytes (SHA-512) rather than carrying them, so
 //! a verifier can check the commitment without ever seeing the payload. Logical
 //! sequence numbers come from a caller-provided monotonic counter — never
 //! wall-clock — preserving determinism.
 
 pub use crate::error::OcelError;
-use crate::types::{Blake3Hash, ObjectRef, OperationEvent};
+use crate::types::{ObjectRef, OperationEvent, Sha512Hash};
 
 /// A monotonic logical sequence counter for assigning event `seq` values.
 ///
@@ -111,7 +111,7 @@ pub fn parse_object_ref(spec: &str) -> std::result::Result<ObjectRef, OcelError>
 
 /// Construct an [`OperationEvent`] from its parts, committing to payload bytes.
 ///
-/// The `payload_commitment` is `BLAKE3(payload)` — the raw payload is never
+/// The `payload_commitment` is `SHA-512(payload)` — the raw payload is never
 /// stored. The `seq` is drawn from `counter`, advancing it by one. The `id` is
 /// derived deterministically as `evt-{seq}` so a fixed call sequence is stable.
 /// The resulting event is validated before it is returned.
@@ -146,7 +146,7 @@ pub fn build_event(
         seq,
         event_type,
         objects,
-        payload_commitment: Blake3Hash::from_bytes(payload),
+        payload_commitment: Sha512Hash::from_bytes(payload),
     };
     validate_event(&event)?;
     Ok(event)
@@ -185,8 +185,8 @@ mod tests {
         let e1 = build_event("write", vec![object_ref("o1", "file")], b"hello", &mut c1).unwrap();
         let e2 = build_event("write", vec![object_ref("o1", "file")], b"hello", &mut c2).unwrap();
         assert_eq!(e1.payload_commitment, e2.payload_commitment);
-        assert_eq!(e1.payload_commitment, Blake3Hash::from_bytes(b"hello"));
-        assert_ne!(e1.payload_commitment, Blake3Hash::from_bytes(b"world"));
+        assert_eq!(e1.payload_commitment, Sha512Hash::from_bytes(b"hello"));
+        assert_ne!(e1.payload_commitment, Sha512Hash::from_bytes(b"world"));
     }
 
     #[test]

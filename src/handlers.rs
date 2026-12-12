@@ -2,7 +2,7 @@
 //!
 //! Every `#[verb]` wrapper in `src/verbs/` calls one function here with the
 //! exact parameter list declared in the ontology.  This module adapts those
-//! uniform parameters to the load-bearing BLAKE3/verifier logic in `crate::cli`
+//! uniform parameters to the load-bearing SHA-512/verifier logic in `crate::cli`
 //! and provides implementations for all 59 verbs in the maximalist nexus surface.
 
 use crate::error::AffidavitError;
@@ -134,247 +134,93 @@ fn print_json_or<F: FnOnce()>(
 // EMISSION CLUSTER
 // ============================================================================
 
-/// Hex-decode exactly 64 hex chars into a 32-byte digest, or None.
-fn decode_hex_32(s: &str) -> Option<[u8; 32]> {
-    if s.len() != 64 {
+/// Hex-decode exactly `2 * N` hex chars into an `N`-byte array, or None.
+fn hex_decode_n<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let bytes = s.trim().as_bytes();
+    if bytes.len() != N.checked_mul(2)? {
         return None;
     }
-    let mut out = [0u8; 32];
-    for (i, chunk) in s.as_bytes().chunks_exact(2).enumerate() {
-        let hi = (chunk[0] as char).to_digit(16)?;
-        let lo = (chunk[1] as char).to_digit(16)?;
-        out[i] = ((hi << 4) | lo) as u8;
+    let mut out = [0u8; N];
+    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let hi = (*pair.first()? as char).to_digit(16)?;
+        let lo = (*pair.get(1)? as char).to_digit(16)?;
+        *slot = ((hi << 4) | lo) as u8;
     }
     Some(out)
 }
 
-/// Format a typed nullifier refusal with its machine code for the response
-/// envelope (e.g. `Anti-replay refusal [0xE103 ReplayEpochMismatch]: ...`).
-fn format_nullifier_refusal(e: crate::replay_nullifier::ReplayNullifierError) -> String {
-    format!(
-        "Anti-replay refusal [0x{:04X} {}]: {e}",
-        e.machine_code(),
-        match &e {
-            crate::replay_nullifier::ReplayNullifierError::ReplayDetected(_) => "ReplayDetected",
-            crate::replay_nullifier::ReplayNullifierError::InvalidPersistenceStorage(_) => {
-                "InvalidPersistenceStorage"
-            }
-            crate::replay_nullifier::ReplayNullifierError::CorruptLedger(_) => "CorruptLedger",
-            crate::replay_nullifier::ReplayNullifierError::ReplayEpochMismatch(_) => {
-                "ReplayEpochMismatch"
-            }
-        }
-    )
+/// Hex-decode an even-length hex string of any length, or None.
+fn hex_decode_vec(s: &str) -> Option<Vec<u8>> {
+    let bytes = s.trim().as_bytes();
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 2);
+    for pair in bytes.chunks_exact(2) {
+        let hi = (*pair.first()? as char).to_digit(16)?;
+        let lo = (*pair.get(1)? as char).to_digit(16)?;
+        out.push(((hi << 4) | lo) as u8);
+    }
+    Some(out)
 }
 
-/// Load (or generate on first run) the snapshot-authentication key from
-/// `state_dir/nullifiers.key` (32 bytes, mode 0600 on unix). The key is
-/// distinct from the epoch key and the wire-identity key: it only ever
-/// authenticates the AFRN snapshot at rest.
-///
-/// Under `AFFI_NULLIFIER_DETERMINISTIC_KEY=1` a fixed compat key is returned
-/// so deterministic test subjects get stable sealed snapshots; like the
-/// deterministic epoch key it must never ship.
-fn load_or_create_nullifier_mac_key(
-    state_dir: &std::path::Path,
-) -> std::result::Result<[u8; 32], NounVerbError> {
-    let deterministic =
-        std::env::var_os("AFFI_NULLIFIER_DETERMINISTIC_KEY").is_some_and(|v| v == "1");
-    if deterministic {
-        return Ok([0x5Eu8; 32]);
-    }
+/// Fill `buf` from the OS entropy source (`/dev/urandom`).
+fn os_random(buf: &mut [u8]) -> Result<()> {
+    use std::io::Read;
+    let mut f = std::fs::File::open("/dev/urandom").map_err(io_err)?;
+    f.read_exact(buf).map_err(io_err)?;
+    Ok(())
+}
 
-    let key_path = state_dir.join("nullifiers.key");
-    if key_path.exists() {
-        let bytes = std::fs::read(&key_path).map_err(|e| {
-            to_noun_verb(AffidavitError::Execution(format!(
-                "Anti-replay key file unreadable [0xE102 InvalidPersistenceStorage]: {e}"
-            )))
-        })?;
-        if bytes.len() != 32 {
-            return Err(to_noun_verb(AffidavitError::Execution(format!(
-                "Anti-replay key file malformed [0xE102 InvalidPersistenceStorage]: expected 32 bytes, got {}",
-                bytes.len()
-            ))));
-        }
-        let mut key = [0u8; 32];
-        key.copy_from_slice(&bytes);
-        return Ok(key);
-    }
+/// Typed refusal envelope for the v2 handlers: `REFUSED_<NAME> [0xE5xx]: ctx`.
+fn refuse_err(r: affidavit_core::Refusal, ctx: &str) -> NounVerbError {
+    NounVerbError::execution_error(format!(
+        "REFUSED_{} [0x{:04X}]: {ctx}",
+        r.name().to_ascii_uppercase(),
+        r.code()
+    ))
+}
 
-    #[cfg(feature = "crypto-trust")]
-    let key: [u8; 32] = {
-        use rand_core::{OsRng, RngCore};
-        let mut k = [0u8; 32];
-        OsRng.fill_bytes(&mut k);
-        k
-    };
-    #[cfg(not(feature = "crypto-trust"))]
-    let key: [u8; 32] = blake3::hash(b"affidavit/nullifier-mac-key/no-crypto-trust").into();
-
+/// Write `data` to `path` with mode 0600, failing if the file already exists
+/// (O_EXCL): a secret is never silently overwritten.
+fn write_secret_excl(path: &str, data: &[u8]) -> Result<()> {
+    use std::io::Write;
     #[cfg(unix)]
-    {
-        use std::io::Write;
+    let mut f = {
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .create_new(true)
+        std::fs::OpenOptions::new()
             .write(true)
+            .create_new(true)
             .mode(0o600)
-            .open(&key_path)
-            .map_err(|e| {
-                to_noun_verb(AffidavitError::Execution(format!(
-                    "Anti-replay key file unwritable [0xE102 InvalidPersistenceStorage]: {e}"
-                )))
-            })?;
-        f.write_all(&key).map_err(|e| {
-            to_noun_verb(AffidavitError::Execution(format!(
-                "Anti-replay key file write failed [0xE102 InvalidPersistenceStorage]: {e}"
-            )))
-        })?;
-    }
-    #[cfg(not(unix))]
-    std::fs::write(&key_path, &key).map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "Anti-replay key file write failed [0xE102 InvalidPersistenceStorage]: {e}"
-        )))
-    })?;
-
-    Ok(key)
-}
-
-/// Load the nullifier registry from `state_dir/nullifiers.bin` (or start fresh
-/// if absent — lawful first run), enforce anti-replay on `wire` via
-/// `check_and_admit`, and persist the full registry snapshot back to disk.
-///
-/// Fail-closed: corrupt/truncated persistence surfaces typed
-/// [`crate::replay_nullifier::ReplayNullifierError::InvalidPersistenceStorage`]
-/// / [`crate::replay_nullifier::ReplayNullifierError::CorruptLedger`] errors;
-/// replay refusals surface with machine codes 0xE101/0xE103. Nothing is
-/// silently swallowed.
-fn emit_ctrt_nullifier_enforced(
-    wire: &[u8; 352],
-    state_dir: &std::path::Path,
-) -> std::result::Result<[u8; 32], NounVerbError> {
-    let nullifier_dir = state_dir;
-    std::fs::create_dir_all(nullifier_dir).map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "Anti-replay persistence unavailable: {e}"
-        )))
-    })?;
-    let nullifier_path = nullifier_dir.join("nullifiers.bin");
-
-    // Epoch key: OS entropy via with_generated_key; the historical constant is
-    // kept only behind AFFI_NULLIFIER_DETERMINISTIC_KEY=1 (documented compat
-    // path for tests/determinism — must never ship).
-    let deterministic =
-        std::env::var_os("AFFI_NULLIFIER_DETERMINISTIC_KEY").is_some_and(|v| v == "1");
-    let mut registry = if deterministic {
-        crate::replay_nullifier::ReplayNullifierRegistry::new([0x26u8; 32], 10_000)
-    } else {
-        #[cfg(feature = "crypto-trust")]
-        {
-            crate::replay_nullifier::ReplayNullifierRegistry::with_generated_key(10_000)
-                .map_err(|e| to_noun_verb(AffidavitError::Execution(format_nullifier_refusal(e))))?
-        }
-        #[cfg(not(feature = "crypto-trust"))]
-        {
-            crate::replay_nullifier::ReplayNullifierRegistry::new([0x26u8; 32], 10_000)
-        }
+            .open(path)
+            .map_err(io_err)?
     };
-
-    // Snapshot authentication key: distinct from both the epoch key and the
-    // wire-identity key, file-persistent (`.affi/nullifiers.key`, mode 0600)
-    // so sealed snapshots remain loadable across runs.
-    let mac_key = load_or_create_nullifier_mac_key(nullifier_dir)?;
-
-    // Restore persisted state through the authenticated snapshot API.
-    // Missing file = fresh registry (lawful first run). Anything unreadable,
-    // unauthenticated (forged/truncated), or structurally corrupt fails
-    // closed with a typed error — nothing silently skipped.
-    if nullifier_path.exists() {
-        let bytes = std::fs::read(&nullifier_path).map_err(|e| {
-            to_noun_verb(AffidavitError::Execution(format!(
-                "Anti-replay persistence unreadable [0xE102 InvalidPersistenceStorage]: {e}"
-            )))
-        })?;
-        registry = crate::replay_nullifier::ReplayNullifierRegistry::unseal(&bytes, &mac_key)
-            .map_err(|e| to_noun_verb(AffidavitError::Execution(format_nullifier_refusal(e))))?;
+    #[cfg(not(unix))]
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(io_err)?;
+    let written = f.write_all(data).and_then(|()| f.sync_all());
+    if let Err(e) = written {
+        // Never leave a truncated secret file behind (we created it exclusively).
+        drop(f);
+        let _ = std::fs::remove_file(path);
+        return Err(io_err(e));
     }
-
-    let nullifier = registry
-        .check_and_admit(wire)
-        .map_err(|e| to_noun_verb(AffidavitError::Execution(format_nullifier_refusal(e))))?;
-
-    // Persist the HMAC-sealed typed snapshot (atomically via temp+rename);
-    // a failed persistence write is surfaced, never swallowed.
-    let snapshot = registry.seal(&mac_key);
-    let tmp_path = nullifier_dir.join("nullifiers.bin.tmp");
-    std::fs::write(&tmp_path, &snapshot).map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "Anti-replay persistence write failed [0xE102 InvalidPersistenceStorage]: {e}"
-        )))
-    })?;
-    std::fs::rename(&tmp_path, &nullifier_path).map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "Anti-replay persistence commit failed [0xE102 InvalidPersistenceStorage]: {e}"
-        )))
-    })?;
-
-    Ok(nullifier)
+    Ok(())
 }
 
-/// `affi receipt emit` — append one operation-event to the working receipt,
-/// or emit a 352B CTRT wire receipt with nullifier anti-replay enforcement.
+/// `affi receipt emit` — append one operation-event to the working receipt.
+///
+/// The legacy 352 B CTRT v1 wire format is retired (E50E LegacyV1Retired);
+/// CTRT v2 records are produced and verified through `artifact sign|verify`.
 pub fn emit(r#type: String, object: String, payload: String, format: Option<String>) -> Result<()> {
     if format.as_deref() == Some("ctrt") {
-        let parent_hash: [u8; 32] = blake3::hash(r#type.as_bytes()).into();
-        let court_id: [u8; 32] = blake3::hash(object.as_bytes()).into();
-        let subject_merkle_root: [u8; 32] = blake3::hash(payload.as_bytes()).into();
-        let compiler_binary_digest: [u8; 32] = [0x5au8; 32];
-        let mut pl = [0u8; crate::wire_ctrt::CTRT_PAYLOAD_SIZE];
-        let p_bytes = payload.as_bytes();
-        let copy_len = p_bytes.len().min(pl.len());
-        pl[..copy_len].copy_from_slice(&p_bytes[..copy_len]);
-
-        let ctrt = crate::wire_ctrt::WireCtrt::new(
-            parent_hash,
-            court_id,
-            subject_merkle_root,
-            compiler_binary_digest,
-            1,
-            1,
-            crate::wire_ctrt::VerdictStatus::Accepted,
-            pl,
-        );
-        let wire = ctrt.serialize();
-
-        // Nullifier anti-replay enforcement (fail-closed):
-        // - missing snapshot file = fresh registry (lawful first run)
-        // - corrupt/truncated snapshot surfaces typed persistence errors
-        //   (InvalidPersistenceStorage / CorruptLedger) — never silently dropped
-        // - refusals surface to the caller with their machine code in the
-        //   response envelope (0xE101 ReplayDetected, 0xE103 ReplayEpochMismatch)
-        // - epoch key drawn from OS entropy (with_generated_key); the historical
-        //   constant key survives only behind the AFFI_NULLIFIER_DETERMINISTIC_KEY=1
-        //   compat path (documented, tests/determinism opt-in only — must not ship)
-        let nullifier = emit_ctrt_nullifier_enforced(&wire, std::path::Path::new(".affi"))?;
-
-        let out_path = format!("receipt_{}.ctrt", to_hex(&nullifier[..8]));
-        std::fs::write(&out_path, wire).map_err(io_err)?;
-        // Digest sidecar (SK4-F1 ingest threading): records the full-wire
-        // BLAKE3 digest at emission so the verify handler can decode through
-        // `deserialize_verified`. This is a co-located corruption-detection
-        // channel, NOT an authenticated/tamper-proof channel — an adversary
-        // who can rewrite the .ctrt can rewrite the sidecar. An adversarial
-        // tamper-evidence channel is UNSUPPORTED here and out of lane scope.
-        let sidecar_path = format!("{out_path}.digest");
-        std::fs::write(&sidecar_path, to_hex(&ctrt.digest())).map_err(io_err)?;
-        outln!(
-            "emitted CTRT wire receipt -> {} (nullifier: {})",
-            out_path,
-            to_hex(&nullifier)
-        );
-        return Ok(());
+        return Err(refuse_err(
+            affidavit_core::Refusal::LegacyV1Retired,
+            "--format ctrt emitted the 352 B v1 wire; use `affi artifact sign --kind ctrt-v2`",
+        ));
     }
 
     // comma-separated object list (interface glue lives here, in the hand seam,
@@ -750,76 +596,32 @@ pub fn verify(
     _profile: Option<String>,
     _strict: Option<bool>,
 ) -> Result<()> {
-    // Check if the file is a 352B CTRT wire receipt
+    // A 352 B CTRT v1 wire is retired (E50E); a CTRT v2 record needs its GMAC
+    // epoch key, so it is verified through `artifact verify`, never here.
     if let Ok(bytes) = std::fs::read(&receipt) {
-        if bytes.len() == crate::wire_ctrt::CTRT_WIRE_SIZE
-            && bytes[0..4] == crate::wire_ctrt::CTRT_MAGIC
-        {
-            // SK4-F1 digest threading: prefer `deserialize_verified` when a
-            // digest sidecar (<receipt>.digest, hex, written at emission) is
-            // available. The sidecar is a co-located corruption-detection
-            // channel, not an authenticated channel — tamper evidence would
-            // require a digest from an out-of-band trusted source (UNSUPPORTED
-            // in this call path). Without a sidecar there is genuinely no
-            // expected digest, so plain `deserialize` remains, acknowledging
-            // the deprecation and the SK4 finding: the payload tail
-            // (151..352) is NOT commitment-checked on this path.
-            let expected_digest: Option<[u8; 32]> =
-                std::fs::read_to_string(format!("{receipt}.digest"))
-                    .ok()
-                    .and_then(|s| decode_hex_32(s.trim()));
-            let parse_result = match expected_digest {
-                Some(digest) => crate::wire_ctrt::WireCtrt::deserialize_verified(&bytes, &digest)
-                    .map_err(|e| e.to_string()),
-                #[allow(deprecated)]
-                None => crate::wire_ctrt::WireCtrt::deserialize(&bytes).map_err(|e| e.to_string()),
-            };
-            match parse_result {
-                Ok(wire_receipt) => {
-                    let d = wire_receipt.digest();
-                    if format.as_deref() == Some("json") {
-                        let out = serde_json::json!({
-                            "verdict": "ACCEPT",
-                            "type": "CTRT-352B",
-                            "digest": to_hex(&d),
-                            "execution_ticks": wire_receipt.execution_ticks,
-                            "elapsed_cycles": wire_receipt.elapsed_cycles,
-                            "status": wire_receipt.verdict_status as u8,
-                        });
-                        outln!(
-                            "{}",
-                            serde_json::to_string_pretty(&out).map_err(|e| to_noun_verb(
-                                AffidavitError::Execution(e.to_string())
-                            ))?
-                        );
-                    } else {
-                        eprintln!(
-                            "verdict: ACCEPT [CTRT-352B] — wire receipt valid (digest: {})",
-                            to_hex(&d)
-                        );
-                    }
-                    return Ok(());
-                }
-                Err(e) => {
-                    if format.as_deref() == Some("json") {
-                        let out = serde_json::json!({
-                            "verdict": "REJECT",
-                            "type": "CTRT-352B",
-                            "reason": e.to_string(),
-                        });
-                        outln!(
-                            "{}",
-                            serde_json::to_string_pretty(&out).map_err(|e2| to_noun_verb(
-                                AffidavitError::Execution(e2.to_string())
-                            ))?
-                        );
-                    } else {
-                        eprintln!("verdict: REJECT [CTRT-352B] — {}", e);
-                    }
-                    use crate::diag::exit_codes;
-                    std::process::exit(exit_codes::REJECT);
-                }
+        if bytes.len() == 352 && bytes.get(0..4) == Some(b"CTRT".as_slice()) {
+            let r = affidavit_core::Refusal::LegacyV1Retired;
+            if format.as_deref() == Some("json") {
+                let out = serde_json::json!({
+                    "verdict": "REJECT",
+                    "type": "CTRT-352B",
+                    "code": format!("E{:03X}", r.code() & 0x0FFF),
+                    "reason": r.name(),
+                });
+                outln!(
+                    "{}",
+                    serde_json::to_string_pretty(&out)
+                        .map_err(|e| to_noun_verb(AffidavitError::Execution(e.to_string())))?
+                );
+            } else {
+                eprintln!(
+                    "verdict: REJECT [CTRT-352B] — legacy v1 wire retired (0x{:04X} {})",
+                    r.code(),
+                    r.name()
+                );
             }
+            use crate::diag::exit_codes;
+            std::process::exit(exit_codes::REJECT);
         }
     }
 
@@ -1030,7 +832,7 @@ pub fn verify_compliance(receipt: String, framework: String, format: Option<Stri
             (
                 "access-control",
                 verdict.accepted,
-                "BLAKE3 chain verifies access integrity",
+                "SHA-512 chain verifies access integrity",
             ),
             (
                 "audit-log",
@@ -1123,7 +925,7 @@ pub fn attest(
         "_type": att_type,
         "subject": [{
             "name": receipt,
-            "digest": {"blake3": parsed.chain_hash}
+            "digest": {"sha512": parsed.chain_hash}
         }],
         "predicateType": format!("https://slsa.dev/provenance/{att_type}"),
         "predicate": {
@@ -1133,7 +935,7 @@ pub fn attest(
             "metadata": {"completeness": {"parameters": true, "environment": false}},
             "materials": parsed.events.iter().map(|e| serde_json::json!({
                 "uri": format!("event:{}", e.id),
-                "digest": {"blake3": e.payload_commitment.as_hex()}
+                "digest": {"sha512": e.payload_commitment.as_hex()}
             })).collect::<Vec<_>>()
         }
     });
@@ -1721,56 +1523,8 @@ pub fn conformance(receipt: String) -> Result<()> {
     Ok(())
 }
 
-/// FIPS 204 context string for seal/v2 (matches `affidavit_core::sealed::DOMAIN_SEAL`).
+/// FIPS 204 context string for seal/v2 (ML-DSA-87 pure, explicit context).
 const SEAL_V2_CTX: &[u8] = b"affidavit-core/seal/v2";
-
-fn parse_normative_arcs(model_path: &str) -> Result<Vec<(String, String)>> {
-    let raw = std::fs::read_to_string(model_path).map_err(io_err)?;
-    let v: serde_json::Value =
-        serde_json::from_str(&raw).map_err(|e| NounVerbError::execution_error(e.to_string()))?;
-    let arr = v.as_array().ok_or_else(|| {
-        NounVerbError::execution_error(
-            "REFUSED_MODEL_SHAPE: --model must be a JSON array of [source, target] pairs",
-        )
-    })?;
-    let mut arcs = Vec::with_capacity(arr.len());
-    for (i, item) in arr.iter().enumerate() {
-        let pair = item.as_array().ok_or_else(|| {
-            NounVerbError::execution_error(format!(
-                "REFUSED_MODEL_SHAPE: arc {i} is not a [source, target] array"
-            ))
-        })?;
-        if pair.len() != 2 {
-            return Err(NounVerbError::execution_error(format!(
-                "REFUSED_MODEL_SHAPE: arc {i} must have exactly two strings"
-            )));
-        }
-        let s = pair[0].as_str().ok_or_else(|| {
-            NounVerbError::execution_error(format!(
-                "REFUSED_MODEL_SHAPE: arc {i} source not string"
-            ))
-        })?;
-        let t = pair[1].as_str().ok_or_else(|| {
-            NounVerbError::execution_error(format!(
-                "REFUSED_MODEL_SHAPE: arc {i} target not string"
-            ))
-        })?;
-        arcs.push((s.to_owned(), t.to_owned()));
-    }
-    Ok(arcs)
-}
-
-fn arcs_from_observed_dfg(ocel: &wasm4pm_compat::ocel::OCEL) -> Vec<(String, String)> {
-    let dfg = crate::mining::ocel_compat_court::discover_ocel_dfg(ocel);
-    let mut arcs: Vec<(String, String)> = dfg
-        .edges
-        .iter()
-        .map(|e| (e.source.clone(), e.target.clone()))
-        .collect();
-    arcs.sort();
-    arcs.dedup();
-    arcs
-}
 
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -1796,7 +1550,7 @@ fn parse_hex_bytes(s: &str, expected: usize) -> Result<Vec<u8>> {
 }
 
 /// `affi receipt proof-carrying` — mint a seal/v2 subject from grounded OCEL
-/// DFG fitness/precision (admit_flat → scores → BLAKE3 digest).
+/// DFG fitness/precision (admit_flat → scores → SHA-512 digest).
 ///
 /// Inputs (exactly one):
 /// - `--receipt PATH` — admitted receipt projected via fixture_ocel
@@ -1806,8 +1560,7 @@ fn parse_hex_bytes(s: &str, expected: usize) -> Result<Vec<u8>> {
 /// observed DFG is used as the normative model (self-conformance; fitness 1
 /// when the log is non-empty).
 ///
-/// `--seal-seed` (32-byte hex) signs the subject under seal/v2 when built with
-/// `--features crypto-trust`; otherwise typed `REFUSED_UNSUPPORTED`.
+/// `--seal-seed` (32-byte hex ML-DSA-87 seed) signs the subject under seal/v2.
 #[allow(clippy::too_many_arguments)] // CLI surface mirrors clap verb args 1:1
 pub fn proof_carrying(
     receipt: Option<String>,
@@ -1819,119 +1572,22 @@ pub fn proof_carrying(
     out: Option<String>,
     seal_seed: Option<String>,
 ) -> Result<()> {
-    let log_ref = log_ref.unwrap_or_else(|| "log:cli".to_owned());
-    if log_ref.trim().is_empty() {
-        return Err(NounVerbError::execution_error(
-            "REFUSED_OCEL_CONFORMANCE_UNGROUNDED: --log-ref must be non-empty",
-        ));
-    }
-    let ocel = match (receipt.as_deref(), ocel_path.as_deref()) {
-        (Some(r), None) => {
-            let parsed = adapt(crate::cli::show(r))?;
-            let admitted = adapt(
-                crate::admission::admit(parsed)
-                    .map_err(|refused| anyhow::anyhow!("admission refused: {refused}")),
-            )?;
-            crate::mining::ocel_flatten_loss_court::fixture_ocel(&admitted.value)
-                .map_err(|e| NounVerbError::execution_error(e.to_string()))?
-        }
-        (None, Some(path)) => {
-            let raw = std::fs::read_to_string(path).map_err(io_err)?;
-            let admitted = crate::mining::ocel_compat_import::admit_foreign_ocel_json(&raw)
-                .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
-            admitted.ocel
-        }
-        (Some(_), Some(_)) => {
-            return Err(NounVerbError::execution_error(
-                "REFUSED_INPUT_AMBIGUOUS: pass exactly one of --receipt or --ocel",
-            ));
-        }
-        (None, None) => {
-            return Err(NounVerbError::execution_error(
-                "REFUSED_INPUT_MISSING: pass --receipt PATH or --ocel PATH",
-            ));
-        }
-    };
-
-    let normative = match model.as_deref() {
-        Some(p) => parse_normative_arcs(p)?,
-        None => arcs_from_observed_dfg(&ocel),
-    };
-    if normative.is_empty() {
-        return Err(NounVerbError::execution_error(
-            "REFUSED_EMPTY_MODEL: no DFG arcs available (empty log or empty --model)",
-        ));
-    }
-
-    let pc = crate::mining::ocel_proof_carrying::proof_carrying_dfg_conformance(
-        &ocel,
-        &object_type,
-        &log_ref,
-        &normative,
-    )
-    .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
-
-    #[allow(unused_mut)] // mutated only under crypto-trust + --seal-seed
-    let mut body = serde_json::json!({
-        "profile": "affidavit/ocel-conformance-subject/v1",
-        "seal_context": std::str::from_utf8(SEAL_V2_CTX).unwrap_or("affidavit-core/seal/v2"),
-        "object_type": pc.scores.object_type,
-        "log_ref": pc.scores.log_ref,
-        "fitness": pc.scores.fitness,
-        "precision": pc.scores.precision,
-        "normative_arcs": normative.iter().map(|(a,b)| vec![a, b]).collect::<Vec<_>>(),
-        "subject_digest": hex_encode(&pc.subject_digest),
-        "subject_digest_bytes": 32,
-    });
-
-    if let Some(seed_hex) = seal_seed.as_deref() {
-        #[cfg(feature = "crypto-trust")]
-        {
-            let seed_bytes = parse_hex_bytes(seed_hex, 32)?;
-            let mut seed = [0u8; 32];
-            seed.copy_from_slice(&seed_bytes);
-            let kp = crate::crypto_trust_pqc::ml_dsa65_from_seed(&seed);
-            let sig = crate::deontic::sign_with_context_raw(&seed, &pc.subject_digest, SEAL_V2_CTX)
-                .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
-            body["seal"] = serde_json::json!({
-                "alg": "ML-DSA-65",
-                "ctx": std::str::from_utf8(SEAL_V2_CTX).unwrap_or(""),
-                "pk": hex_encode(&kp.public),
-                "sig": hex_encode(&sig),
-            });
-        }
-        #[cfg(not(feature = "crypto-trust"))]
-        {
-            let _ = seed_hex;
-            return Err(NounVerbError::execution_error(
-                "REFUSED_UNSUPPORTED: --seal-seed requires rebuild with --features crypto-trust",
-            ));
-        }
-    }
-
-    let rendered = serde_json::to_string_pretty(&body)
-        .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
-    if let Some(path) = out.as_deref() {
-        std::fs::write(path, &rendered).map_err(io_err)?;
-    }
-    if format.as_deref() == Some("json") || out.is_some() {
-        outln!("{rendered}");
-    } else {
-        outln!(
-            "proof-carrying [{object_type}] fitness={:.3} precision={:.3}",
-            pc.scores.fitness,
-            pc.scores.precision
-        );
-        outln!("subject_digest={}", hex_encode(&pc.subject_digest));
-        outln!(
-            "seal_context={}",
-            std::str::from_utf8(SEAL_V2_CTX).unwrap_or("")
-        );
-        if body.get("seal").is_some() {
-            outln!("seal=ML-DSA-65 (embedded in JSON)");
-        }
-    }
-    Ok(())
+    // The OCEL mining/flatten/import courts were removed with the legacy core
+    // modules; the DFG conformance subject cannot be minted. Fail closed.
+    let _ = (
+        receipt,
+        ocel_path,
+        object_type,
+        log_ref,
+        model,
+        format,
+        out,
+        seal_seed,
+    );
+    Err(refuse_err(
+        affidavit_core::Refusal::Unsupported,
+        "proof-carrying: OCEL DFG conformance courts removed in v26.12.8",
+    ))
 }
 
 /// `affi receipt proof-carrying-verify` — verify seal/v2 over a subject JSON.
@@ -1940,17 +1596,7 @@ pub fn proof_carrying_verify(
     pk_hex: String,
     format: Option<String>,
 ) -> Result<()> {
-    #[cfg(not(feature = "crypto-trust"))]
     {
-        let _ = (subject_path, pk_hex, format);
-        Err(NounVerbError::execution_error(
-            "REFUSED_UNSUPPORTED: proof-carrying-verify requires --features crypto-trust",
-        ))
-    }
-    #[cfg(feature = "crypto-trust")]
-    {
-        use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature, VerifyingKey};
-
         let raw = std::fs::read_to_string(&subject_path).map_err(io_err)?;
         let v: serde_json::Value = serde_json::from_str(&raw)
             .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
@@ -1959,9 +1605,9 @@ pub fn proof_carrying_verify(
                 "REFUSED_SUBJECT_SHAPE: missing subject_digest hex field",
             )
         })?;
-        let digest_bytes = parse_hex_bytes(digest_hex, 32)?;
-        let mut digest = [0u8; 32];
-        digest.copy_from_slice(&digest_bytes);
+        let digest = hex_decode_vec(digest_hex).ok_or_else(|| {
+            NounVerbError::execution_error("REFUSED_HEX_DECODE: subject_digest is not hex")
+        })?;
 
         let sig_hex = v
             .pointer("/seal/sig")
@@ -1971,18 +1617,15 @@ pub fn proof_carrying_verify(
                     "REFUSED_SUBJECT_SHAPE: missing seal.sig (mint with --seal-seed)",
                 )
             })?;
-        let sig = parse_hex_bytes(sig_hex, 3309)?;
-        let pk = parse_hex_bytes(pk_hex.trim(), 1952)?;
+        let sig = hex_decode_vec(sig_hex).ok_or_else(|| {
+            NounVerbError::execution_error("REFUSED_HEX_DECODE: seal.sig is not hex")
+        })?;
+        let pk = hex_decode_vec(&pk_hex).ok_or_else(|| {
+            NounVerbError::execution_error("REFUSED_HEX_DECODE: public key is not hex")
+        })?;
 
-        let encoded = EncodedVerifyingKey::<MlDsa65>::try_from(pk.as_slice()).map_err(|_| {
-            NounVerbError::execution_error("REFUSED_PK_MALFORMED: not an ML-DSA-65 verifying key")
-        })?;
-        let vk = VerifyingKey::<MlDsa65>::decode(&encoded);
-        let parsed = Signature::<MlDsa65>::try_from(sig.as_slice()).map_err(|_| {
-            NounVerbError::execution_error("REFUSED_SIG_MALFORMED: not an ML-DSA-65 signature")
-        })?;
-        let ok = vk.verify_with_context(&digest, SEAL_V2_CTX, &parsed);
-        let empty_ok = vk.verify_with_context(&digest, &[], &parsed);
+        let ok = affidavit_core::mldsa87_verify(&pk, &digest, SEAL_V2_CTX, &sig).is_ok();
+        let empty_ok = affidavit_core::mldsa87_verify(&pk, &digest, &[], &sig).is_ok();
 
         let out = serde_json::json!({
             "verdict": if ok { "ACCEPT" } else { "REJECT" },
@@ -2047,7 +1690,7 @@ pub fn why(receipt: String, format: Option<String>) -> Result<()> {
                     "Re-assemble the receipt with `affi assemble`. Only receipts with format_version=\"core/v1\" are accepted.",
                 ),
                 "chain_integrity" => (
-                    "The rolling BLAKE3 chain hash does not match the stored value. The receipt has been tampered with or the events were reordered.",
+                    "The rolling SHA-512 chain hash does not match the stored value. The receipt has been tampered with or the events were reordered.",
                     "Do not modify receipt files after assembly. Re-run `affi emit` and `affi assemble` to produce a fresh receipt. Use `affi fix` to quarantine the tampered file.",
                 ),
                 "continuity" => (
@@ -2055,8 +1698,8 @@ pub fn why(receipt: String, format: Option<String>) -> Result<()> {
                     "Re-emit all events in order. Each `affi emit` increments seq by 1. Do not manually edit event IDs.",
                 ),
                 "verify_commitments" => (
-                    "One or more event commitment fields are not valid BLAKE3 digests (64 hex characters).",
-                    "Commitment is blake3(payload). Re-emit the event with the original payload; do not edit the commitment field directly.",
+                    "One or more event commitment fields are not valid SHA-512 digests (128 hex characters).",
+                    "Commitment is sha512(payload). Re-emit the event with the original payload; do not edit the commitment field directly.",
                 ),
                 "evaluate_profile" => (
                     "One or more events are missing required fields for the core/v1 profile (event_type or commitment).",
@@ -3181,7 +2824,7 @@ pub fn soc2_audit(
         "report_type": format!("SOC 2 Type {soc2_t}"),
         "receipts_analyzed": receipts.len(),
         "trust_service_criteria": {
-            "security": "chain integrity verified via BLAKE3",
+            "security": "chain integrity verified via SHA-512",
             "availability": "complete event log present",
             "confidentiality": "content-addressed — no PII in chain hashes",
             "processing_integrity": "immutable sealed receipts",
@@ -3322,7 +2965,7 @@ pub fn gdpr_proof(
         "pii_vocabulary": GDPR_PII_VOCAB,
         "scan": pii_marker_json(&scans),
         "personal_data_finding": finding,
-        "integrity_evidence": "BLAKE3 chain ensures no retroactive modification of access records",
+        "integrity_evidence": "SHA-512 chain ensures no retroactive modification of access records",
         "note": "evidence over the receipt chain — legal determination of GDPR compliance requires counsel review",
     });
 
@@ -3407,7 +3050,7 @@ pub fn hipaa(receipts_path: String, out: Option<String>, format: Option<String>)
         "scan": pii_marker_json(&scans),
         "phi_finding": phi_finding,
         "audit_trail": audit_finding,
-        "integrity_evidence": "BLAKE3 content-addressing ensures audit log integrity",
+        "integrity_evidence": "SHA-512 content-addressing ensures audit log integrity",
         "note": "evidence over the receipt chain — legal determination of HIPAA compliance requires counsel review",
     });
 
@@ -3442,7 +3085,7 @@ pub fn pci_dss(receipts_path: String, out: Option<String>, format: Option<String
         "requirements": {
             "req_10_audit_logs": format!("{} events in tamper-evident chain", receipts.iter().map(|r| r.events.len()).sum::<usize>()),
             "req_11_security_testing": "security.* events recorded in receipt chain",
-            "req_6_secure_deployment": format!("{deploy_events} deployment events with BLAKE3 integrity proofs"),
+            "req_6_secure_deployment": format!("{deploy_events} deployment events with SHA-512 integrity proofs"),
             "req_12_policy": "organizational policy events recorded via policy-enforce verb",
         },
         "receipts": receipts.iter().map(|r| serde_json::json!({
@@ -4150,32 +3793,245 @@ pub fn test() -> Result<()> {
 // ============================================================================
 
 /// `affi bench receipt-throughput` — measure emit -> assemble -> verify latency.
-pub fn receipt_throughput(iterations: Option<u32>) -> Result<()> {
-    let iters = iterations.unwrap_or(100);
-    eprintln!("Running receipt-throughput benchmark ({iters} iterations)...");
-    adapt(crate::bench::bench_throughput(iters))
+///
+/// The bench module was removed in the strict CNSA 2.0 migration; the verb
+/// is a typed `REFUSED_UNSUPPORTED`.
+pub fn receipt_throughput(_iterations: Option<u32>) -> Result<()> {
+    Err(refuse_err(
+        affidavit_core::Refusal::Unsupported,
+        "bench receipt-throughput removed with the bench module",
+    ))
 }
 
-/// `affi bench variance` — measure control-flow surprise and its cost.
-pub fn variance(receipt: Option<String>, iterations: Option<u32>) -> Result<()> {
-    let iters = iterations.unwrap_or(100);
-    match receipt {
-        Some(path) => {
-            eprintln!("Benchmarking variance for receipt: {path} ({iters} iterations)...");
-            adapt(crate::bench::bench_variance_on_receipt(&path, iters))
-        }
-        None => {
-            eprintln!("Running standard variance benchmark suite ({iters} iterations)...");
-            adapt(crate::bench::bench_variance_suite(iters))
+/// `affi bench variance` — typed `REFUSED_UNSUPPORTED` (bench module removed).
+pub fn variance(_receipt: Option<String>, _iterations: Option<u32>) -> Result<()> {
+    Err(refuse_err(
+        affidavit_core::Refusal::Unsupported,
+        "bench variance removed with the bench module",
+    ))
+}
+
+/// `affi bench profile` — typed `REFUSED_UNSUPPORTED` (bench module removed).
+pub fn profile(_receipt: Option<String>, _duration: Option<u64>) -> Result<()> {
+    Err(refuse_err(
+        affidavit_core::Refusal::Unsupported,
+        "bench profile removed with the bench module",
+    ))
+}
+
+// ============================================================================
+// C2 / SERVE HANDLERS
+// ============================================================================
+
+/// `affi c2 approve-ref` — build an AFFI-HC2 v2 approval reference.
+///
+/// `reference`: JSON file holding the twelve approval fields (either the object
+/// itself or under `fields`), optional `approver` (default: `principal`).
+/// `key`: hex file with the 32-byte ML-DSA-87 seed. `assertion`: WebAuthn presence
+/// assertion file (non-empty); its SHA-512 is bound into the output. `out`: path of
+/// the JSON result `{message_b64u, envelope_b64u, signature_b64u, body_b64u,
+/// approver, assertion_sha512_unverified}` (the assertion is hashed, not verified).
+pub fn c2_approve_ref(
+    reference: String,
+    key: String,
+    assertion: String,
+    out: String,
+) -> Result<()> {
+    let ref_text = std::fs::read_to_string(&reference).map_err(io_err)?;
+    let ref_json: serde_json::Value = serde_json::from_str(&ref_text).map_err(|e| {
+        NounVerbError::execution_error(format!("REFUSED_C2_INPUT: reference is not JSON: {e}"))
+    })?;
+    let fields = ref_json
+        .get("fields")
+        .filter(|f| f.is_object())
+        .cloned()
+        .unwrap_or_else(|| ref_json.clone());
+    let approver = ref_json
+        .get("approver")
+        .and_then(|a| a.as_str())
+        .or_else(|| fields.get("principal").and_then(|p| p.as_str()))
+        .ok_or_else(|| {
+            NounVerbError::execution_error("REFUSED_C2_INPUT: no approver or fields.principal")
+        })?
+        .to_string();
+    // The approver is unsigned metadata; bind it to the signed principal.
+    if let Some(principal) = fields.get("principal").and_then(|p| p.as_str()) {
+        if principal != approver {
+            return Err(NounVerbError::execution_error(format!(
+                "REFUSED_C2_APPROVER: approver `{approver}` != signed principal `{principal}`"
+            )));
         }
     }
+    let seed_text = zeroize::Zeroizing::new(std::fs::read_to_string(&key).map_err(io_err)?);
+    let assertion_bytes = std::fs::read(&assertion).map_err(io_err)?;
+    if assertion_bytes.is_empty() {
+        return Err(NounVerbError::execution_error(
+            "REFUSED_C2_INPUT: presence assertion file is empty",
+        ));
+    }
+    let request = zeroize::Zeroizing::new(
+        serde_json::json!({
+            "fields": fields,
+            "approver": approver,
+            "private_key_seed_hex": seed_text.trim(),
+        })
+        .to_string(),
+    );
+    let args = [
+        "approve-ref".to_string(),
+        "--mode".to_string(),
+        "build".to_string(),
+    ];
+    let mut stdin = std::io::Cursor::new(request.as_bytes());
+    let mut stdout_buf: Vec<u8> = Vec::new();
+    let mut stderr_buf: Vec<u8> = Vec::new();
+    let code = crate::c2_cli::run(&args, &mut stdin, &mut stdout_buf, &mut stderr_buf);
+    if code != 0 {
+        return Err(NounVerbError::execution_error(format!(
+            "REFUSED_C2_BUILD (exit {code}): {}",
+            String::from_utf8_lossy(&stderr_buf).trim()
+        )));
+    }
+    let mut built: serde_json::Value = serde_json::from_slice(&stdout_buf).map_err(|e| {
+        NounVerbError::execution_error(format!("REFUSED_C2_BUILD: output not JSON: {e}"))
+    })?;
+    if let Some(obj) = built.as_object_mut() {
+        obj.insert("approver".to_string(), serde_json::Value::String(approver));
+        obj.insert(
+            "assertion_sha512_unverified".to_string(),
+            serde_json::Value::String(to_hex(&affidavit_core::sha512(&assertion_bytes))),
+        );
+    }
+    write_new(&out, format!("{built}\n").as_bytes())?;
+    eprintln!("c2 approve-ref: wrote {out}");
+    Ok(())
 }
 
-/// `affi bench profile` — run sustained workload for profiling.
-pub fn profile(receipt: Option<String>, duration: Option<u64>) -> Result<()> {
-    let secs = duration.unwrap_or(30);
-    eprintln!("Running profile workload for {secs} seconds...");
-    adapt(crate::bench::run_profile_workload(secs, receipt.as_deref()))
+fn c2_env_from_json(v: &serde_json::Value) -> Result<crate::crypto_trust_sa2a::Sa2aEnvelope> {
+    let s = |name: &str| -> Result<String> {
+        v.get(name)
+            .and_then(|x| x.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| {
+                NounVerbError::execution_error(format!(
+                    "REFUSED_C2_INPUT: envelope.{name} (string) missing"
+                ))
+            })
+    };
+    let n = |name: &str| -> Result<u64> {
+        v.get(name).and_then(|x| x.as_u64()).ok_or_else(|| {
+            NounVerbError::execution_error(format!(
+                "REFUSED_C2_INPUT: envelope.{name} (unsigned integer) missing"
+            ))
+        })
+    };
+    Ok(crate::crypto_trust_sa2a::Sa2aEnvelope {
+        v: n("v")?,
+        alg: s("alg")?,
+        kid: s("kid")?,
+        profile: s("profile")?,
+        signed_bytes_digest: s("signed_bytes_digest")?,
+        signature: s("signature")?,
+        nonce: s("nonce")?,
+        not_before: n("not_before")?,
+        expires: n("expires")?,
+        audience: s("audience")?,
+    })
+}
+
+/// `affi c2 verify-v2` — verify an AFFI-HC2 v2 approval (ML-DSA-87).
+///
+/// `input`: JSON file `{fields, message_b64u, envelope | envelope_b64u}`;
+/// `pubkey`: hex file or `{"pk": hex}` record; `origin`: when present, must equal
+/// the approval audience.
+pub fn c2_verify_v2(input: String, pubkey: String, origin: Option<String>) -> Result<()> {
+    let text = std::fs::read_to_string(&input).map_err(io_err)?;
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
+        NounVerbError::execution_error(format!("REFUSED_C2_INPUT: input is not JSON: {e}"))
+    })?;
+    let fields = v.get("fields").filter(|f| f.is_object()).ok_or_else(|| {
+        NounVerbError::execution_error("REFUSED_C2_INPUT: fields (object) missing")
+    })?;
+    let approval = crate::c2_cli::approval_from_fields(fields)
+        .map_err(|e| NounVerbError::execution_error(format!("REFUSED_C2_INPUT: {e}")))?;
+    let message = v
+        .get("message_b64u")
+        .and_then(|m| m.as_str())
+        .ok_or_else(|| {
+            NounVerbError::execution_error("REFUSED_C2_INPUT: message_b64u (string) missing")
+        })
+        .and_then(|m| {
+            crate::c2_cli::b64u_decode(m)
+                .map_err(|e| NounVerbError::execution_error(format!("REFUSED_C2_INPUT: {e}")))
+        })?;
+    let env_json: serde_json::Value = match v.get("envelope").filter(|e| e.is_object()) {
+        Some(e) => e.clone(),
+        None => {
+            let b = v
+                .get("envelope_b64u")
+                .and_then(|e| e.as_str())
+                .ok_or_else(|| {
+                    NounVerbError::execution_error(
+                        "REFUSED_C2_INPUT: envelope or envelope_b64u missing",
+                    )
+                })?;
+            let raw = crate::c2_cli::b64u_decode(b)
+                .map_err(|e| NounVerbError::execution_error(format!("REFUSED_C2_INPUT: {e}")))?;
+            serde_json::from_slice(&raw).map_err(|e| {
+                NounVerbError::execution_error(format!("REFUSED_C2_INPUT: envelope JSON: {e}"))
+            })?
+        }
+    };
+    let env = c2_env_from_json(&env_json)?;
+    if let Some(o) = origin.as_deref() {
+        if approval.audience != o {
+            return Err(NounVerbError::execution_error(format!(
+                "REFUSED_C2_ORIGIN: audience {} != origin {o}",
+                approval.audience
+            )));
+        }
+    }
+    let pk = load_public_key(&pubkey)?;
+    crate::crypto_trust_sa2a::verify_v2(&approval, &env, &message, &pk)
+        .map_err(|e| NounVerbError::execution_error(format!("REFUSED_C2_VERIFY: {e}")))?;
+    // Time window (fields are Unix seconds): not_before <= now < expires.
+    let now_s = now_ms()? / 1000;
+    if now_s < approval.not_before {
+        return Err(NounVerbError::execution_error(format!(
+            "REFUSED_C2_NOT_YET_VALID: now {now_s} < not_before {}",
+            approval.not_before
+        )));
+    }
+    if now_s >= approval.expires {
+        return Err(NounVerbError::execution_error(format!(
+            "REFUSED_C2_EXPIRED: now {now_s} >= expires {}",
+            approval.expires
+        )));
+    }
+    let audience_note = if origin.is_some() {
+        "checked"
+    } else {
+        "unchecked"
+    };
+    outln!(
+        "ACCEPT c2 v2 kid={} audience={} audience_check={audience_note}",
+        approval.kid,
+        approval.audience
+    );
+    Ok(())
+}
+
+/// `affi serve stdio` — length-prefixed stdio daemon loop.
+pub fn serve_stdio() -> Result<()> {
+    match crate::serve_stdio::serve_stdio() {
+        0 => Ok(()),
+        code => {
+            // Preserve the typed transport exit code; nothing further reaches the
+            // framed stdout after the daemon loop.
+            eprintln!("serve stdio terminated with transport error (exit {code})");
+            std::process::exit(code);
+        }
+    }
 }
 
 // ============================================================================
@@ -5416,7 +5272,7 @@ fn emit_with_payload(
     // Unique path per call: a digest-only name races under `cargo test
     // --all-targets` when parallel courts stage the same payload bytes and
     // one removes the file before the other reads it.
-    let digest = crate::types::Blake3Hash::from_bytes(payload_bytes).0;
+    let digest = hex_encode(&affidavit_core::sha512(payload_bytes));
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -6410,7 +6266,11 @@ fn load_key_records(store: &str) -> Result<Vec<crate::crypto_trust_keys::KeyReco
 /// Secure Enclave, see `crate::crypto_trust_enclave`, feature
 /// `secure-enclave`), where a secret file cannot exist at all.
 #[cfg(feature = "crypto-trust")]
-pub fn keys_generate(algorithm: String, custodian: String, out: Option<String>) -> Result<()> {
+fn keys_generate_es256_store(
+    algorithm: String,
+    custodian: String,
+    out: Option<String>,
+) -> Result<()> {
     use crate::crypto_trust_es256::Es256SigningKey;
     use crate::crypto_trust_keys::{
         fingerprint_public_key, AlgorithmId, CustodianIdentity, KeyId, KeyOrigin, KeyRecord,
@@ -6477,15 +6337,6 @@ pub fn keys_generate(algorithm: String, custodian: String, out: Option<String>) 
     );
     eprintln!("custody: SOFTWARE (in-process memory); the signing secret never touched disk");
     Ok(())
-}
-
-/// `affi keys generate` — typed refusal when the trust plane is not compiled
-/// into this binary (default features).
-#[cfg(not(feature = "crypto-trust"))]
-pub fn keys_generate(_algorithm: String, _custodian: String, _out: Option<String>) -> Result<()> {
-    Err(to_noun_verb(AffidavitError::Execution(
-        "REFUSED_UNSUPPORTED: the cryptographic trust plane is not compiled into this binary; rebuild with --features crypto-trust".to_string(),
-    )))
 }
 
 /// `affi keys list` — print the registered key records:
@@ -6768,7 +6619,7 @@ struct RevocationSidecarFile {
     checksum: String,
 }
 
-/// The sidecar's checksum: lowercase hex of the domain-separated BLAKE3 digest
+/// The sidecar's checksum: lowercase hex of the domain-separated SHA-512 digest
 /// over `jcs(entries)` under the STORE law's domain tag — the rendered
 /// [`crate::crypto_trust_store::checksum_for`] approach reused for a different
 /// record type (its own signature is typed to `KeyRecord`).
@@ -6909,17 +6760,14 @@ fn cli_hex_decode_variable(text: &str) -> Result<Vec<u8>> {
 ///
 /// Wire forms per algorithm family: SEC1 (uncompressed point, the graph's
 /// declared 65-byte length) for ES256; the raw fixed-length encoding for
-/// ML-DSA-65 (1952 bytes); the raw key bytes for SLH-DSA-SHA2-128s (the graph
-/// row declares no fixed length, so any non-empty byte string is admitted and
-/// fingerprinted as declared). The key is fingerprinted through the rendered
+/// ML-DSA-87 (2592 bytes), the sole PQ id. The key is fingerprinted through the rendered
 /// [`crate::crypto_trust_keys::fingerprint_public_key`] and admitted through
 /// the full [`crate::crypto_trust_store::FileKeyStore`] law, so duplicates
 /// surface as the exact `Registry::Duplicate` refusal and a tampered store is
 /// refused on load.
 ///
-/// Typed refusals: unknown algorithm (`REFUSED_UNSUPPORTED`), flat-hex hybrid
-/// material (`REFUSED_UNSUPPORTED`: the composite wire form is
-/// `es256 || mldsa65`, not a single blob), bad/odd/empty hex (`Parse`), length
+/// Typed refusals: any id outside {ES256, ML-DSA-87}, including removed
+/// ML-DSA-65 / SLH-DSA / hybrid ids (`REFUSED_UNSUPPORTED`), bad/odd/empty hex (`Parse`), length
 /// mismatch against the graph-declared expectation (`Validation` naming the
 /// algorithm's expected length), duplicate key/fingerprint (the store law's
 /// `Registry::Duplicate` passthrough), empty custodian.
@@ -6946,12 +6794,6 @@ pub fn keys_import(
                 admitted.join(", ")
             )))
         })?;
-    if alg == AlgorithmId::HybridEs256MlDsa65 {
-        return Err(to_noun_verb(AffidavitError::Validation(
-            "REFUSED_UNSUPPORTED: flat-hex import is not defined for ES256+ML-DSA-65 (its composite material is es256 || mldsa65); import the halves through their own families".to_string(),
-        )));
-    }
-
     let bytes = cli_hex_decode_variable(&public_key_hex)?;
     match alg.public_key_len() {
         Some(expected) if bytes.len() != expected => {
@@ -6974,22 +6816,7 @@ pub fn keys_import(
     }
     let public = match alg {
         AlgorithmId::Es256 => PublicKeyMaterial::Es256Sec1(bytes),
-        AlgorithmId::MlDsa65 => PublicKeyMaterial::MlDsa65(bytes),
-        AlgorithmId::SlhDsa128s => PublicKeyMaterial::SlhDsa128s(bytes),
-        AlgorithmId::HybridEs256MlDsa65 => {
-            return Err(to_noun_verb(AffidavitError::Validation(
-                "REFUSED_UNSUPPORTED: flat-hex import is not defined for ES256+ML-DSA-65"
-                    .to_string(),
-            )));
-        }
-        // AG1 lane: flat-hex import is an ES256/PQC import seam; Ed25519 and
-        // ES256K keys enter through the witness features instead.
-        AlgorithmId::Ed25519 | AlgorithmId::Es256k => {
-            return Err(to_noun_verb(AffidavitError::Validation(format!(
-                "REFUSED_UNSUPPORTED: flat-hex import is not defined for {}",
-                alg.as_str()
-            ))));
-        }
+        AlgorithmId::MlDsa87 => PublicKeyMaterial::MlDsa87(bytes),
     };
 
     let custodian = custodian.trim().to_string();
@@ -7067,7 +6894,7 @@ pub fn keys_import(
 /// tampered store refuses before any revocation is written. The sidecar
 /// (`revocations.json` beside the store; `.affi/revocations.json` for the
 /// default store) is a local checksummed audit ledger under the STORE law's
-/// checksum approach — domain-separated BLAKE3 over the JCS canonicalization
+/// checksum approach — domain-separated SHA-512 over the JCS canonicalization
 /// of the entries (see [`revocations_checksum`]); a tampered sidecar is a
 /// typed checksum-mismatch refusal and nothing is appended. Entries are
 /// append-ordered; per the lifecycle law, the LATEST entry for a kid governs.
@@ -7365,10 +7192,10 @@ mod keys_lane_tests {
         .expect_err("admitted-but-unsupported import path refused");
         assert!(err.to_string().contains("REFUSED_UNSUPPORTED"));
         assert!(err.to_string().contains("ED25519"));
-        // Hybrid flat-hex: REFUSED_UNSUPPORTED.
+        // Hybrid flat-hex: REFUSED_UNSUPPORTED (not an admitted id).
         let err = keys_import(
-            "ES256+ML-DSA-65".into(),
-            "00".repeat(2017),
+            "ES256+ML-DSA-87".into(),
+            "00".repeat(2657),
             "alice".into(),
             Some(store.clone()),
         )
@@ -7405,16 +7232,29 @@ mod keys_lane_tests {
         assert!(msg.contains("length mismatch for ES256"), "{msg}");
         assert!(msg.contains("expected 65 bytes"), "{msg}");
         assert!(msg.contains("got 32 bytes"), "{msg}");
-        // ML-DSA-65 length mismatch names 1952.
+        // ML-DSA-87 length mismatch names 2592.
         let err = keys_import(
-            "ML-DSA-65".into(),
+            "ML-DSA-87".into(),
             "00".repeat(100),
             "alice".into(),
             Some(store.clone()),
         )
-        .expect_err("short ML-DSA-65 key refused");
+        .expect_err("short ML-DSA-87 key refused");
         let msg = err.to_string();
-        assert!(msg.contains("expected 1952 bytes"), "{msg}");
+        assert!(msg.contains("expected 2592 bytes"), "{msg}");
+        // Removed PQ ids are typed REFUSED_UNSUPPORTED naming ML-DSA-87 as the sole PQ id.
+        for removed in ["ML-DSA-65", "SLH-DSA-SHA2-128S", "ES256+ML-DSA-65"] {
+            let err = keys_import(
+                removed.into(),
+                "00".repeat(1952),
+                "alice".into(),
+                Some(store.clone()),
+            )
+            .expect_err("removed algorithm refused");
+            let msg = err.to_string();
+            assert!(msg.contains("REFUSED_UNSUPPORTED"), "{msg}");
+            assert!(msg.contains("ML-DSA-87"), "{msg}");
+        }
         // Empty custodian: Validation.
         let err = keys_import(
             "ES256".into(),
@@ -7610,24 +7450,41 @@ mod keys_lane_tests {
             .to_string()
             .contains("unknown key afk1_0000000000000000"));
 
-        // A registered ML-DSA-65 key is not an ES256 rotation subject.
+        // A registered ML-DSA-87 key is not an ES256 rotation subject.
         let pk_hex = cli_hex_encode(&vec![
             7u8;
-            AlgorithmId::MlDsa65.public_key_len().unwrap_or(1952)
+            AlgorithmId::MlDsa87.public_key_len().unwrap_or(2592)
         ]);
         keys_import(
-            "ML-DSA-65".into(),
+            "ML-DSA-87".into(),
             pk_hex,
             "pqc-custodian".into(),
             Some(store.clone()),
         )
-        .expect("import ML-DSA-65");
+        .expect("import ML-DSA-87");
         let records = load_key_records(&store).expect("store reads back");
         let pqc_kid = records.last().expect("record").id.0.clone();
         let err = keys_rotate(pqc_kid, Some(store.clone()), None)
             .expect_err("non-ES256 rotation refused");
         assert!(err.to_string().contains("requires an ES256 key"));
         let _ = std::fs::remove_file(&store);
+    }
+
+    /// B75 grep gate + registry law: the trust plane admits exactly
+    /// {ES256, ML-DSA-87}, and this file never names the removed variants.
+    /// Tokens are assembled at runtime so the gate does not match itself.
+    #[test]
+    fn algorithm_registry_is_es256_and_mldsa87_only_and_no_stale_variants() {
+        let names: Vec<&str> = AlgorithmId::all().iter().map(|a| a.as_str()).collect();
+        assert_eq!(names, vec!["ES256", "ML-DSA-87"]);
+        let src = include_str!("handlers.rs");
+        for stale in [
+            ["Ml", "Dsa", "65"].concat(),
+            ["Slh", "Dsa", "128s"].concat(),
+            ["Hybrid", "Es256", "Ml", "Dsa", "65"].concat(),
+        ] {
+            assert!(!src.contains(&stale), "stale variant token {stale} reintroduced");
+        }
     }
 }
 
@@ -8218,7 +8075,7 @@ pub fn evidence_crl_apply(_file: String, _store: Option<String>) -> Result<()> {
 /// The journal is loaded through `StandingJournal::from_jsonl` (the full chain
 /// re-verifies from genesis — a tampered journal is a typed refusal), then the
 /// audit re-derives the RFC 9162 leaf set from the journal entries alone (the
-/// rendered log law: leaf i is BLAKE3 over journal entry i's
+/// rendered log law: leaf i is SHA-512 over journal entry i's
 /// `envelope_commitment` hex) and reports journal depth, leaf depth, and
 /// consistency. When `AFFI_SIGNING_KEY_PATH` custody is present, the current
 /// tree head is additionally published as a signed
@@ -8257,13 +8114,13 @@ fn evidence_heads_core(journal_path: &std::path::Path) -> Result<serde_json::Val
     let journal = load_standing_journal(journal_path)?;
 
     // The audit law: re-derive the leaf set from the journal entries ALONE.
-    // The rendered leaf law is leaf i = BLAKE3 over entry i's
+    // The rendered leaf law is leaf i = SHA-512 over entry i's
     // envelope_commitment hex (documented on crypto_trust_log, recomputed
     // independently by its own court); a journal that fails its chain never
     // reaches this point.
     let mut log = TransparencyLog::new();
     for entry in journal.entries() {
-        log.append(blake3::hash(entry.envelope_commitment.as_bytes()).into());
+        log.append(affidavit_core::sha512(entry.envelope_commitment.as_bytes()).into());
     }
     let head = log.head();
     let tree_size = log.len();
@@ -8685,7 +8542,7 @@ mod evidence_lane_tests {
         .expect("journal loads");
         let mut log = crate::crypto_trust_transparency::TransparencyLog::new();
         for entry in journal.entries() {
-            log.append(blake3::hash(entry.envelope_commitment.as_bytes()).into());
+            log.append(affidavit_core::sha512(entry.envelope_commitment.as_bytes()).into());
         }
         assert_eq!(
             report["head"].as_str().expect("head hex"),
@@ -8895,20 +8752,193 @@ pub fn envelope_export(_sealed_file: String, _format: Option<String>) -> Result<
 // DOSSIER CLUSTER (NATO STANAG 4107 / CTT-DOSSIER-v1)
 // ============================================================================
 
-#[cfg(feature = "crypto-trust")]
-fn load_ctt_signer() -> Result<chicago_tdd_tools::ledger::signing::signer::Signer> {
-    use chicago_tdd_tools::ledger::signing::keys::KeyStore;
-    use chicago_tdd_tools::ledger::signing::signer::Signer;
-    let key = KeyStore::new().load_or_create().map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "KeyStore custody failure: {e}"
-        )))
+/// Suite of the dossier signer: ML-DSA-87 (FIPS 204, CNSA 2.0) through
+/// `affidavit_core::pqc` (deterministic, context-bound). The suite id is part of
+/// the wire (`suite` field of an `AFFI-DOSSIER-v2` document); the legacy
+/// `CTT-DOSSIER-v1` wire carried an ML-DSA-65 signature and is refused by every
+/// verify path with a typed migration message (never mis-verified).
+pub const DOSSIER_SIGNER_SUITE: &str = "ML-DSA-87";
+
+/// Suite id carried by legacy `CTT-DOSSIER-v1` dossiers (refused on verify).
+pub const DOSSIER_LEGACY_SUITE: &str = "ML-DSA-65";
+
+/// Wire discriminator of the ML-DSA-87 dossier (v2).
+pub const DOSSIER_FORMAT_V2: &str = "AFFI-DOSSIER-v2";
+
+/// Wire discriminator of the legacy ML-DSA-65 dossier (v1, verify refused).
+pub const DOSSIER_FORMAT_V1_LEGACY: &str = "CTT-DOSSIER-v1";
+
+/// ML-DSA context bound into every dossier signature.
+pub const DOSSIER_SIGN_CTX: &[u8] = b"affidavit/dossier/v2";
+
+const DOSSIER_SUBJECT_DOMAIN: &[u8] = b"affidavit/dossier-subject/v2";
+
+/// Environment override for the dossier signing-seed file.
+pub const DOSSIER_KEY_ENV: &str = "AFFI_DOSSIER_KEY";
+
+fn dossier_migration_refusal(what: &str) -> NounVerbError {
+    NounVerbError::execution_error(format!(
+        "REFUSED_UNSUPPORTED_SUITE: {what} carries the legacy {DOSSIER_LEGACY_SUITE} dossier suite; the dossier signer is now {DOSSIER_SIGNER_SUITE} ({DOSSIER_FORMAT_V2}). Migration: re-run `affi dossier emit` over the original court receipts to mint a {DOSSIER_FORMAT_V2} dossier; the old signature is not verified."
+    ))
+}
+
+/// SHA-512 signing subject for a dossier Merkle root (domain-separated).
+#[must_use]
+pub fn dossier_subject_v2(root: &[u8; 32]) -> [u8; 64] {
+    affidavit_core::sha512_domain(DOSSIER_SUBJECT_DOMAIN, &[root.as_slice()])
+}
+
+/// Dossier key id: first 8 bytes (16 hex chars) of the core ML-DSA-87 key id.
+#[must_use]
+pub fn dossier_key_id_hex(pk: &[u8]) -> String {
+    let full = affidavit_core::alg::key_id(affidavit_core::alg::AlgId::MlDsa87, pk);
+    to_hex(full.get(..8).unwrap_or(&full))
+}
+
+/// Default dossier seed path: `$AFFI_DOSSIER_KEY`, else `$HOME/.config/affi/dossier-mldsa87.seed`.
+fn dossier_default_key_path() -> Result<std::path::PathBuf> {
+    if let Some(p) = std::env::var_os(DOSSIER_KEY_ENV) {
+        return Ok(std::path::PathBuf::from(p));
+    }
+    let home = std::env::var_os("HOME").filter(|h| std::path::Path::new(h).is_absolute());
+    match home {
+        Some(h) => Ok(std::path::PathBuf::from(h)
+            .join(".config")
+            .join("affi")
+            .join("dossier-mldsa87.seed")),
+        None => Err(NounVerbError::execution_error(format!(
+            "REFUSED_DOSSIER_KEY_UNSET: no ${DOSSIER_KEY_ENV} and no absolute $HOME for the default dossier key"
+        ))),
+    }
+}
+
+/// Load the dossier ML-DSA-87 key from the hex seed file at `path`, creating it
+/// (32 random bytes, mode 0600, O_EXCL) when absent. An existing seed file that is
+/// group/other accessible is refused. Custody matches the trust-plane software
+/// keys: the 32-byte FIPS 204 seed is the only secret on disk.
+pub fn dossier_load_or_create_key_at(
+    path: &std::path::Path,
+) -> Result<(affidavit_core::MlDsa87Secret, [u8; 2592])> {
+    if !path.exists() {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(io_err)?;
+        }
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        os_random(&mut seed[..])?;
+        let text = zeroize::Zeroizing::new(to_hex(&seed[..]));
+        let p = path.to_str().ok_or_else(|| {
+            NounVerbError::execution_error("REFUSED_DOSSIER_KEY_PATH: path is not UTF-8")
+        })?;
+        match write_secret_excl(p, text.as_bytes()) {
+            Ok(()) => {}
+            // Lost a creation race: fall through and load the winner's seed.
+            Err(_) if path.exists() => {}
+            Err(e) => return Err(e),
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(path).map_err(io_err)?.permissions().mode();
+        if mode & 0o077 != 0 {
+            return Err(NounVerbError::execution_error(format!(
+                "REFUSED_DOSSIER_KEY_PERMISSIONS: {} is mode {:o}; the dossier seed must be 0600",
+                path.display(),
+                mode & 0o777
+            )));
+        }
+    }
+    let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io_err)?);
+    let seed = zeroize::Zeroizing::new(hex_decode_n::<32>(&text).ok_or_else(|| {
+        refuse_err(
+            affidavit_core::Refusal::BadKey,
+            "dossier seed file must hold a 32-byte hex seed",
+        )
+    })?);
+    Ok(affidavit_core::mldsa87_keygen(&seed))
+}
+
+/// Build an `AFFI-DOSSIER-v2` document: `suite` is ML-DSA-87 and the signature
+/// is over [`dossier_subject_v2`] of `root` under [`DOSSIER_SIGN_CTX`].
+pub fn dossier_sign_v2(
+    receipts_json: Vec<serde_json::Value>,
+    root: &[u8; 32],
+    sk: &affidavit_core::MlDsa87Secret,
+    pk: &[u8],
+    sealed_at: u64,
+) -> Result<serde_json::Value> {
+    let sig = affidavit_core::mldsa87_sign(
+        sk,
+        &dossier_subject_v2(root),
+        DOSSIER_SIGN_CTX,
+        affidavit_core::SignMode::Deterministic,
+    )
+    .map_err(|e| refuse_err(e, "dossier ML-DSA-87 sign"))?;
+    Ok(serde_json::json!({
+        "format": DOSSIER_FORMAT_V2,
+        "suite": DOSSIER_SIGNER_SUITE,
+        "court_receipts": receipts_json,
+        "merkle_root": to_hex(root),
+        "key_id": dossier_key_id_hex(pk),
+        "signature": to_hex(&sig),
+        "sealed_at": sealed_at,
+    }))
+}
+
+/// Verify the signature of a dossier document against the `recomputed` Merkle
+/// root and the local public key `pk`.
+///
+/// Refusals: a `CTT-DOSSIER-v1` document or any `suite` other than ML-DSA-87
+/// (the legacy ML-DSA-65 suite gets a migration message) is `REFUSED_UNSUPPORTED_SUITE`;
+/// a stored root mismatch, key-id mismatch, malformed signature or failed
+/// verification is a typed verification failure.
+pub fn dossier_verify_v2(
+    doc: &serde_json::Value,
+    recomputed: &[u8; 32],
+    pk: &[u8],
+) -> Result<()> {
+    let format = doc.get("format").and_then(|v| v.as_str()).unwrap_or("");
+    if format == DOSSIER_FORMAT_V1_LEGACY {
+        return Err(dossier_migration_refusal("this CTT-DOSSIER-v1 dossier"));
+    }
+    if format != DOSSIER_FORMAT_V2 {
+        return Err(NounVerbError::execution_error(format!(
+            "REFUSED_UNSUPPORTED: dossier format {format:?}; expected {DOSSIER_FORMAT_V2}"
+        )));
+    }
+    let suite = doc.get("suite").and_then(|v| v.as_str()).unwrap_or("");
+    if suite == DOSSIER_LEGACY_SUITE {
+        return Err(dossier_migration_refusal("this dossier"));
+    }
+    if suite != DOSSIER_SIGNER_SUITE {
+        return Err(NounVerbError::execution_error(format!(
+            "REFUSED_UNSUPPORTED_SUITE: dossier suite {suite:?}; the dossier signer is {DOSSIER_SIGNER_SUITE}"
+        )));
+    }
+    let stored_root = doc.get("merkle_root").and_then(|v| v.as_str()).unwrap_or("");
+    if stored_root != to_hex(recomputed) {
+        return Err(to_noun_verb(AffidavitError::VerificationFailed(
+            "dossier merkle_root does not match the recomputed root".to_string(),
+        )));
+    }
+    let kid = doc.get("key_id").and_then(|v| v.as_str()).unwrap_or("");
+    if kid != dossier_key_id_hex(pk) {
+        return Err(to_noun_verb(AffidavitError::VerificationFailed(format!(
+            "dossier key_id {kid:?} does not match the local dossier key"
+        ))));
+    }
+    let sig_hex = doc.get("signature").and_then(|v| v.as_str()).unwrap_or("");
+    let sig = hex_decode_vec(sig_hex).ok_or_else(|| {
+        to_noun_verb(AffidavitError::VerificationFailed(
+            "dossier signature is not hex".to_string(),
+        ))
     })?;
-    Signer::from_signing_key(key).map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "Signer derivation failure: {e}"
-        )))
-    })
+    affidavit_core::mldsa87_verify(pk, &dossier_subject_v2(recomputed), DOSSIER_SIGN_CTX, &sig)
+        .map_err(|_| {
+            to_noun_verb(AffidavitError::VerificationFailed(format!(
+                "{DOSSIER_SIGNER_SUITE} signature verification failed (key_id {kid})"
+            )))
+        })
 }
 
 #[cfg(feature = "crypto-trust")]
@@ -8917,10 +8947,7 @@ pub fn dossier_emit(
     out: Option<String>,
     format: Option<String>,
 ) -> Result<()> {
-    use chicago_tdd_tools::ledger::dossier_wire::{
-        dossier_json, write_output, DEFAULT_DOSSIER_OUT,
-    };
-    use chicago_tdd_tools::ledger::signing::{dossier_subject, key_id};
+    use chicago_tdd_tools::ledger::dossier_wire::{write_output, DEFAULT_DOSSIER_OUT};
     use chicago_tdd_tools::nato::court::Verdict;
     use chicago_tdd_tools::nato::dossier_court::{dossier_admits, dossier_root_checked};
     use chicago_tdd_tools::nato::receipt::{ControlResult, CourtReceipt};
@@ -8979,14 +9006,26 @@ pub fn dossier_emit(
         )))
     })?;
 
-    let signer = load_ctt_signer()?;
-    let signature = signer.sign(&dossier_subject(&root));
-    let kid = key_id(&signer.public_key());
-    let value = dossier_json(&receipts, &root, &kid, &signature).map_err(|e| {
-        to_noun_verb(AffidavitError::Execution(format!(
-            "Dossier JSON construction failed: {e}"
-        )))
-    })?;
+    let (sk, pk) = dossier_load_or_create_key_at(&dossier_default_key_path()?)?;
+    let receipts_json = receipts
+        .iter()
+        .map(|r| {
+            serde_json::to_value(r).map_err(|e| {
+                to_noun_verb(AffidavitError::Execution(format!(
+                    "Dossier receipt serialization failed: {e}"
+                )))
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let sealed_at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| {
+            to_noun_verb(AffidavitError::Execution(format!(
+                "system clock is before the Unix epoch: {e}"
+            )))
+        })?
+        .as_secs();
+    let value = dossier_sign_v2(receipts_json, &root, &sk, &pk, sealed_at)?;
 
     let out_path = out.unwrap_or_else(|| DEFAULT_DOSSIER_OUT.to_string());
     let bytes =
@@ -9038,21 +9077,25 @@ pub fn dossier_inspect(
     assert_merkle_root: bool,
     format: Option<String>,
 ) -> Result<()> {
-    use chicago_tdd_tools::ledger::dossier_wire::{
-        decode_receipts, parse_key_id, parse_root, parse_signature, DossierJson, DOSSIER_FORMAT,
-    };
-    use chicago_tdd_tools::ledger::signing::{dossier_subject, key_id};
+    use chicago_tdd_tools::ledger::dossier_wire::{decode_receipts, parse_root, DossierJson};
     use chicago_tdd_tools::nato::dossier_court::dossier_root;
 
     let raw = std::fs::read(&path).map_err(io_err)?;
-    let doc: DossierJson =
+    let raw_doc: serde_json::Value =
         serde_json::from_slice(&raw).map_err(|e| to_noun_verb(AffidavitError::Json(e)))?;
+    let doc: DossierJson = serde_json::from_value(raw_doc.clone())
+        .map_err(|e| to_noun_verb(AffidavitError::Json(e)))?;
 
-    if doc.format != DOSSIER_FORMAT {
+    let legacy_v1 = doc.format == DOSSIER_FORMAT_V1_LEGACY;
+    if doc.format != DOSSIER_FORMAT_V2 && !legacy_v1 {
         return Err(to_noun_verb(AffidavitError::Validation(format!(
             "unsupported dossier format {:?}, expected {:?}",
-            doc.format, DOSSIER_FORMAT
+            doc.format, DOSSIER_FORMAT_V2
         ))));
+    }
+    if legacy_v1 && verify_pqc_signature.is_some() {
+        // ML-DSA-65 dossier: refuse before any signature work (typed migration refusal).
+        return Err(dossier_migration_refusal("this CTT-DOSSIER-v1 dossier"));
     }
 
     let receipts = decode_receipts(&doc.court_receipts)
@@ -9078,33 +9121,18 @@ pub fn dossier_inspect(
 
     let mut sig_verified: Option<bool> = None;
     if let Some(alg) = verify_pqc_signature {
-        if alg != "ML-DSA-65" {
+        if alg == DOSSIER_LEGACY_SUITE {
+            return Err(dossier_migration_refusal("--verify-pqc-signature ML-DSA-65"));
+        }
+        if alg != DOSSIER_SIGNER_SUITE {
             return Err(to_noun_verb(AffidavitError::Validation(format!(
-                "unsupported PQC signature algorithm {alg:?}; only ML-DSA-65 is implemented"
+                "REFUSED_UNSUPPORTED: dossier signature algorithm {alg:?}; the dossier signer suite is {DOSSIER_SIGNER_SUITE}"
             ))));
         }
 
-        let sig = parse_signature(&doc.signature)
-            .map_err(|e| to_noun_verb(AffidavitError::Validation(format!("{e}"))))?;
-        let signer = load_ctt_signer()?;
-        let pk = signer.public_key();
-        let kid_stored = parse_key_id(&doc.key_id)
-            .map_err(|e| to_noun_verb(AffidavitError::Validation(format!("{e}"))))?;
-        let kid_ok = key_id(&pk) == kid_stored;
-        let ok = kid_ok
-            && chicago_tdd_tools::ledger::signing::signer::Signer::verify(
-                &pk,
-                &dossier_subject(&recomputed),
-                &sig,
-            );
-        sig_verified = Some(ok);
-
-        if !ok {
-            return Err(to_noun_verb(AffidavitError::VerificationFailed(format!(
-                "ML-DSA-65 signature verification failed (key_id {})",
-                doc.key_id
-            ))));
-        }
+        let (_sk, pk) = dossier_load_or_create_key_at(&dossier_default_key_path()?)?;
+        dossier_verify_v2(&raw_doc, &recomputed, &pk)?;
+        sig_verified = Some(true);
     }
 
     if format.as_deref() == Some("json") {
@@ -9124,11 +9152,12 @@ pub fn dossier_inspect(
         );
     } else {
         outln!(
-            "format {} ok; receipts: {}; merkle_root: {} (assert_merkle_root={}); ML-DSA-65 signature verified: {}",
+            "format {} ok; receipts: {}; merkle_root: {} (assert_merkle_root={}); {} signature verified: {}",
             doc.format,
             receipts.len(),
             to_hex(&recomputed),
             assert_merkle_root,
+            DOSSIER_SIGNER_SUITE,
             match sig_verified {
                 Some(true) => "true",
                 Some(false) => "false",
@@ -9156,11 +9185,12 @@ pub fn dossier_inspect(
 // Vacuity fixes (CLI_VACUITY_AUDIT_26_10_17 defects 4 and 6) — certificate
 // fre-902 and restitution calculate. Both consume real receipt chains loaded
 // through the chain-law path (`load_receipts_from_path`, whose deserialization
-// recomputes the rolling BLAKE3 hash) and derive every emitted figure from
+// recomputes the rolling SHA-512 hash) and derive every emitted figure from
 // that input; zero/unverifiable input is a typed refusal, never a certificate.
 // ============================================================================
 
-/// `affi certificate fre-902` — FRE 902(14) self-authenticating affidavit.
+/// `affi certificate fre-902` — FRE 902(14) chain-integrity attestation (supports,
+/// never replaces, the qualified-person certification the rule requires).
 ///
 /// Vacuity fix (defect 4): the previous body emitted a canned affidavit
 /// independent of any input. Now: the receipt chains under `AFFI_RECEIPTS_PATH`
@@ -9180,8 +9210,8 @@ pub fn certificate_fre_902() -> Result<()> {
     if !loaded.failures.is_empty() {
         return Err(NounVerbError::execution_error(format!(
             "REFUSED_CHAIN_UNLOADABLE: {} receipt file(s) under \"{path}\" failed the \
-             chain law (recomputed BLAKE3 chain hash mismatch or parse failure) — \
-             FRE 902(14) self-authentication cannot be certified over tampered \
+             chain law (recomputed SHA-512 chain hash mismatch or parse failure) — \
+             an FRE 902(14) certification cannot be supported over tampered \
              evidence; first failure: {}",
             loaded.failures.len(),
             loaded.failures[0].1
@@ -9190,7 +9220,7 @@ pub fn certificate_fre_902() -> Result<()> {
     if loaded.receipts.is_empty() {
         return Err(NounVerbError::execution_error(format!(
             "REFUSED_NO_CHAINS: no receipt chains found under \"{path}\" — an \
-             FRE 902(14) affidavit cannot certify zero chains; emit and assemble \
+             FRE 902(14) attestation cannot cover zero chains; emit and assemble \
              at least one chain first"
         )));
     }
@@ -9218,13 +9248,17 @@ pub fn certificate_fre_902() -> Result<()> {
     let total_events: usize = loaded.receipts.iter().map(|r| r.events.len()).sum();
     let affidavit = serde_json::json!({
         "ok": true,
-        "status": "SELF_AUTHENTICATING_FRE_902_VALID",
+        "status": "CHAIN_INTEGRITY_VERIFIED_PENDING_QUALIFIED_PERSON_CERTIFICATION",
         "receipts_path": path,
-        "chains_certified": verified.len(),
-        "events_certified": total_events,
+        "chains_verified": verified.len(),
+        "events_verified": total_events,
         "chains": verified,
+        "note": "Mechanical SHA-512 chain-integrity result only. FRE 902(14) \
+                 authentication requires a certification by a qualified person; \
+                 this output is supporting evidence for that certification, not \
+                 the certification itself.",
     });
-    outln!("AFFIDAVIT OF AUTHENTICITY PURSUANT TO FEDERAL RULE OF EVIDENCE 902(14)");
+    outln!("CHAIN-INTEGRITY ATTESTATION SUPPORTING A CERTIFICATION UNDER FRE 902(14)");
     outln!(
         "{}",
         adapt(serde_json::to_string_pretty(&affidavit).map_err(anyhow::Error::from))?
@@ -9491,256 +9525,31 @@ mod ocel_quality_tests {
 }
 
 #[cfg(test)]
-mod nullifier_handler_tests {
+mod v2_handler_tests {
     use super::*;
 
-    /// Tests mutate the process-global AFFI_NULLIFIER_DETERMINISTIC_KEY env var;
-    /// serialize them so parallel test threads cannot interleave.
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-    const WIRE_A: [u8; 352] = [0xA5u8; 352];
-    const WIRE_B: [u8; 352] = [0x5Au8; 352];
-
-    fn temp_state_dir(tag: &str) -> tempfile::TempDir {
-        tempfile::Builder::new()
-            .prefix(&format!("affi_r36_{tag}_"))
-            .tempdir()
-            .expect("tempdir")
-    }
-
-    fn set_deterministic_compat(on: bool) {
-        if on {
-            std::env::set_var("AFFI_NULLIFIER_DETERMINISTIC_KEY", "1");
-        } else {
-            std::env::remove_var("AFFI_NULLIFIER_DETERMINISTIC_KEY");
-        }
-    }
-
-    /// Run `f` with the deterministic compat key forced on, holding the env
-    /// lock for the whole body so parallel tests cannot interleave env writes.
-    fn with_deterministic_compat<T>(f: impl FnOnce() -> T) -> T {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        set_deterministic_compat(true);
-        let out = f();
-        set_deterministic_compat(false);
-        out
-    }
-
-    /// 1. First run: missing snapshot = fresh registry; admit succeeds; a typed
-    ///    AFRN snapshot is persisted.
     #[test]
-    fn test_emit_ctrt_first_run_fresh_registry_persists_snapshot() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("fresh");
-            set_deterministic_compat(true);
-            let n1 = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-            assert_ne!(n1, [0u8; 32]);
-            let bytes = std::fs::read(dir.path().join("nullifiers.bin")).expect("snapshot exists");
-            // Sealed envelope: HMAC-BLAKE3 tag(32) ++ body; body carries the AFRN
-            // typed snapshot header — not raw 32B nullifier appends.
-            assert!(
-                bytes.len() > 36 && &bytes[32..36] == b"AFRN",
-                "sealed snapshot = tag(32) ++ AFRN body, got {} bytes",
-                bytes.len()
-            );
-        });
-    }
-
-    /// 2. Persistence roundtrip through the handler path: second call with the
-    ///    same wire is refused as ReplayDetected (0xE101) because the snapshot
-    ///    restored the seen-wire state.
-    #[test]
-    fn test_emit_ctrt_replay_refused_across_handler_invocations() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("replay");
-            set_deterministic_compat(true);
-            emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-            let err = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path())
-                .expect_err("replay must be refused");
-            let msg = err.to_string();
-            assert!(
-                msg.contains("0xE101") && msg.to_lowercase().contains("replaydetected"),
-                "envelope must carry the 0xE101 machine code, got: {msg}"
-            );
-        });
-    }
-
-    /// 3. Distinct wires admit independently across handler invocations
-    ///    (roundtrip preserves distinctness).
-    #[test]
-    fn test_emit_ctrt_roundtrip_admits_distinct_wires() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("distinct");
-            set_deterministic_compat(true);
-            let n1 = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("A ok");
-            let n2 = emit_ctrt_nullifier_enforced(&WIRE_B, dir.path()).expect("B ok");
-            assert_ne!(n1, n2);
-        });
-    }
-
-    /// 4. Truncated snapshot fails CLOSED — the HMAC-BLAKE3 tag over the
-    ///    truncated body no longer matches, surfacing CorruptLedger
-    ///    (0xE102) in the envelope. The handler must never silently skip a
-    ///    partial tail or start fresh.
-    #[test]
-    fn test_emit_ctrt_truncated_snapshot_fails_closed() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("trunc");
-            emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-            let path = dir.path().join("nullifiers.bin");
-            let bytes = std::fs::read(&path).expect("snapshot");
-            std::fs::write(&path, &bytes[..bytes.len() - 1]).expect("truncate");
-            let err = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path())
-                .expect_err("truncated persistence must fail closed");
-            let msg = err.to_string();
-            assert!(
-                msg.to_lowercase().contains("corruptledger"),
-                "truncation must fail the MAC check as CorruptLedger, got: {msg}"
-            );
-        });
-    }
-
-    /// 5. Corrupt magic fails CLOSED with CorruptLedger, not a fresh registry.
-    #[test]
-    fn test_emit_ctrt_corrupt_magic_fails_closed() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("corrupt");
-            emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-            let path = dir.path().join("nullifiers.bin");
-            let mut bytes = std::fs::read(&path).expect("snapshot");
-            bytes[0] = b'X';
-            std::fs::write(&path, &bytes).expect("corrupt magic");
-            let err = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path())
-                .expect_err("corrupt ledger must fail closed");
-            let msg = err.to_string();
-            assert!(
-                msg.to_lowercase().contains("corruptledger"),
-                "envelope must carry CorruptLedger, got: {msg}"
-            );
-        });
-    }
-
-    /// 6. The snapshot-authentication key file is created on first run,
-    ///    mode 0600 on unix, 32 bytes, and reused (not regenerated) on later
-    ///    runs — otherwise sealed snapshots from an earlier run would be
-    ///    unloadable. Runs with the compat env OFF: the deterministic compat
-    ///    path intentionally uses a constant MAC key and no keyfile.
-    #[test]
-    fn test_emit_ctrt_mac_keyfile_created_and_reused() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        set_deterministic_compat(false);
-        let dir = temp_state_dir("keyfile");
-        emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-        let key_path = dir.path().join("nullifiers.key");
-        let key1 = std::fs::read(&key_path).expect("key file exists after first run");
-        assert_eq!(key1.len(), 32, "MAC key is 32 bytes");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(&key_path)
-                .expect("key metadata")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600, "key file must be 0600, got {mode:o}");
-        }
-        emit_ctrt_nullifier_enforced(&WIRE_B, dir.path()).expect("second admit ok");
-        let key2 = std::fs::read(&key_path).expect("key still present");
+    fn hex_roundtrip_n() {
+        let d = [0x1Fu8; 64];
+        assert_eq!(hex_decode_n::<64>(&hex_encode(&d)), Some(d));
+        assert_eq!(hex_decode_n::<64>("xyz"), None);
+        assert_eq!(hex_decode_n::<64>(&"ab".repeat(63)), None);
         assert_eq!(
-            key1, key2,
-            "key must be reused across runs, not regenerated"
+            hex_decode_n::<32>(&to_hex(&[0x1Fu8; 32])),
+            Some([0x1Fu8; 32])
         );
     }
 
-    /// 7. SX4-E at the handler boundary: a forged generation byte inside the
-    ///    persisted snapshot (body tampered without re-tagging) must be refused
-    ///    as CorruptLedger — the tampered snapshot must not silently load into a
-    ///    fresh-permissive registry.
     #[test]
-    fn test_emit_ctrt_forged_generation_byte_fails_closed() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("forge");
-            emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-            let path = dir.path().join("nullifiers.bin");
-            let mut bytes = std::fs::read(&path).expect("snapshot");
-            let last = bytes.len() - 1;
-            bytes[last] ^= 0x01; // forge a tail (history-section) byte
-            std::fs::write(&path, &bytes).expect("write forged snapshot");
-            let err = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path())
-                .expect_err("forged snapshot must fail closed");
-            let msg = err.to_string();
-            assert!(
-                msg.to_lowercase().contains("corruptledger"),
-                "forgery must surface CorruptLedger, got: {msg}"
-            );
-        });
-    }
-
-    /// 8. SX4-B: two handler invocations over the same wire in the same state
-    ///    dir — the second must REFUSE with the typed replay code, because the
-    ///    full registry state (dense + wire + histories) survives via the
-    ///    authenticated snapshot.
-    #[test]
-    fn test_sx4b_two_handler_invocations_same_wire_refused() {
-        with_deterministic_compat(|| {
-            let dir = temp_state_dir("sx4b");
-            emit_ctrt_nullifier_enforced(&WIRE_A, dir.path()).expect("first admit ok");
-            let err = emit_ctrt_nullifier_enforced(&WIRE_A, dir.path())
-                .expect_err("second invocation must refuse");
-            assert!(err.to_string().contains("0xE101"));
-        });
-    }
-}
-
-#[cfg(test)]
-mod ctrt_verify_digest_tests {
-    use super::*;
-
-    #[test]
-    fn test_decode_hex_32_roundtrip() {
-        let d = [0x1Fu8; 32];
-        assert_eq!(decode_hex_32(&to_hex(&d)), Some(d));
-        assert_eq!(decode_hex_32("xyz"), None);
-        assert_eq!(decode_hex_32(&"ab".repeat(31)), None);
-    }
-
-    #[test]
-    fn test_verify_accepts_sidecar_digest_path() {
-        // Full wire digest committed at emission, verified through
-        // deserialize_verified when the sidecar is present.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let ctrt = crate::wire_ctrt::WireCtrt::new(
-            [1u8; 32],
-            [2u8; 32],
-            [3u8; 32],
-            [4u8; 32],
-            1,
-            1,
-            crate::wire_ctrt::VerdictStatus::Accepted,
-            [0u8; crate::wire_ctrt::CTRT_PAYLOAD_SIZE],
-        );
-        let wire = ctrt.serialize();
-        let path = dir.path().join("receipt_x.ctrt");
-        std::fs::write(&path, wire).expect("wire");
-        std::fs::write(
-            dir.path().join("receipt_x.ctrt.digest"),
-            to_hex(&ctrt.digest()),
-        )
-        .expect("sidecar");
-        let bytes = std::fs::read(&path).expect("read");
-        let digest = decode_hex_32(
-            std::fs::read_to_string(dir.path().join("receipt_x.ctrt.digest"))
-                .expect("read")
-                .trim(),
-        )
-        .expect("digest");
-        assert!(crate::wire_ctrt::WireCtrt::deserialize_verified(&bytes, &digest).is_ok());
-
-        // Flipped payload byte with the original sidecar digest -> 0xE005.
-        let mut tampered = wire;
-        tampered[200] ^= 0xFF;
-        let err = crate::wire_ctrt::WireCtrt::deserialize_verified(&tampered, &digest)
-            .expect_err("tampered wire must refuse");
-        assert_eq!(err.machine_code(), 0xE005);
+    fn dod_keygen_sign_verify_roundtrip_and_tamper() {
+        let seed = [7u8; 32];
+        let (sk, pk) = affidavit_core::mldsa87_keygen(&seed);
+        let doc = serde_json::json!({"b": 1, "a": [true, "x"]});
+        let sealed = dod_seal_value(&doc, &sk, &pk).expect("seal");
+        dod_verify_value(&sealed, &pk).expect("verify");
+        let mut bad = sealed.clone();
+        bad["doc"]["b"] = serde_json::json!(2);
+        assert!(dod_verify_value(&bad, &pk).is_err());
     }
 }
 
@@ -9750,7 +9559,7 @@ mod ctrt_verify_digest_tests {
 // ---------------------------------------------------------------------------
 
 /// Handler for `dossier seal`: seal a directory of 352-byte court records
-/// into a signed sealed-dossier wire file via the local ML-DSA-65 key.
+/// into a signed sealed-dossier wire file via the local dossier key.
 #[cfg(feature = "ctdd")]
 pub fn dossier_seal(dir: String, output: String) -> Result<()> {
     let signer = crate::ctdd_cli::load_signer_or_exit();
@@ -9763,7 +9572,7 @@ pub fn dossier_seal(dir: String, output: String) -> Result<()> {
 }
 
 /// Handler for `dossier verify`: verify a sealed-dossier wire file against
-/// the local ML-DSA-65 key store.
+/// the local dossier key store.
 #[cfg(feature = "ctdd")]
 pub fn dossier_verify(file: String) -> Result<()> {
     let signer = crate::ctdd_cli::load_signer_or_exit();
@@ -9787,7 +9596,7 @@ pub fn receipt_validate(path: Option<String>) -> Result<()> {
         })
 }
 
-/// Handler for `receipt chain-verify`: replay the BLAKE3 receipt chain across
+/// Handler for `receipt chain-verify`: replay the SHA-512 receipt chain across
 /// all court records in a directory.
 #[cfg(feature = "ctdd")]
 pub fn receipt_chain_verify(dir: String) -> Result<()> {
@@ -9803,42 +9612,228 @@ pub fn receipt_chain_verify(dir: String) -> Result<()> {
 // AOD CLUSTER — Zero-String Sealed Arrow-on-Disk (AFFI-SPEC-26.11.19)
 // ============================================================================
 
-fn aod_refuse(e: affidavit_core::AodRefusal) -> ! {
-    eprintln!("REFUSED_AOD [0x{:04X} {:?}]", e.machine_code(), e);
-    // POSIX exit is 8-bit; surface the low byte of the 0xE5xx code.
-    std::process::exit(i32::from(e.machine_code() & 0xFF));
+fn aod_refuse(e: affidavit_core::aod::AodRefusal) -> ! {
+    // The 0xE5xx code is printed in full; the process exit stays inside the
+    // stable `diag::exit_codes` set (REJECT) instead of masking `code & 0xFF`.
+    eprintln!("REFUSED_AOD [0x{:04X} {}]", e.code(), e.name());
+    std::process::exit(crate::diag::exit_codes::REJECT);
 }
 
-fn aod_require_hex32(label: &str, hex: &str) -> Result<[u8; 32]> {
-    decode_hex_32(hex.trim()).ok_or_else(|| {
+/// Decode a fixed-width SHA-512 sized hex flag (128 hex chars).
+fn aod_require_hex64(label: &str, hex: &str) -> Result<[u8; 64]> {
+    hex_decode_n::<64>(hex).ok_or_else(|| {
         NounVerbError::execution_error(format!(
-            "REFUSED_HEX_LENGTH: --{label} expects 64 hex chars, got {}",
+            "REFUSED_HEX_LENGTH: --{label} expects 128 hex chars (64 bytes), got {}",
             hex.trim().len()
         ))
     })
 }
 
-fn format_aod_refusal(e: affidavit_core::AodRefusal) -> String {
-    format!("REFUSED_AOD [0x{:04X} {:?}]", e.machine_code(), e)
+fn format_aod_refusal(e: affidavit_core::aod::AodRefusal) -> String {
+    format!("REFUSED_AOD [0x{:04X} {}]", e.code(), e.name())
 }
 
+/// Domain/context for the detached ML-DSA-87 signature over an `.aod` v2 shadow.
+const AOD_SIDECAR_CTX: &[u8] = b"affidavit/aod/v2/slab-seal";
+
 /// File-backed monoatomic lease registry: one hex nullifier per line.
+///
+/// `open` takes an exclusive `<path>.lock` (O_EXCL create) that is held until
+/// the registry is dropped, so read-check-burn-append is one critical section
+/// across processes. `persist` appends only the newly burned nullifiers.
+/// Callers must `drop` the registry before `process::exit` (Drop releases the lock).
+///
+/// Lock protocol (std has no flock): the lock file carries `<pid> <token>` where
+/// `token` is 128 random bits. Drop unlinks only a lock that still carries this
+/// registry's token. A lock whose mtime is older than `LOCK_STALE` (the critical
+/// section is read + one append, milliseconds) is presumed orphaned by a crash
+/// and is reclaimed by an atomic rename-aside; if the renamed file turns out to
+/// be a different (fresh) lock it is hard-linked back. Documented residual: a
+/// holder stalled longer than `LOCK_STALE` can lose its lock.
+///
+/// Durability: appends are fsynced and the parent directory is fsynced; a torn
+/// append is rolled back (`set_len`), and a torn unacknowledged tail (final line
+/// with no newline that does not parse) is truncated on open.
 struct FileLeaseRegistry {
     path: std::path::PathBuf,
-    burned: std::collections::BTreeSet<[u8; 32]>,
+    burned: std::collections::BTreeSet<[u8; 64]>,
+    fresh: Vec<[u8; 64]>,
+    needs_newline: bool,
+    lock_path: std::path::PathBuf,
+    token: String,
+}
+
+impl Drop for FileLeaseRegistry {
+    fn drop(&mut self) {
+        // Unlink only if the lock still carries our token (never another
+        // process's lock). Best effort: otherwise it ages out via LOCK_STALE.
+        if let Ok(body) = std::fs::read_to_string(&self.lock_path) {
+            let owned = body
+                .split_whitespace()
+                .nth(1)
+                .map(|t| {
+                    use subtle::ConstantTimeEq;
+                    bool::from(t.as_bytes().ct_eq(self.token.as_bytes()))
+                })
+                .unwrap_or(false);
+            if owned {
+                let _ = std::fs::remove_file(&self.lock_path);
+            }
+        }
+    }
+}
+
+/// fsync a directory so a created/extended entry survives power loss (unix).
+fn fsync_dir(dir: &std::path::Path) -> Result<()> {
+    #[cfg(unix)]
+    {
+        let d = if dir.as_os_str().is_empty() {
+            std::path::Path::new(".")
+        } else {
+            dir
+        };
+        std::fs::File::open(d)
+            .and_then(|f| f.sync_all())
+            .map_err(io_err)?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+    Ok(())
 }
 
 impl FileLeaseRegistry {
+    /// Bounded wait for the registry lock.
+    const LOCK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
+    /// A lock older than this is presumed orphaned by a crashed holder.
+    const LOCK_STALE: std::time::Duration = std::time::Duration::from_secs(10);
+
+    fn fresh_token() -> String {
+        use std::io::Read;
+        static CTR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let mut t = [0u8; 16];
+        let os_ok = std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut t))
+            .is_ok();
+        if !os_ok {
+            // Uniqueness (not secrecy) is what a lock token needs.
+            let n = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let c = CTR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            t[..8].copy_from_slice(&(n as u64 ^ c.rotate_left(32)).to_be_bytes());
+            t[8..12].copy_from_slice(&std::process::id().to_be_bytes());
+            t[12..].copy_from_slice(&(c as u32).to_be_bytes());
+        }
+        hex_encode(&t)
+    }
+
+    /// Reclaim an orphaned lock by atomic rename-aside. Returns after one attempt.
+    fn try_reclaim(lock_path: &std::path::Path) {
+        let age = std::fs::metadata(lock_path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
+        match age {
+            Some(a) if a >= Self::LOCK_STALE => {}
+            _ => return,
+        }
+        let before = std::fs::read(lock_path).ok();
+        let mut aside_name = lock_path.as_os_str().to_os_string();
+        aside_name.push(format!(".stale-{}", Self::fresh_token()));
+        let aside = std::path::PathBuf::from(aside_name);
+        if std::fs::rename(lock_path, &aside).is_err() {
+            return;
+        }
+        let after = std::fs::read(&aside).ok();
+        if after != before {
+            // We displaced a different (freshly created) lock: put it back.
+            let _ = std::fs::hard_link(&aside, lock_path);
+        }
+        let _ = std::fs::remove_file(&aside);
+    }
+
+    fn acquire_lock(path: &std::path::Path, token: &str) -> Result<std::path::PathBuf> {
+        use std::io::Write;
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent).map_err(io_err)?;
+            }
+        }
+        let mut name = path.as_os_str().to_os_string();
+        name.push(".lock");
+        let lock_path = std::path::PathBuf::from(name);
+        let deadline = std::time::Instant::now() + Self::LOCK_DEADLINE;
+        loop {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(mut f) => {
+                    let wrote =
+                        writeln!(f, "{} {}", std::process::id(), token).and_then(|_| f.sync_all());
+                    if let Err(e) = wrote {
+                        drop(f);
+                        let _ = std::fs::remove_file(&lock_path);
+                        return Err(io_err(e));
+                    }
+                    return Ok(lock_path);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    Self::try_reclaim(&lock_path);
+                    if std::time::Instant::now() >= deadline {
+                        return Err(NounVerbError::execution_error(format!(
+                            "REFUSED_LEASE_REGISTRY_LOCKED: {} held past {}s",
+                            lock_path.display(),
+                            Self::LOCK_DEADLINE.as_secs()
+                        )));
+                    }
+                    // SLEEP-CLASS: POLL-STEP (bounded by deadline above)
+                    std::thread::park_timeout(std::time::Duration::from_millis(5));
+                }
+                Err(e) => return Err(io_err(e)),
+            }
+        }
+    }
+
     fn open(path: &std::path::Path) -> Result<Self> {
+        let token = Self::fresh_token();
+        let lock_path = Self::acquire_lock(path, &token)?;
+        // From here on `guard` releases the lock on every early return.
+        let mut guard = Self {
+            path: path.to_path_buf(),
+            burned: std::collections::BTreeSet::new(),
+            fresh: Vec::new(),
+            needs_newline: false,
+            lock_path,
+            token,
+        };
         let mut burned = std::collections::BTreeSet::new();
         if path.exists() {
-            let text = std::fs::read_to_string(path).map_err(io_err)?;
-            for (lineno, line) in text.lines().enumerate() {
+            let bytes = std::fs::read(path).map_err(io_err)?;
+            // Split into acknowledged lines (newline-terminated) and a tail.
+            let head_len = bytes
+                .iter()
+                .rposition(|b| *b == b'\n')
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            let head = bytes.get(..head_len).unwrap_or(&[]);
+            let tail = bytes.get(head_len..).unwrap_or(&[]);
+            let head_text = std::str::from_utf8(head).map_err(|_| {
+                NounVerbError::execution_error(format!(
+                    "REFUSED_LEASE_REGISTRY: non-UTF-8 content in {}",
+                    path.display()
+                ))
+            })?;
+            for (lineno, line) in head_text.lines().enumerate() {
                 let line = line.trim();
                 if line.is_empty() || line.starts_with('#') {
                     continue;
                 }
-                let n = decode_hex_32(line).ok_or_else(|| {
+                let n = hex_decode_n::<64>(line).ok_or_else(|| {
                     NounVerbError::execution_error(format!(
                         "REFUSED_LEASE_REGISTRY: malformed nullifier at {}:{}",
                         path.display(),
@@ -9847,38 +9842,79 @@ impl FileLeaseRegistry {
                 })?;
                 burned.insert(n);
             }
+            if !tail.is_empty() {
+                let parsed = std::str::from_utf8(tail)
+                    .ok()
+                    .map(str::trim)
+                    .and_then(hex_decode_n::<64>);
+                match parsed {
+                    Some(n) => {
+                        // Complete record missing only its newline.
+                        burned.insert(n);
+                        guard.needs_newline = true;
+                    }
+                    None => {
+                        // Torn, never-acknowledged append: truncate it away.
+                        let f = std::fs::OpenOptions::new()
+                            .write(true)
+                            .open(path)
+                            .map_err(io_err)?;
+                        f.set_len(head_len as u64).map_err(io_err)?;
+                        f.sync_all().map_err(io_err)?;
+                    }
+                }
+            }
         }
-        Ok(Self {
-            path: path.to_path_buf(),
-            burned,
-        })
+        guard.burned = burned;
+        Ok(guard)
     }
 
-    fn persist(&self) -> Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(io_err)?;
+    /// Append the newly burned nullifiers (single write, fsynced, dir fsynced).
+    fn persist(&mut self) -> Result<()> {
+        use std::io::Write;
+        if self.fresh.is_empty() {
+            return Ok(());
         }
         let mut body = String::new();
-        for n in &self.burned {
+        if self.needs_newline {
+            body.push('\n');
+        }
+        for n in &self.fresh {
             body.push_str(&hex_encode(n));
             body.push('\n');
         }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, body.as_bytes()).map_err(io_err)?;
-        std::fs::rename(&tmp, &self.path).map_err(io_err)?;
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(io_err)?;
+        let pre_len = f.metadata().map_err(io_err)?.len();
+        let wrote = f.write_all(body.as_bytes()).and_then(|_| f.sync_all());
+        if let Err(e) = wrote {
+            // Roll back a partial append so the registry is not bricked.
+            let _ = f.set_len(pre_len);
+            let _ = f.sync_all();
+            return Err(io_err(e));
+        }
+        if let Some(parent) = self.path.parent() {
+            fsync_dir(parent)?;
+        }
+        self.fresh.clear();
+        self.needs_newline = false;
         Ok(())
     }
 }
 
-impl affidavit_core::LeaseRegistry for FileLeaseRegistry {
+impl affidavit_core::aod::LeaseRegistry for FileLeaseRegistry {
     fn burn(
         &mut self,
         _lease_epoch: u64,
-        nullifier: &[u8; 32],
-    ) -> core::result::Result<(), affidavit_core::AodRefusal> {
+        nullifier: &[u8; 64],
+    ) -> core::result::Result<(), affidavit_core::aod::AodRefusal> {
         if !self.burned.insert(*nullifier) {
-            return Err(affidavit_core::AodRefusal::LeaseSpentOrExpired);
+            return Err(affidavit_core::aod::AodRefusal::LeaseSpentOrExpired);
         }
+        self.fresh.push(*nullifier);
         Ok(())
     }
 }
@@ -9899,11 +9935,11 @@ pub fn aod_seal(
             "REFUSED_AOD_ROWS: --rows must be > 0",
         ));
     }
-    let ontology = aod_require_hex32("ontology", &ontology_hex)?;
-    let lease = aod_require_hex32("lease", &lease_hex)?;
+    let ontology = aod_require_hex64("ontology", &ontology_hex)?;
+    let lease = aod_require_hex64("lease", &lease_hex)?;
     let folded = match folded_hex.as_deref() {
-        Some(h) => aod_require_hex32("folded", h)?,
-        None => [0u8; 32],
+        Some(h) => aod_require_hex64("folded", h)?,
+        None => [0u8; 64],
     };
     let page = std::fs::read(&in_path).map_err(io_err)?;
     if page.len() as u64 % rows != 0 {
@@ -9912,9 +9948,9 @@ pub fn aod_seal(
             page.len()
         )));
     }
-    let raw = affidavit_core::seal_aod(
-        &[affidavit_core::AodBufferSpec { bytes: &page }],
-        &affidavit_core::SealParams {
+    let raw = affidavit_core::aod::seal_aod(
+        &[affidavit_core::aod::AodBufferSpec { bytes: &page }],
+        &affidavit_core::aod::SealParams {
             ontology_hash: &ontology,
             row_count: rows,
             lease_epoch: epoch.unwrap_or(1),
@@ -9946,7 +9982,7 @@ pub fn aod_verify(
             "REFUSED_AOD_MODE: live gate requires --live (use `affi aod witness` for fossils)",
         ));
     }
-    let ontology = aod_require_hex32("ontology", &ontology_hex)?;
+    let ontology = aod_require_hex64("ontology", &ontology_hex)?;
     let mut strides: Vec<u64> = Vec::new();
     for part in strides_csv.split(',') {
         let part = part.trim();
@@ -9966,15 +10002,30 @@ pub fn aod_verify(
         ));
     }
     let raw = std::fs::read(&file).map_err(io_err)?;
-    let compiled = affidavit_core::CompiledOntology {
+    let compiled = affidavit_core::aod::CompiledOntology {
         ontology_hash: &ontology,
         strides: &strides,
     };
-    let reg_path = registry
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::PathBuf::from(".affi/aod-leases"));
+    // Default registry is absolute (per-user), never cwd-relative: a relative
+    // default gave every directory its own burn state.
+    let reg_path = match registry {
+        Some(r) => std::path::PathBuf::from(r),
+        None => {
+            let home = std::env::var_os("HOME")
+                .or_else(|| std::env::var_os("USERPROFILE"))
+                .filter(|h| !h.is_empty())
+                .map(std::path::PathBuf::from)
+                .filter(|h| h.is_absolute())
+                .ok_or_else(|| {
+                    NounVerbError::execution_error(
+                        "REFUSED_LEASE_REGISTRY_UNSET: no --registry and no absolute $HOME for the default",
+                    )
+                })?;
+            home.join(".affi").join("aod-leases")
+        }
+    };
     let mut leases = FileLeaseRegistry::open(&reg_path)?;
-    match affidavit_core::map_live(&raw, &compiled, &mut leases) {
+    match affidavit_core::aod::map_live(&raw, &compiled, &mut leases) {
         Ok(view) => {
             leases.persist()?;
             outln!(
@@ -9985,14 +10036,18 @@ pub fn aod_verify(
             );
             Ok(())
         }
-        Err(e) => aod_refuse(e),
+        Err(e) => {
+            // Release the registry lock: aod_refuse exits without unwinding.
+            drop(leases);
+            aod_refuse(e)
+        }
     }
 }
 
 /// `affi aod witness` — Historical Witness (no lease burn, no Region 3).
 pub fn aod_witness(file: String, format: Option<String>) -> Result<()> {
     let raw = std::fs::read(&file).map_err(io_err)?;
-    let att = match affidavit_core::verify_witness(&raw) {
+    let att = match affidavit_core::aod::verify_witness(&raw) {
         Ok(a) => a,
         Err(e) => aod_refuse(e),
     };
@@ -10031,17 +10086,17 @@ pub fn aod_rotate(
     out_path: String,
     epoch: Option<u64>,
 ) -> Result<()> {
-    let new_lease = aod_require_hex32("lease", &lease_hex)?;
+    let new_lease = aod_require_hex64("lease", &lease_hex)?;
     let old = std::fs::read(&old_path).map_err(io_err)?;
-    let (_att, pages) = affidavit_core::rematerialize_pages(&old)
+    let (_att, pages) = affidavit_core::aod::rematerialize_pages(&old)
         .map_err(|e| NounVerbError::execution_error(format_aod_refusal(e)))?;
-    let specs: Vec<affidavit_core::AodBufferSpec<'_>> = pages
+    let specs: Vec<affidavit_core::aod::AodBufferSpec<'_>> = pages
         .iter()
-        .map(|p| affidavit_core::AodBufferSpec {
+        .map(|p| affidavit_core::aod::AodBufferSpec {
             bytes: p.as_slice(),
         })
         .collect();
-    let raw = affidavit_core::rotate_aod(&old, &specs, epoch.unwrap_or(1), &new_lease)
+    let raw = affidavit_core::aod::rotate_aod(&old, &specs, epoch.unwrap_or(1), &new_lease)
         .map_err(|e| NounVerbError::execution_error(format_aod_refusal(e)))?;
     std::fs::write(&out_path, &raw).map_err(io_err)?;
     outln!(
@@ -10057,7 +10112,7 @@ pub fn aod_rotate(
 pub fn aod_fold(left: String, right: String, format: Option<String>) -> Result<()> {
     let a = std::fs::read(&left).map_err(io_err)?;
     let b = std::fs::read(&right).map_err(io_err)?;
-    let tip = match affidavit_core::fold_aod_tips(&a, &b) {
+    let tip = match affidavit_core::aod::fold_aod_tips(&a, &b) {
         Ok(t) => t,
         Err(e) => aod_refuse(e),
     };
@@ -10066,5 +10121,1034 @@ pub fn aod_fold(left: String, right: String, format: Option<String>) -> Result<(
     } else {
         outln!("aod fold tip={}", hex_encode(&tip));
     }
+    Ok(())
+}
+
+// ============================================================================
+// PQC^2 v26.12.8 CLUSTER — multi-alg keys, artifact sign/verify, lease, dod,
+// receipt erase. Every digest is untruncated SHA-512; every signature is pure
+// ML-DSA-87 with an explicit FIPS 204 context. Secrets live in Zeroizing
+// buffers and never reach stdout; `--secret-out` files are created 0600 with
+// O_EXCL. There is no `load_or_create` path: keys are always explicit.
+// ============================================================================
+
+/// Context for `artifact sign` over a CTRT v2 record.
+const CTRT_V2_SIG_CTX: &[u8] = b"affidavit/ctrt-v2/detached/v26.12.8";
+/// Context for `artifact sign` over an AoQ1 v4 frame.
+const AOQ1_V4_SIG_CTX: &[u8] = b"affidavit/aoq1-v4/detached/v26.12.8";
+/// Default context for a detached signature over arbitrary bytes.
+const DETACHED_SIG_CTX: &[u8] = b"affidavit/detached/v26.12.8";
+/// Domain and ML-DSA context for `dod seal`.
+const DOD_CTX: &[u8] = b"affidavit/dod/v26.12.8";
+/// Envelope format tag for `dod seal`.
+const DOD_FORMAT: &str = "AFFI-DOD-v1";
+
+/// Reject exit: print the typed refusal and exit with the stable REJECT code.
+fn reject_exit(kind: &str, r: affidavit_core::Refusal) -> ! {
+    eprintln!(
+        "verdict: REJECT [{kind}] REFUSED_{} [0x{:04X}]",
+        r.name().to_ascii_uppercase(),
+        r.code()
+    );
+    std::process::exit(crate::diag::exit_codes::REJECT);
+}
+
+/// Create `path` exclusively (no overwrite) and write public bytes.
+fn write_new(path: &str, data: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(io_err)?;
+    f.write_all(data).map_err(io_err)?;
+    Ok(())
+}
+
+/// Read a file that holds either raw bytes or hex text.
+fn read_bytes_flex(path: &str) -> Result<Vec<u8>> {
+    let raw = std::fs::read(path).map_err(io_err)?;
+    let looks_hex = !raw.is_empty()
+        && raw
+            .iter()
+            .all(|b| b.is_ascii_hexdigit() || b.is_ascii_whitespace());
+    if looks_hex {
+        if let Ok(text) = std::str::from_utf8(&raw) {
+            if let Some(v) = hex_decode_vec(text) {
+                return Ok(v);
+            }
+        }
+    }
+    Ok(raw)
+}
+
+/// Load an ML-DSA-87 key from an explicit hex seed file (32 bytes).
+fn load_mldsa_key(path: &str) -> Result<(affidavit_core::MlDsa87Secret, [u8; 2592])> {
+    let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io_err)?);
+    let bytes = zeroize::Zeroizing::new(hex_decode_vec(&text).ok_or_else(|| {
+        refuse_err(
+            affidavit_core::Refusal::BadKey,
+            "secret key file is not hex",
+        )
+    })?);
+    let mut seed = [0u8; 32];
+    if bytes.len() != seed.len() {
+        return Err(refuse_err(
+            affidavit_core::Refusal::BadKey,
+            "ML-DSA-87 secret key file must hold a 32-byte hex seed",
+        ));
+    }
+    seed.copy_from_slice(&bytes);
+    let pair = affidavit_core::mldsa87_keygen(&seed);
+    zeroize::Zeroize::zeroize(&mut seed);
+    Ok(pair)
+}
+
+/// Load a public key from a hex file or a JSON record carrying a `pk` field.
+fn load_public_key(path: &str) -> Result<Vec<u8>> {
+    let text = std::fs::read_to_string(path).map_err(io_err)?;
+    let t = text.trim();
+    let hex_text: String = if t.starts_with('{') {
+        let v: serde_json::Value = serde_json::from_str(t)
+            .map_err(|e| NounVerbError::execution_error(format!("REFUSED_KEY_JSON: {e}")))?;
+        v.get("pk")
+            .and_then(|x| x.as_str())
+            .ok_or_else(|| {
+                NounVerbError::execution_error("REFUSED_KEY_JSON: record has no `pk` field")
+            })?
+            .to_string()
+    } else {
+        t.to_string()
+    };
+    hex_decode_vec(&hex_text).ok_or_else(|| {
+        refuse_err(
+            affidavit_core::Refusal::BadKey,
+            "public key file is not hex",
+        )
+    })
+}
+
+/// Deterministic ML-DSA-87 signature (the pinned core refuses hedged mode).
+fn sign_deterministic_mldsa(
+    sk: &affidavit_core::MlDsa87Secret,
+    msg: &[u8],
+    ctx: &[u8],
+) -> Result<Vec<u8>> {
+    affidavit_core::mldsa87_sign(sk, msg, ctx, affidavit_core::SignMode::Deterministic)
+        .map_err(|e| refuse_err(e, "ML-DSA-87 sign"))
+}
+
+/// True when `ctx` is a reserved internal domain context (or over-long).
+fn reserved_or_overlong_ctx(ctx: &[u8]) -> bool {
+    ctx.len() > 255 || ctx.starts_with(b"affidavit/")
+}
+
+/// Constant-time equality of two public keys through their SHA-512 digests.
+fn same_public_key(a: &[u8], b: &[u8]) -> bool {
+    affidavit_core::ct_eq64(&affidavit_core::sha512(a), &affidavit_core::sha512(b))
+}
+
+/// `affi keys generate` — multi-algorithm key generation.
+///
+/// `algorithm`: `ml-dsa-87`, `ml-kem-1024` (software keys), `es256-presence`
+/// (trust-plane store build only), `lms-verify` and `hybrid-c2` (refused: no
+/// software signing provider by design). The secret seed is written only to
+/// `secret_out` (0600, O_EXCL) and is never printed. With neither
+/// `secret_out` nor `seed_hex` the key would be unrecoverable and is refused.
+/// The public record (alg id, key id, public key) is printed and, when `out`
+/// is set, written to that new file.
+pub fn keys_generate(
+    algorithm: String,
+    custodian: String,
+    out: Option<String>,
+    secret_out: Option<String>,
+    seed_hex: Option<String>,
+) -> Result<()> {
+    let alg = algorithm.trim().to_ascii_lowercase();
+    let custodian_name = custodian.trim().to_string();
+    if custodian_name.is_empty() {
+        return Err(NounVerbError::execution_error(
+            "REFUSED_CUSTODIAN: custodian must be a non-empty subject",
+        ));
+    }
+    let (alg_id, seed_len) = match alg.as_str() {
+        "ml-dsa-87" => (
+            affidavit_core::AlgId::MlDsa87,
+            affidavit_core::MLDSA87_SEED_LEN,
+        ),
+        "ml-kem-1024" => (
+            affidavit_core::AlgId::MlKem1024,
+            affidavit_core::MLKEM1024_SEED_LEN,
+        ),
+        "es256-presence" => {
+            #[cfg(feature = "crypto-trust")]
+            {
+                return keys_generate_es256_store("ES256".to_string(), custodian_name, out);
+            }
+            #[cfg(not(feature = "crypto-trust"))]
+            {
+                return Err(refuse_err(
+                    affidavit_core::Refusal::Unsupported,
+                    "es256-presence keys are minted by the hardware authenticator, \
+                     not by a software provider in this build",
+                ));
+            }
+        }
+        "lms-verify" => {
+            return Err(refuse_err(
+                affidavit_core::Refusal::Unsupported,
+                "LMS is verify-only in the product; signing is an offline HSM procedure",
+            ));
+        }
+        "hybrid-c2" => {
+            return Err(refuse_err(
+                affidavit_core::Refusal::Unsupported,
+                "hybrid-c2 pairs a hardware presence key with an ml-dsa-87 key; \
+                 generate `ml-dsa-87` here and enrol the authenticator separately",
+            ));
+        }
+        other => {
+            return Err(refuse_err(
+                affidavit_core::Refusal::BadAlgSuite,
+                &format!("unknown --alg `{other}`"),
+            ));
+        }
+    };
+    if secret_out.is_none() && seed_hex.is_none() {
+        return Err(NounVerbError::execution_error(
+            "REFUSED_NO_CUSTODY: pass --secret-out PATH (0600, no overwrite) or --seed-hex; \
+             otherwise the generated secret would be unrecoverable",
+        ));
+    }
+
+    let mut seed = zeroize::Zeroizing::new(vec![0u8; seed_len]);
+    match seed_hex.as_deref() {
+        Some(h) => {
+            let decoded = zeroize::Zeroizing::new(hex_decode_vec(h).ok_or_else(|| {
+                refuse_err(affidavit_core::Refusal::BadKey, "--seed-hex is not hex")
+            })?);
+            if decoded.len() != seed_len {
+                return Err(refuse_err(
+                    affidavit_core::Refusal::BadLength,
+                    &format!("--seed-hex must be {seed_len} bytes for {alg}"),
+                ));
+            }
+            seed.copy_from_slice(&decoded);
+        }
+        None => os_random(&mut seed)?,
+    }
+
+    let pk: Vec<u8> = match alg_id {
+        affidavit_core::AlgId::MlDsa87 => {
+            let mut s32 = [0u8; 32];
+            s32.copy_from_slice(&seed);
+            let (_sk, pk) = affidavit_core::mldsa87_keygen(&s32);
+            zeroize::Zeroize::zeroize(&mut s32);
+            pk.to_vec()
+        }
+        _ => {
+            let mut s64 = [0u8; 64];
+            s64.copy_from_slice(&seed);
+            let (_sk, pk) = affidavit_core::mlkem1024_keygen(&s64);
+            zeroize::Zeroize::zeroize(&mut s64);
+            pk.to_vec()
+        }
+    };
+
+    if let Some(path) = secret_out.as_deref() {
+        let mut body = hex_encode(&seed);
+        body.push('\n');
+        let res = write_secret_excl(path, body.as_bytes());
+        zeroize::Zeroize::zeroize(&mut body);
+        res?;
+    }
+
+    let key_id = affidavit_core::alg_key_id(alg_id, &pk);
+    let record = serde_json::json!({
+        "alg": alg,
+        "alg_id": format!("0x{:08X}", alg_id.as_u32()),
+        "key_id": hex_encode(&key_id),
+        "custodian": custodian_name,
+        "pk": hex_encode(&pk),
+    });
+    let rendered = serde_json::to_string_pretty(&record)
+        .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
+    if let Some(path) = out.as_deref() {
+        write_new(path, rendered.as_bytes())?;
+    }
+    outln!("{rendered}");
+    eprintln!(
+        "custody: secret seed {}; never printed",
+        match secret_out.as_deref() {
+            Some(p) => format!("written to {p} (0600, O_EXCL)"),
+            None => "held only by the supplied --seed-hex".to_string(),
+        }
+    );
+    Ok(())
+}
+
+/// Decode the GMAC epoch-key spec file (`ss`, optional `ss_orthog`,
+/// `instance_nonce`, `key_id`, optional `info`) and derive the epoch key.
+fn gmac_key_from_file(path: &str, epoch: u32) -> Result<(affidavit_core::Gmac256Key, u64)> {
+    let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io_err)?);
+    let v: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| NounVerbError::execution_error(format!("REFUSED_GMAC_SPEC: {e}")))?;
+    let bad = |what: &str| {
+        refuse_err(
+            affidavit_core::Refusal::BadKey,
+            &format!("gmac spec: {what}"),
+        )
+    };
+    let mut ss = v
+        .get("ss")
+        .and_then(|x| x.as_str())
+        .and_then(hex_decode_n::<32>)
+        .ok_or_else(|| bad("`ss` must be 64 hex chars"))?;
+    let mut ss2: Option<[u8; 32]> = match v.get("ss_orthog").and_then(|x| x.as_str()) {
+        Some(h) => {
+            Some(hex_decode_n::<32>(h).ok_or_else(|| bad("`ss_orthog` must be 64 hex chars"))?)
+        }
+        None => None,
+    };
+    let nonce = v
+        .get("instance_nonce")
+        .and_then(|x| x.as_str())
+        .and_then(hex_decode_n::<16>)
+        .ok_or_else(|| bad("`instance_nonce` must be 32 hex chars"))?;
+    let key_id = v
+        .get("key_id")
+        .and_then(|x| x.as_u64())
+        .ok_or_else(|| bad("`key_id` must be an unsigned integer"))?;
+    let info = v.get("info").and_then(|x| x.as_str()).unwrap_or("");
+    let key =
+        affidavit_core::derive_epoch_key(&ss, ss2.as_ref(), &nonce, epoch, key_id, info.as_bytes());
+    zeroize::Zeroize::zeroize(&mut ss);
+    if let Some(s) = ss2.as_mut() {
+        zeroize::Zeroize::zeroize(s);
+    }
+    Ok((key, key_id))
+}
+
+/// Default sidecar path for a detached signature.
+fn sig_path_for(file: &str, out: Option<String>) -> String {
+    out.unwrap_or_else(|| format!("{file}.sig"))
+}
+
+/// `affi artifact sign` — detached ML-DSA-87 signature over an artifact.
+///
+/// `kind`: `aod` (signs the 352 B v2 shadow after the witness envelope
+/// passes), `ctrt-v2` (384 B record, structurally decoded first), `aoq1-v4`
+/// (whole frame, prefix magic checked) or `detached` (raw bytes, optional
+/// `ctx` <= 255 B). The raw 4627 B signature is written to `out`
+/// (default `<file>.sig`, never overwritten).
+pub fn artifact_sign(
+    kind: String,
+    file: String,
+    key: String,
+    out: Option<String>,
+    ctx: Option<String>,
+) -> Result<()> {
+    let bytes = std::fs::read(&file).map_err(io_err)?;
+    let (sk, pk) = load_mldsa_key(&key)?;
+    let kind_l = kind.trim().to_ascii_lowercase();
+    let (msg, sig_ctx): (Vec<u8>, Vec<u8>) = match kind_l.as_str() {
+        "aod" => {
+            affidavit_core::aod::verify_witness(&bytes)
+                .map_err(|e| refuse_err(e, "aod envelope"))?;
+            let start = bytes
+                .len()
+                .checked_sub(affidavit_core::aod::AOD_SHADOW_LEN)
+                .ok_or_else(|| refuse_err(affidavit_core::Refusal::Truncated, "aod shadow"))?;
+            let shadow = bytes
+                .get(start..)
+                .ok_or_else(|| refuse_err(affidavit_core::Refusal::Truncated, "aod shadow"))?;
+            (shadow.to_vec(), AOD_SIDECAR_CTX.to_vec())
+        }
+        "ctrt-v2" => {
+            if affidavit_core::ctrt_v2::is_legacy_v1(&bytes) {
+                return Err(refuse_err(
+                    affidavit_core::Refusal::LegacyV1Retired,
+                    "352 B CTRT v1 cannot be signed",
+                ));
+            }
+            affidavit_core::CtrtV2::decode_slice(&bytes)
+                .map_err(|e| refuse_err(e, "ctrt-v2 structure"))?;
+            (bytes.clone(), CTRT_V2_SIG_CTX.to_vec())
+        }
+        "aoq1-v4" => {
+            let magic_ok = bytes.get(0..4)
+                == Some(&affidavit_core::aoq1_v4::AOQ1_MAGIC.to_le_bytes()[..])
+                && bytes.len() >= affidavit_core::aoq1_v4::PREFIX_LEN;
+            if !magic_ok {
+                return Err(refuse_err(
+                    affidavit_core::Refusal::Aoq1Invalid,
+                    "not an AoQ1 v4 frame",
+                ));
+            }
+            (bytes.clone(), AOQ1_V4_SIG_CTX.to_vec())
+        }
+        "detached" => {
+            let c = ctx
+                .as_deref()
+                .map(|c| c.as_bytes().to_vec())
+                .unwrap_or_else(|| DETACHED_SIG_CTX.to_vec());
+            if ctx.is_some() && reserved_or_overlong_ctx(&c) {
+                return Err(refuse_err(
+                    affidavit_core::Refusal::BadLength,
+                    "detached --ctx must be <= 255 B and must not start with the reserved `affidavit/` prefix",
+                ));
+            }
+            (bytes.clone(), c)
+        }
+        other => {
+            return Err(refuse_err(
+                affidavit_core::Refusal::Unsupported,
+                &format!("unknown --kind `{other}` (aod|ctrt-v2|aoq1-v4|detached)"),
+            ));
+        }
+    };
+    let sig = sign_deterministic_mldsa(&sk, &msg, &sig_ctx)?;
+    let path = sig_path_for(&file, out);
+    write_new(&path, &sig)?;
+    let key_id = affidavit_core::alg_key_id(affidavit_core::AlgId::MlDsa87, &pk);
+    outln!(
+        "{}",
+        serde_json::json!({
+            "kind": kind_l,
+            "alg": "ml-dsa-87",
+            "key_id": hex_encode(&key_id),
+            "message_digest": hex_encode(&affidavit_core::sha512(&msg)),
+            "sig_path": path,
+            "sig_len": sig.len(),
+        })
+    );
+    Ok(())
+}
+
+/// `affi artifact verify` — verify an artifact and, when a public key is
+/// given, its detached signature. Rejection exits with the REJECT code.
+///
+/// * `aod`: witness envelope (SHA-512 Merkle payload digest + seal commitment);
+///   with `pubkey`, the sidecar signature over the shadow.
+/// * `ctrt-v2`: structure; with `gmac_keyfile`, the GMAC tag; with `pubkey`,
+///   the sidecar signature. 352 B v1 records are refused (E50E).
+/// * `aoq1-v4`: requires `gmac_keyfile` (digest + GMAC); `pubkey` adds the
+///   signature.
+/// * `detached`: signature over the raw bytes (`pubkey` required).
+/// * `detached-pqc2`: Foundry LMS + ML-DSA-87 pair (`lms_pk`, `lms_sig`,
+///   `pubkey`, `sig`).
+#[allow(clippy::too_many_arguments)]
+pub fn artifact_verify(
+    kind: String,
+    file: String,
+    pubkey: Option<String>,
+    sig: Option<String>,
+    ctx: Option<String>,
+    gmac_keyfile: Option<String>,
+    lms_pk: Option<String>,
+    lms_sig: Option<String>,
+) -> Result<()> {
+    let bytes = std::fs::read(&file).map_err(io_err)?;
+    let kind_l = kind.trim().to_ascii_lowercase();
+    let mut gmac_state = "not-checked";
+    let mut sig_state = "not-checked";
+
+    // Signature check shared by every kind: message + ctx fixed by the kind.
+    let check_sig =
+        |msg: &[u8], sig_ctx: &[u8]| -> std::result::Result<(), affidavit_core::Refusal> {
+            let pk_path = pubkey
+                .as_deref()
+                .ok_or(affidavit_core::Refusal::MissingLayer)?;
+            let pk = load_public_key(pk_path).map_err(|_| affidavit_core::Refusal::BadKey)?;
+            let sig_file = sig_path_for(&file, sig.clone());
+            let sig_bytes =
+                read_bytes_flex(&sig_file).map_err(|_| affidavit_core::Refusal::MissingLayer)?;
+            affidavit_core::mldsa87_verify(&pk, msg, sig_ctx, &sig_bytes)
+        };
+
+    match kind_l.as_str() {
+        "aod" => {
+            if let Err(e) = affidavit_core::aod::verify_witness(&bytes) {
+                reject_exit("aod", e);
+            }
+            if pubkey.is_some() {
+                let shadow = bytes
+                    .len()
+                    .checked_sub(affidavit_core::aod::AOD_SHADOW_LEN)
+                    .and_then(|s| bytes.get(s..))
+                    .unwrap_or(&[]);
+                if let Err(e) = check_sig(shadow, AOD_SIDECAR_CTX) {
+                    reject_exit("aod", e);
+                }
+                sig_state = "verified";
+            }
+        }
+        "ctrt-v2" => {
+            if affidavit_core::ctrt_v2::is_legacy_v1(&bytes) {
+                reject_exit("ctrt-v2", affidavit_core::Refusal::LegacyV1Retired);
+            }
+            let rec = match affidavit_core::CtrtV2::decode_slice(&bytes) {
+                Ok(r) => r,
+                Err(e) => reject_exit("ctrt-v2", e),
+            };
+            if let Some(kf) = gmac_keyfile.as_deref() {
+                let (gk, _kid) = gmac_key_from_file(kf, rec.epoch_id())?;
+                if let Err(e) = rec.verify(&gk) {
+                    reject_exit("ctrt-v2", e);
+                }
+                gmac_state = "verified";
+            }
+            if pubkey.is_some() {
+                if let Err(e) = check_sig(&bytes, CTRT_V2_SIG_CTX) {
+                    reject_exit("ctrt-v2", e);
+                }
+                sig_state = "verified";
+            }
+        }
+        "aoq1-v4" => {
+            let kf = match gmac_keyfile.as_deref() {
+                Some(k) => k,
+                None => reject_exit("aoq1-v4", affidavit_core::Refusal::MissingLayer),
+            };
+            let epoch = bytes
+                .get(0x08..0x0C)
+                .and_then(|s| <[u8; 4]>::try_from(s).ok())
+                .map(u32::from_le_bytes)
+                .unwrap_or(0);
+            let (gk, key_id) = gmac_key_from_file(kf, epoch)?;
+            if let Err(e) = affidavit_core::aoq1_v4::decode(&bytes, epoch, key_id, &gk) {
+                reject_exit("aoq1-v4", e);
+            }
+            gmac_state = "verified";
+            if pubkey.is_some() {
+                if let Err(e) = check_sig(&bytes, AOQ1_V4_SIG_CTX) {
+                    reject_exit("aoq1-v4", e);
+                }
+                sig_state = "verified";
+            }
+        }
+        "detached" => {
+            let c = ctx
+                .as_deref()
+                .map(|c| c.as_bytes().to_vec())
+                .unwrap_or_else(|| DETACHED_SIG_CTX.to_vec());
+            if ctx.is_some() && reserved_or_overlong_ctx(&c) {
+                reject_exit("detached", affidavit_core::Refusal::BadLength);
+            }
+            if let Err(e) = check_sig(&bytes, &c) {
+                reject_exit("detached", e);
+            }
+            sig_state = "verified";
+        }
+        "detached-pqc2" => {
+            let (Some(lpk), Some(lsig), Some(mpk)) =
+                (lms_pk.as_deref(), lms_sig.as_deref(), pubkey.as_deref())
+            else {
+                reject_exit("detached-pqc2", affidavit_core::Refusal::MissingLayer);
+            };
+            let lms_pk_bytes = read_bytes_flex(lpk)?;
+            let lms_sig_bytes = read_bytes_flex(lsig)?;
+            let mldsa_pk = load_public_key(mpk)?;
+            let mldsa_sig = read_bytes_flex(&sig_path_for(&file, sig.clone()))?;
+            if let Err(e) = affidavit_core::verify_foundry_pqc2(
+                &lms_pk_bytes,
+                &mldsa_pk,
+                &bytes,
+                &lms_sig_bytes,
+                &mldsa_sig,
+            ) {
+                reject_exit("detached-pqc2", e);
+            }
+            sig_state = "verified";
+        }
+        other => {
+            return Err(refuse_err(
+                affidavit_core::Refusal::Unsupported,
+                &format!("unknown --kind `{other}` (aod|ctrt-v2|aoq1-v4|detached|detached-pqc2)"),
+            ));
+        }
+    }
+    // No authenticator was checked: structure and digest only. Never an
+    // authenticity ACCEPT; distinct verdict and a distinct non-zero exit.
+    if gmac_state != "verified" && sig_state != "verified" {
+        outln!(
+            "{}",
+            serde_json::json!({
+                "verdict": "STRUCTURE_ONLY",
+                "kind": kind_l,
+                "digest": hex_encode(&affidavit_core::sha512(&bytes)),
+                "gmac": gmac_state,
+                "signature": sig_state,
+            })
+        );
+        std::process::exit(crate::diag::exit_codes::USAGE_ERROR);
+    }
+    outln!(
+        "{}",
+        serde_json::json!({
+            "verdict": "ACCEPT",
+            "kind": kind_l,
+            "digest": hex_encode(&affidavit_core::sha512(&bytes)),
+            "gmac": gmac_state,
+            "signature": sig_state,
+        })
+    );
+    Ok(())
+}
+
+/// Wall-clock milliseconds since the UNIX epoch.
+fn now_ms() -> Result<u64> {
+    let d = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| NounVerbError::execution_error(format!("system clock: {e}")))?;
+    u64::try_from(d.as_millis())
+        .map_err(|e| NounVerbError::execution_error(format!("system clock: {e}")))
+}
+
+/// Parse a CSV capability list (`observe,select,construct`) into a mask.
+fn parse_caps(csv: &str) -> Result<u32> {
+    let mut mask = 0u32;
+    for part in csv.split(',') {
+        match part.trim().to_ascii_lowercase().as_str() {
+            "" => {}
+            "observe" => mask |= affidavit_core::phi_lease::CAP_OBSERVE,
+            "select" => mask |= affidavit_core::phi_lease::CAP_SELECT,
+            "construct" => mask |= affidavit_core::phi_lease::CAP_CONSTRUCT,
+            other => {
+                return Err(NounVerbError::execution_error(format!(
+                    "REFUSED_CAPABILITY: unknown capability `{other}` (observe|select|construct)"
+                )));
+            }
+        }
+    }
+    Ok(mask)
+}
+
+/// `affi lease issue` — mint and sign a 192 B PHI2 lease.
+///
+/// Writes the lease to `out` and the detached ML-DSA-87 signature to
+/// `<out>.sig` (neither is overwritten). `key_id` defaults to the first 8
+/// bytes (big-endian) of the SHA-512 alg-bound key id.
+#[allow(clippy::too_many_arguments)]
+pub fn lease_issue(
+    key: String,
+    out: String,
+    lease_id: u64,
+    caps: String,
+    nbf_ms: u64,
+    exp_ms: u64,
+    lease_epoch: u64,
+    key_epoch: Option<u16>,
+    burn_budget: Option<u32>,
+    watermark: Option<u32>,
+    arena_cid_hex: Option<String>,
+) -> Result<()> {
+    if exp_ms <= nbf_ms {
+        return Err(NounVerbError::execution_error(
+            "REFUSED_LEASE_WINDOW: --exp-ms must be greater than --nbf-ms",
+        ));
+    }
+    let mask = parse_caps(&caps)?;
+    if mask == 0 {
+        return Err(NounVerbError::execution_error(
+            "REFUSED_CAPABILITY: a lease must grant at least one capability",
+        ));
+    }
+    let arena = match arena_cid_hex.as_deref() {
+        Some(h) => aod_require_hex64("arena-cid", h)?,
+        None => [0u8; 64],
+    };
+    let (sk, pk) = load_mldsa_key(&key)?;
+    let kid64 = affidavit_core::alg_key_id(affidavit_core::AlgId::MlDsa87, &pk);
+    let key_id = kid64
+        .get(..8)
+        .and_then(|s| <[u8; 8]>::try_from(s).ok())
+        .map(u64::from_be_bytes)
+        .unwrap_or(0);
+    let lease = affidavit_core::PhiLeaseV2::new(
+        key_epoch.unwrap_or(1),
+        mask,
+        key_id,
+        lease_id,
+        lease_epoch,
+        nbf_ms,
+        exp_ms,
+        burn_budget.unwrap_or(1),
+        watermark.unwrap_or(0),
+        arena,
+    );
+    let sig = lease
+        .sign(&sk, affidavit_core::SignMode::Deterministic)
+        .map_err(|e| refuse_err(e, "lease sign"))?;
+    let sig_path = format!("{out}.sig");
+    // Preflight both targets so a pre-existing `.sig` cannot orphan an unsigned lease.
+    if std::path::Path::new(&out).exists() || std::path::Path::new(&sig_path).exists() {
+        return Err(NounVerbError::execution_error(
+            "REFUSED_EXISTS: lease output or its .sig already exists (never overwritten)",
+        ));
+    }
+    write_new(&out, &lease.to_bytes())?;
+    write_new(&sig_path, &sig)?;
+    outln!(
+        "{}",
+        serde_json::json!({
+            "lease": out,
+            "sig": sig_path,
+            "lease_id": lease_id,
+            "lease_epoch": lease_epoch,
+            "cap_mask": mask,
+            "key_id": hex_encode(&kid64),
+            "origin_hash": hex_encode(&lease.origin_hash),
+        })
+    );
+    Ok(())
+}
+
+/// `affi lease verify` — decode, signature-check and activity-check a lease.
+///
+/// With `registry`, the lease's origin hash is burned in the file-backed
+/// monoatomic registry (a second verification of the same lease is refused
+/// E50D). Rejection exits with the REJECT code.
+pub fn lease_verify(
+    file: String,
+    pubkey: String,
+    sig: Option<String>,
+    now_ms_flag: Option<u64>,
+    need_caps: Option<String>,
+    min_epoch: Option<u64>,
+    registry: Option<String>,
+) -> Result<()> {
+    let bytes = std::fs::read(&file).map_err(io_err)?;
+    let arr: [u8; 192] = match bytes.as_slice().try_into() {
+        Ok(a) => a,
+        Err(_) => reject_exit("lease", affidavit_core::Refusal::BadLength),
+    };
+    let lease = match affidavit_core::PhiLeaseV2::decode(&arr) {
+        Ok(l) => l,
+        Err(e) => reject_exit("lease", e),
+    };
+    let pk = load_public_key(&pubkey)?;
+    let sig_bytes = read_bytes_flex(&sig_path_for(&file, sig))?;
+    if let Err(e) = lease.verify_signature(&pk, &sig_bytes) {
+        reject_exit("lease", e);
+    }
+    // The signed key_id must name the verifying key.
+    let kid64 = affidavit_core::alg_key_id(affidavit_core::AlgId::MlDsa87, &pk);
+    let expect_kid = kid64
+        .get(..8)
+        .and_then(|s| <[u8; 8]>::try_from(s).ok())
+        .map(u64::from_be_bytes);
+    if expect_kid != Some(lease.key_id) {
+        reject_exit("lease", affidavit_core::Refusal::BadKey);
+    }
+    let need = match need_caps.as_deref() {
+        Some(c) => parse_caps(c)?,
+        None => 0,
+    };
+    let now = match now_ms_flag {
+        Some(n) => n,
+        None => now_ms()?,
+    };
+    if let Err(e) = lease.check_active(now, need, min_epoch.unwrap_or(0)) {
+        reject_exit("lease", e);
+    }
+    if let Some(reg_path) = registry.as_deref() {
+        let mut reg = FileLeaseRegistry::open(std::path::Path::new(reg_path))?;
+        let burn = affidavit_core::aod::LeaseRegistry::burn(
+            &mut reg,
+            lease.lease_epoch,
+            &lease.origin_hash,
+        );
+        if let Err(e) = burn {
+            // Release the registry lock: reject_exit exits without unwinding.
+            drop(reg);
+            reject_exit("lease", e);
+        }
+        reg.persist()?;
+    }
+    outln!(
+        "{}",
+        serde_json::json!({
+            "verdict": "ACCEPT",
+            "lease_id": lease.lease_id,
+            "lease_epoch": lease.lease_epoch,
+            "cap_mask": lease.cap_mask,
+            "nbf_ms": lease.nbf_ms,
+            "exp_ms": lease.exp_ms,
+            "burned": registry.is_some(),
+            "replay_protection": if registry.is_some() {
+                "nullifier-burned"
+            } else {
+                "NOT_BURNED: no --registry; this ACCEPT does not prevent replay"
+            },
+            "now_source": if now_ms_flag.is_some() { "flag" } else { "clock" },
+        })
+    );
+    Ok(())
+}
+
+/// JCS-canonical bytes of a JSON value (duplicate keys / non-integers refused).
+fn dod_canonical(v: &serde_json::Value) -> Result<Vec<u8>> {
+    let raw = serde_json::to_vec(v)
+        .map_err(|e| NounVerbError::execution_error(format!("REFUSED_DOD_JSON: {e}")))?;
+    affidavit_core::jcs::canonicalize_bytes(&raw).map_err(|e| refuse_err(e, "dod JCS"))
+}
+
+/// Seal a DoD document: SHA-512 over the domain-framed JCS bytes, signed with
+/// pure ML-DSA-87 under [`DOD_CTX`]. `pk` must be the public half of `sk`.
+fn dod_seal_value(
+    doc: &serde_json::Value,
+    sk: &affidavit_core::MlDsa87Secret,
+    pk: &[u8],
+) -> Result<serde_json::Value> {
+    let canon = dod_canonical(doc)?;
+    let digest = affidavit_core::sha512_domain(DOD_CTX, &[&canon]);
+    let sig = sign_deterministic_mldsa(sk, &digest, DOD_CTX)?;
+    let key_id = affidavit_core::alg_key_id(affidavit_core::AlgId::MlDsa87, pk);
+    Ok(serde_json::json!({
+        "format": DOD_FORMAT,
+        "alg": "ml-dsa-87",
+        "ctx": std::str::from_utf8(DOD_CTX).unwrap_or(""),
+        "key_id": hex_encode(&key_id),
+        "digest": hex_encode(&digest),
+        "doc": doc,
+        "sig": hex_encode(&sig),
+    }))
+}
+
+/// Verify a sealed DoD envelope against an explicit public key.
+fn dod_verify_value(sealed: &serde_json::Value, pk: &[u8]) -> Result<()> {
+    let field = |k: &str| sealed.get(k).and_then(|x| x.as_str());
+    if field("format") != Some(DOD_FORMAT) {
+        return Err(refuse_err(
+            affidavit_core::Refusal::BadSentinel,
+            "not an AFFI-DOD-v1 envelope",
+        ));
+    }
+    let doc = sealed.get("doc").ok_or_else(|| {
+        refuse_err(
+            affidavit_core::Refusal::MissingLayer,
+            "envelope has no `doc`",
+        )
+    })?;
+    let canon = dod_canonical(doc)?;
+    let digest = affidavit_core::sha512_domain(DOD_CTX, &[&canon]);
+    let claimed = field("digest")
+        .and_then(hex_decode_n::<64>)
+        .ok_or_else(|| refuse_err(affidavit_core::Refusal::BadLength, "digest field"))?;
+    if !affidavit_core::ct_eq64(&digest, &claimed) {
+        return Err(refuse_err(
+            affidavit_core::Refusal::DigestMismatch,
+            "document does not match the sealed digest",
+        ));
+    }
+    let key_id = affidavit_core::alg_key_id(affidavit_core::AlgId::MlDsa87, pk);
+    let claimed_kid = field("key_id")
+        .and_then(hex_decode_n::<64>)
+        .ok_or_else(|| refuse_err(affidavit_core::Refusal::BadLength, "key_id field"))?;
+    if !affidavit_core::ct_eq64(&key_id, &claimed_kid) {
+        return Err(refuse_err(
+            affidavit_core::Refusal::BadKey,
+            "envelope key_id does not match --pub",
+        ));
+    }
+    let sig = field("sig")
+        .and_then(hex_decode_vec)
+        .ok_or_else(|| refuse_err(affidavit_core::Refusal::BadLength, "sig field"))?;
+    affidavit_core::mldsa87_verify(pk, &digest, DOD_CTX, &sig)
+        .map_err(|e| refuse_err(e, "dod signature"))
+}
+
+/// `affi dod seal` — seal a definition-of-done JSON document.
+///
+/// Explicit `--key` (secret seed file) and `--pub` (public key file) are both
+/// required and must be a pair; nothing is loaded or created implicitly.
+/// Output is written to `out` (never overwritten).
+pub fn dod_seal(doc_file: String, key: String, pubkey: String, out: String) -> Result<()> {
+    let text = std::fs::read(&doc_file).map_err(io_err)?;
+    // Duplicate keys are invisible once parsed into a Value (last wins); refuse
+    // them on the raw bytes before any digest is taken.
+    affidavit_core::jcs::canonicalize_bytes(&text).map_err(|e| refuse_err(e, "dod JCS (raw)"))?;
+    let doc: serde_json::Value = serde_json::from_slice(&text)
+        .map_err(|e| NounVerbError::execution_error(format!("REFUSED_DOD_JSON: {e}")))?;
+    let (sk, derived_pk) = load_mldsa_key(&key)?;
+    let pk = load_public_key(&pubkey)?;
+    if !same_public_key(&pk, &derived_pk) {
+        return Err(refuse_err(
+            affidavit_core::Refusal::BadKey,
+            "--pub is not the public half of --key",
+        ));
+    }
+    let sealed = dod_seal_value(&doc, &sk, &pk)?;
+    let rendered = serde_json::to_string_pretty(&sealed)
+        .map_err(|e| NounVerbError::execution_error(e.to_string()))?;
+    write_new(&out, rendered.as_bytes())?;
+    outln!(
+        "{}",
+        serde_json::json!({
+            "sealed": out,
+            "digest": sealed.get("digest").cloned().unwrap_or(serde_json::Value::Null),
+            "key_id": sealed.get("key_id").cloned().unwrap_or(serde_json::Value::Null),
+        })
+    );
+    Ok(())
+}
+
+/// `affi dod verify` — verify a sealed DoD envelope against `--pub`.
+/// Rejection exits with the REJECT code.
+pub fn dod_verify(file: String, pubkey: String) -> Result<()> {
+    let text = std::fs::read(&file).map_err(io_err)?;
+    // Raw-bytes duplicate-key refusal (a parsed Value would collapse them).
+    if let Err(e) = affidavit_core::jcs::canonicalize_bytes(&text) {
+        eprintln!("verdict: REJECT [dod] {}", refuse_err(e, "dod JCS (raw)"));
+        std::process::exit(crate::diag::exit_codes::REJECT);
+    }
+    let sealed: serde_json::Value = serde_json::from_slice(&text)
+        .map_err(|e| NounVerbError::execution_error(format!("REFUSED_DOD_JSON: {e}")))?;
+    let pk = load_public_key(&pubkey)?;
+    if let Err(e) = dod_verify_value(&sealed, &pk) {
+        eprintln!("verdict: REJECT [dod] {e}");
+        std::process::exit(crate::diag::exit_codes::REJECT);
+    }
+    outln!(
+        "{}",
+        serde_json::json!({
+            "verdict": "ACCEPT",
+            "format": DOD_FORMAT,
+            "digest": sealed.get("digest").cloned().unwrap_or(serde_json::Value::Null),
+        })
+    );
+    Ok(())
+}
+
+/// Parse a CSV list of 128-hex key ids into the fixed erase key-id table.
+fn parse_erase_key_ids(
+    csv: Option<&str>,
+) -> Result<([[u8; 64]; affidavit_core::erase::ERASE_MAX_KEYS], u8)> {
+    let mut table = [[0u8; 64]; affidavit_core::erase::ERASE_MAX_KEYS];
+    let mut count = 0usize;
+    if let Some(list) = csv {
+        for part in list.split(',') {
+            let p = part.trim();
+            if p.is_empty() {
+                continue;
+            }
+            let slot = table.get_mut(count).ok_or_else(|| {
+                refuse_err(affidavit_core::Refusal::BadLength, "more than 16 key ids")
+            })?;
+            *slot = aod_require_hex64("key-ids", p)?;
+            count += 1;
+        }
+    }
+    let n = u8::try_from(count)
+        .map_err(|_| refuse_err(affidavit_core::Refusal::BadLength, "key id count"))?;
+    Ok((table, n))
+}
+
+/// `affi receipt erase` — mint a signed AFFI-ERASE-v1 record.
+///
+/// Software zeroization cannot be proven against compiler elision, swap or
+/// core dumps; the vendor attests the media class and HSM/TPM erase stays
+/// UNSUPPORTED until a provider lands. The record is signed with explicit
+/// `--key` and written to `out` (never overwritten).
+#[allow(clippy::too_many_arguments)]
+pub fn receipt_erase(
+    key: String,
+    out: String,
+    device_id: String,
+    vendor: String,
+    media_class: u8,
+    method: String,
+    level: String,
+    key_ids: Option<String>,
+    pre_erase_commitment: String,
+    post_erase_witness: String,
+    observed_at: u64,
+) -> Result<()> {
+    use affidavit_core::erase::{EraseLevel, EraseMethod, EraseRecord};
+    let method_v = match method.trim().to_ascii_lowercase().as_str() {
+        "clear" => EraseMethod::Clear,
+        "purge" => EraseMethod::Purge,
+        other => {
+            return Err(NounVerbError::execution_error(format!(
+                "REFUSED_ERASE_METHOD: `{other}` (clear|purge)"
+            )));
+        }
+    };
+    let level_v = match level.trim().to_ascii_lowercase().as_str() {
+        "clear" => EraseLevel::Clear,
+        "purge" => EraseLevel::Purge,
+        "destroy" => EraseLevel::Destroy,
+        other => {
+            return Err(NounVerbError::execution_error(format!(
+                "REFUSED_ERASE_LEVEL: `{other}` (clear|purge|destroy)"
+            )));
+        }
+    };
+    let device = hex_decode_n::<32>(&device_id).ok_or_else(|| {
+        NounVerbError::execution_error("REFUSED_HEX_LENGTH: --device-id expects 64 hex chars")
+    })?;
+    let vendor_h = hex_decode_n::<32>(&vendor).ok_or_else(|| {
+        NounVerbError::execution_error("REFUSED_HEX_LENGTH: --vendor expects 64 hex chars")
+    })?;
+    let (ids, key_count) = parse_erase_key_ids(key_ids.as_deref())?;
+    let rec = EraseRecord {
+        device_id: device,
+        vendor: vendor_h,
+        media_class,
+        method: method_v,
+        level: level_v,
+        key_count,
+        key_ids: ids,
+        pre_erase_commitment: aod_require_hex64("pre-erase-commitment", &pre_erase_commitment)?,
+        post_erase_witness: aod_require_hex64("post-erase-witness", &post_erase_witness)?,
+        observed_at,
+    };
+    let (sk, pk) = load_mldsa_key(&key)?;
+    let signed = rec.sign(&sk).map_err(|e| refuse_err(e, "erase record"))?;
+    write_new(&out, &signed)?;
+    outln!(
+        "{}",
+        serde_json::json!({
+            "record": out,
+            "bytes": signed.len(),
+            "signer_key_id": hex_encode(&affidavit_core::alg_key_id(affidavit_core::AlgId::MlDsa87, &pk)),
+            "digest": hex_encode(&affidavit_core::sha512(&signed)),
+            "caveat": "software zeroization is not provable; vendor attests media class; HSM/TPM erase UNSUPPORTED",
+        })
+    );
+    Ok(())
+}
+
+/// `affi receipt erase-verify` — verify a signed AFFI-ERASE-v1 record.
+/// Rejection exits with the REJECT code.
+pub fn receipt_erase_verify(file: String, pubkey: String) -> Result<()> {
+    let bytes = std::fs::read(&file).map_err(io_err)?;
+    let pk = load_public_key(&pubkey)?;
+    let rec = match affidavit_core::erase::EraseRecord::verify(&pk, &bytes) {
+        Ok(r) => r,
+        Err(e) => reject_exit("erase", e),
+    };
+    let ids: Vec<String> = rec
+        .key_ids
+        .iter()
+        .take(usize::from(rec.key_count))
+        .map(|k| hex_encode(k))
+        .collect();
+    outln!(
+        "{}",
+        serde_json::json!({
+            "verdict": "ACCEPT",
+            "device_id": hex_encode(&rec.device_id),
+            "vendor": hex_encode(&rec.vendor),
+            "media_class": rec.media_class,
+            "method": rec.method as u8,
+            "level": rec.level as u8,
+            "key_ids": ids,
+            "pre_erase_commitment": hex_encode(&rec.pre_erase_commitment),
+            "post_erase_witness": hex_encode(&rec.post_erase_witness),
+            "observed_at": rec.observed_at,
+        })
+    );
     Ok(())
 }

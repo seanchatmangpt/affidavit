@@ -1,4 +1,5 @@
 # cargo-deny configuration (schema v2; targets cargo-deny >= 0.16).
+# v26.12.8: Zero-BLAKE3 strict CNSA 2.0 PQC^2 posture.
 # Run locally with `cargo deny check` or `just deny`; enforced in CI.
 # Docs: https://embarkstudios.github.io/cargo-deny/
 
@@ -9,21 +10,16 @@ all-features = true
 version = 2
 # RustSec advisory DB. Vulnerabilities are always denied in schema v2.
 yanked = "deny"
+# No ignored advisories. Entries tied to deleted crates were removed; any new
+# ignore must name the crate, the feature path, and an upstream-unblock condition.
 ignore = [
-    # Residual advisories with NO in-tree fix (checked 2026-09-29 with
-    # `cargo update`; every fix is gated on an upstream release). Each is
-    # reachable only through an optional feature, never the default build or
-    # the crypto-trust plane. Remove an entry the moment upstream unblocks it.
-    # protobuf 2.x <- prometheus 0.13 <- opentelemetry-prometheus (feature: otel/metrics)
-    { id = "RUSTSEC-2024-0437", reason = "protobuf 2.x pinned by prometheus 0.13 via opentelemetry-prometheus; optional otel feature" },
-    # quick-xml 0.37 <- oxrdfxml <- oxigraph 0.5.8 <- lsp-max (feature: lsp)
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml 0.37 pinned by oxigraph via lsp-max; needs upstream bump; optional lsp feature" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml 0.37 pinned by oxigraph via lsp-max; needs upstream bump; optional lsp feature" },
-    { id = "RUSTSEC-2024-0375", reason = "atty unmaintained; transitive of optional tooling, no safe upgrade" },
-    { id = "RUSTSEC-2025-0119", reason = "number_prefix unmaintained; transitive (indicatif), no safe upgrade" },
-    { id = "RUSTSEC-2025-0123", reason = "opentelemetry-jaeger unmaintained; optional otel feature" },
-    { id = "RUSTSEC-2024-0387", reason = "opentelemetry_api merged upstream; optional otel feature" },
-    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained; build-time only, no safe upgrade" },
+    { id = "RUSTSEC-2024-0375", reason = "atty unmaintained: transitive via clap-noun-verb; unblock: upstream drops atty" },
+    { id = "RUSTSEC-2021-0145", reason = "atty 0.2.14 unsound (Windows unaligned read): same atty edge via clap-noun-verb, host CLI only, never in wasm or the verifier crates; unblock: upstream drops atty" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained: transitive via the sibling wasm4pm-contracts and CLI timestamps; unblock: migrate to a maintained time crate" },
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint 0.5.5 timing issues: pulled by p256 0.13 (ES256 presence verify); unblock: p256 0.14 on crypto-bigint >= 0.7.6; ES256 is a presence sensor only, ML-DSA-87 carries authority" },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error unmaintained: build-time only via clap-noun-verb-macros; unblock: upstream migrates" },
+    { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 unmaintained: build-time only; unblock: upstream migrates" },
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml unmaintained: transitive via CLI output; unblock: upstream migrates" },
 ]
 
 [licenses]
@@ -46,14 +42,37 @@ allow = [
     "CDLA-Permissive-2.0",
 ]
 confidence-threshold = 0.9
-exceptions = []
+
+# First-party crates declare `MIT OR Apache-2.0` in their manifests, which the
+# allow list above already covers. The draft LicenseRef-P28-SIL-3.0-Universal
+# exceptions and the placeholder-hash clarify block were removed: they matched no
+# manifest license. Re-add them (with the real license-file hash) only together
+# with the manifest `license` change when decision D8 is signed off.
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
 # Path deps within the house ecosystem are allowed to use wildcard versions.
 allow-wildcard-paths = true
-deny = []
+# Zero-BLAKE3 / CNSA 2.0: digests are SHA-512; crypto is pure-Rust RustCrypto
+# only. No BLAKE3, no ring, no C crypto backends.
+deny = [
+    { crate = "blake3", reason = "Zero-BLAKE3: SHA-512 only (CNSA 2.0)" },
+    { crate = "ring", reason = "no non-RustCrypto backends; pure-Rust PQC^2 posture" },
+    { crate = "aws-lc-sys", reason = "no C crypto backends" },
+    { crate = "aws-lc-rs", reason = "no C crypto backends (wraps aws-lc-sys)" },
+    { crate = "openssl-sys", reason = "no C crypto backends" },
+    { crate = "openssl", reason = "no C crypto backends (binds openssl-sys)" },
+    { crate = "native-tls", reason = "delegates to a platform/C TLS and crypto stack" },
+    { crate = "md-5", reason = "weak digest; SHA-512 only (CNSA 2.0)" },
+    { crate = "md5", reason = "weak digest; SHA-512 only (CNSA 2.0)" },
+    { crate = "md4", reason = "weak digest; SHA-512 only (CNSA 2.0)" },
+    { crate = "sha1", reason = "weak digest; SHA-512 only (CNSA 2.0)" },
+    # SHAKE/Keccak arrive only as the internal XOF of the external PQC crates.
+    # Direct use by first-party code is refused by wrapper fencing.
+    { crate = "sha3", wrappers = ["ml-kem"], reason = "Keccak only as the ML-KEM internal XOF; no direct use" },
+    { crate = "keccak", wrappers = ["sha3", "shake"], reason = "Keccak permutation only beneath sha3/shake (ML-KEM/ML-DSA internals)" },
+]
 
 [sources]
 unknown-registry = "deny"

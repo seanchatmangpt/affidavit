@@ -5,9 +5,9 @@ flush_interval_us = 1000
 simd_tree_lanes = 4                    # NEON 4-way / AVX2 4-way parent reduction
 
 [cryptography]
-leaf_hash = "BLAKE3-256"
-pqc_signature_suite = "FIPS-204-ML-DSA-65"
-pqc_suite_id = 0x02040065
+leaf_hash = "SHA-512"
+pqc_signature_suite = "FIPS-204-ML-DSA-87"
+pqc_suite_id = 0x02040087
 reject_classical_only = true
 
 [conservation_invariants]

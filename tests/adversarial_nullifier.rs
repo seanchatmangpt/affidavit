@@ -212,7 +212,7 @@ fn test_persistence_resilience_partial_writes_and_corrupted_bin() {
         .unwrap();
 
     for i in 0..valid_count {
-        let n: Nullifier = [(i as u8); 32];
+        let n: Nullifier = [(i as u8); NULLIFIER_SIZE];
         valid_nullifiers.push(n);
         file.write_all(&n).unwrap();
     }

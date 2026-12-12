@@ -1,11 +1,9 @@
 [package]
 name = "affidavit-core"
-version = "26.10.17"
-edition = "2021"
-# Honest floor after PQC deps moved to edition2024; slh-dsa → sha2 0.11.1
-# declares rust-version 1.88. The MSRV court reads this field + --locked.
-rust-version = "1.88"
-description = "no_std, forbid(unsafe) reference verifier for affidavit receipt chains that implements zero cryptographic algorithms: ML-DSA-65 and BLAKE3 arrive as external dependencies."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "no_std, forbid(unsafe) reference verifier for affidavit receipt chains: strict CNSA 2.0 PQC^2, SHA-512 only, all algorithms arrive as external dependencies."
 license = "MIT OR Apache-2.0"
 authors = ["Sean Chatman <xpointsh@gmail.com>"]
 repository = "https://github.com/seanchatmangpt/affidavit"
@@ -13,42 +11,30 @@ keywords = ["provenance", "receipt", "verification", "no-std", "sealed"]
 categories = ["no-std", "cryptography", "development-tools"]
 readme = "README.md"
 
+[lints]
+workspace = true
+
 [features]
-default = ["alloc"]
-# Enables the owned ChainBuilder/Receipt. The *verifier* itself needs no
-# allocation and works with `default-features = false`.
-alloc = []
-# Rebase of the mining::ocel type layer onto wasm4pm-contracts (alias
-# wasm4pm-compat). Off by default; `default-features = false` preserves
-# `no_std + alloc` compatibility on stable Rust.
-ocel-compat = ["dep:wasm4pm-compat"]
-# OPERATOR LAWS (2026-10-16), superseding the older zero-dependency invariant:
-# 1. No cryptographic algorithm is implemented anywhere in this project —
-#    every algorithm is an external dependency (ML-DSA-65 via `ml-dsa`,
-#    hashing via `blake3`).
-# 2. PQC ships unconditionally (no feature flag) so the court reaches the
-#    WASM artifact; `default-features = false` keeps the crate `no_std`.
-# 3. PQC-only signatures + BLAKE3 hashing: no classical or SLH-DSA path.
+# Default profile for consumers that name no profile (external path dependents such as fmam-core).
+# Dependents inside this workspace use default-features = false and forward one profile explicitly.
+default = ["profile-cnsa2-nss"]
+profile-cnsa2-nss = []
+profile-eu-nato-hybrid = []
+slh-dsa = []
+hss = []
+lms-software-sign = []
+standalone-lattice = []
 
 [dependencies]
-ml-dsa = { version = "0.1.1", default-features = false }
-slh-dsa = { version = "=0.2.0-rc.5", default-features = false }
-ml-kem = { version = "0.3.2", default-features = false, features = ["getrandom"] }
-blake3 = { version = "1", default-features = false }
-# OCEL v2 type layer for `mining::ocel`, rebased onto `wasm4pm-contracts`
-# (stable + `no_std + alloc` when `default-features = false`).
-wasm4pm-compat = { package = "wasm4pm-contracts", path = "../../wasm4pm-contracts", optional = true, default-features = false }
-
-# Standalone workspace root: isolates this crate from any ancestor directory so
-# it builds and tests even though the sibling `affidavit` crate cannot.
-[workspace]
+sha2 = { workspace = true, default-features = false }
+hkdf = { workspace = true, default-features = false }
+aes-gcm = { workspace = true, default-features = false }
+ml-dsa = { workspace = true, default-features = false }
+ml-kem = { workspace = true, default-features = false }
+zeroize = { workspace = true, default-features = false }
+subtle = { workspace = true, default-features = false }
 
 [dev-dependencies]
-# Byte-exactness proof against graphlaw's committed FM-CHAIN-009 golden
-# fixture requires the exact hash graphlaw hardcodes (BLAKE3) and the exact
-# canonical meta JSON the emission path serializes. Both stay OUT of the
-# zero-dependency core: they are test-only supply-chain surface.
-blake3 = "1"
-serde_json = "1"
-hex = "0.4"
-sha2 = "0.11"
+libcrux-ml-dsa = { workspace = true }
+libcrux-ml-kem = { workspace = true }
+proptest = { workspace = true }

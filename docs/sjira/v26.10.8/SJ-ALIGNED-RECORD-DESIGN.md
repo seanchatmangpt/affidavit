@@ -4,7 +4,7 @@
 CAMPAIGN-RECEIPT.md (removed; see git history).
 **Scope**: how an affidavit campaign record becomes an `R` (Receipt) under
 `schemas/dfcm-receipt.schema.json` (`$id`
-`https://chatmangpt.com/schema/receipt/v2`), under the repo's BLAKE3 chain law
+`https://chatmangpt.com/schema/receipt/v2`), under the repo's SHA-512 chain law
 as documented in [`docs/CRYPTO_TRUST_PLANE.md`](../../CRYPTO_TRUST_PLANE.md).
 
 ---
@@ -20,10 +20,10 @@ below promotes the campaign record to a schema-valid `R` with the five
 required faces (identity, authority, consequence, replay, standing) plus the
 chain, seal, and canonicalization laws the trust plane already enforces.
 
-## 1. The chain law: domain-separated BLAKE3 re-verification (tamper = non-existence)
+## 1. The chain law: domain-separated SHA-512 re-verification (tamper = non-existence)
 
 The base receipt law is inherited from `src/chain.rs` /
-`src/verifier.rs` stage 3 (`chain_integrity`): the rolling BLAKE3 chain hash is
+`src/verifier.rs` stage 3 (`chain_integrity`): the rolling SHA-512 chain hash is
 recomputed over the event bytes; any edit propagates through every later link
 and mismatches the stored `chain_hash`.
 
@@ -33,7 +33,7 @@ The trust plane tightens this into an identity law, per
 canonical statement, from the Consumption section:
 
 > The base receipt's own law is untouched: `Receipt` deserialization re-verifies
-> the BLAKE3 chain, so a tampered base cannot even become a `Receipt` value.
+> the SHA-512 chain, so a tampered base cannot even become a `Receipt` value.
 
 **Design requirement (a)**: a campaign record that aspires to be an R is
 *carried* by a chain-sealed `affidavit::types::Receipt`. The campaign's
@@ -45,17 +45,17 @@ precondition of the value existing at all.
 
 - Chain events: one event per campaign commit (payload: sha, one-line, court
   results), one event per court witness, one event for the residue declaration.
-- `chain_hash` folds commitments `blake3(payload)` — order-sensitive, so the
+- `chain_hash` folds commitments `sha512(payload)` — order-sensitive, so the
   commit sequence itself is tamper-bound.
 - Not stored as markdown: the markdown companion stays human-facing
   (projection), the R is the machine surface.
 
-## 2. JCS canonical serialization + 32-byte subject_digest binding
+## 2. JCS canonical serialization + 64-byte subject_digest binding
 
 Per the trust plane, all digest pre-images are **JCS (RFC 8785) canonical
 JSON** — UTF-16 key ordering, minimal escaping, ECMAScript number rendering,
 typed refusal of integers beyond 2^53 (`NonCanonicalNumber`) — digested with
-BLAKE3 under the domain tag:
+SHA-512 under the domain tag:
 
 ```text
 domain_separated("affidavit.crypto-trust-plane.v1", [jcs(envelope_document)])
@@ -71,23 +71,23 @@ name-bound:
    events) with **JCS**. No "approximately canonical" serialization is
    admissible; integers > 2^53 refuse typed.
 2. Compute the content address: `content_address(receipt)` (the sealed base
-   receipt's BLAKE3 content address, `src/chain.rs`).
+   receipt's SHA-512 content address, `src/chain.rs`).
 3. The R's `identity.subject_digest` is
 
    ```text
-   subject_digest = BLAKE3(domain_separated(DOMAIN_TAG, [content_address_hex]))
+   subject_digest = SHA512(domain_separated(DOMAIN_TAG, [content_address_hex]))
    ```
 
    exactly the law implemented in `subject_digest_of` in
-   `src/crypto_trust_seal.rs` (`subject_digest == BLAKE3(content address)`),
+   `src/crypto_trust_seal.rs` (`subject_digest == SHA512(content address)`),
    which satisfies the schema's `identity.subject_digest` shape:
-   `{"algorithm": "blake3", "value": <64 hex>}`. Per the schema description,
+   `{"algorithm": "sha512", "value": <128 hex>}`. Per the schema description,
    non-commit digests never ride in `subject_sha`; the git commit anchor of
    the campaign HEAD stays in `subject_sha` (40-hex, must resolve in
    `identity.repo`), the digest rides in `subject_digest`.
 
 Because the pre-image is JCS-canonical, a producer and a verifier on opposite
-sides of the trust plane re-derive identical bytes, so the 32-byte digest is a
+sides of the trust plane re-derive identical bytes, so the 64-byte digest is a
 verifiable identity, not a label. Because the digest is over the *content
 address of the chain-sealed base*, and the base re-verifies its chain on
 deserialize, the digest binds the whole campaign record — commits, courts,
@@ -108,7 +108,7 @@ The 12 signed fields are exactly the who-attests answer:
 | which key | `algorithm`, `key_id`, `generation`, `profile` |
 | which epoch | `policy_epoch`, `revocation_epoch` |
 | which policy | `profile` (assurance floor), `not_before`/`expires_at` (validity window), `audience` |
-| what is attested | `subject_digest` (32 bytes, domain-separated BLAKE3) |
+| what is attested | `subject_digest` (64 bytes, domain-separated SHA-512) |
 | replay evidence | `nonce` (16 bytes), journaled as `(kid, nonce)` in the `NonceJournal` (300 s window, `REPLAY_REJECTED` on repeat) |
 
 **Design requirement (c)**: the optional seal answers *who attests* — under
@@ -137,7 +137,7 @@ Markdown campaign records state; they do not replay. The schema's `replay`
 face requires `commands[]` with `cmd` / `exit` / `cwd` (+ optional
 `output_sha256`), and `replay_binding` adds the causal DAG edges:
 `event_ids` (OCEL event ids this receipt claims), `chain_head_hash` (the
-BLAKE3 chain head this receipt binds to), and
+SHA-512 chain head this receipt binds to), and
 `predecessor_work_order_ids` (prior receipts extended).
 
 **Design requirement (d)**: the campaign R carries:
@@ -175,7 +175,7 @@ seam:
   `"affidavit-campaign/v1|<work_order_id>|<chain_head_hash_hex>"` — with the
   chain-head hash inside the subject binding (payload hash rides inside the
   subject digest, per the module's subject binding law:
-  `BLAKE3(domain_separated(DOMAIN_TAG, [canonical_subject]))`), so a tampered
+  `SHA512(domain_separated(DOMAIN_TAG, [canonical_subject]))`), so a tampered
   chain head breaks both the subject-binding law and the signature.
 - `certify_paid_delivery_payload` / `verify_certified_paid_delivery` are the
   certify/verify pair to mirror; verification re-derives the canonical subject
@@ -184,13 +184,13 @@ seam:
 - `src/crypto_trust_seal.rs` (`seal_receipt` / `verify_sealed`,
   `subject_digest_of`, `SealError::SubjectMismatch`) is the base-receipt
   binding layer.
-- `src/crypto_trust_canonical.rs` is the JCS + domain-separated BLAKE3
+- `src/crypto_trust_canonical.rs` is the JCS + domain-separated SHA-512
   substrate (RFC 8785 vectors; `NonCanonicalNumber` 2^53 refusal).
 - Schema conformance target:
   `schemas/dfcm-receipt.schema.json` — required top-level faces `identity`,
   `authority`, `consequence`, `replay`, `standing`, `work_order_id`,
   `origin_authority`, `provider`, `provider_execution_id`;
-  `identity.subject_digest = {algorithm: blake3, value: hex}` for the
+  `identity.subject_digest = {algorithm: sha512, value: hex}` for the
   non-commit digest face.
 
 ## 6. Falsifiers

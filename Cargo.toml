@@ -1,16 +1,58 @@
-[package]
-name = "affidavit"
-version = "26.10.17"
+# Nightly-only: `trim-paths` (profile.wasm / profile.wasm-gate) needs this cargo
+# feature, so every workspace build uses the nightly pinned in rust-toolchain.toml.
+# `rust-version` below is the declared language floor, not a stable-toolchain promise.
+cargo-features = ["trim-paths"]
+
+[workspace]
+members = ["affidavit-core", "affidavit-wasm", "affidavit-gatekeeper-wasm"]
+
+[workspace.package]
+version = "26.12.8"
 edition = "2021"
-rust-version = "1.85"
-description = "Provenance Layer — receipt assembly and certification, with an optional crypto trust plane (signatures, post-quantum, key custody). Verify a witness against a format standard; never decide honesty."
+rust-version = "1.88"
 license = "MIT OR Apache-2.0"
 authors = ["Sean Chatman <xpointsh@gmail.com>"]
 repository = "https://github.com/seanchatmangpt/affidavit"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+indexing_slicing = "deny"
+
+[workspace.dependencies]
+sha2 = { version = "0.10", default-features = false }
+hkdf = { version = "0.12", default-features = false }
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
+ml-dsa = { version = "0.1.2", default-features = false, features = ["zeroize"] }
+ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1", default-features = false, features = ["alloc", "derive"] }
+subtle = { version = "2", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# dev-only oracles / property testing
+libcrux-ml-dsa = { version = "0.0.10", default-features = false }
+libcrux-ml-kem = { version = "0.0.10", default-features = false }
+proptest = "1.6"
+
+[package]
+name = "affidavit"
+publish = false
+version = "26.12.8"
+edition.workspace = true
+rust-version.workspace = true
+description = "Provenance Layer — receipt assembly and certification over a zero-BLAKE3, CNSA 2.0 post-quantum trust plane. Verify a witness against a format standard; never decide honesty."
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
 homepage = "https://github.com/seanchatmangpt/affidavit"
 documentation = "https://docs.rs/affidavit"
 readme = "README.md"
-keywords = ["provenance", "receipt", "blake3", "signature", "post-quantum"]
+autoexamples = false
+autobenches = false
+keywords = ["provenance", "receipt", "sha512", "signature", "post-quantum"]
 categories = ["security", "development-tools", "cryptography"]
 exclude = [
   # js/npm carries node_modules (tens of MB) — consumer app, not crate content.
@@ -50,16 +92,9 @@ exclude = [
   "typos.toml",
   "deny.toml",
   "rust-toolchain.toml",
-  # 3.1 MB static corpus; sole consumer is the fuzz test, excluded as a pair.
   "fixtures/crypto_trust_wire_corpus.json",
   "tests/crypto_trust_wire_fuzz.rs",
-  # Never-compiled sources. These 17 files live under src/ but are declared in
-  # no `mod` and mapped by no `#[path]`, so the compiler never sees them —
-  # publishing them would ship 164 KB of code that has never been type-checked
-  # as if it were part of the crate. They are kept in the repository (they are
-  # the 1000x-initiative drafts and are candidates for future feature gates,
-  # see ROADMAP P2-8) but excluded from the package. `orphaned_sources_are_declared_or_excluded`
-  # in tests/release_identity.rs holds this list to reality.
+  # Never-compiled drafts: declared in no `mod`, excluded from the package.
   "src/1000x_autonomous_governance.rs",
   "src/1000x_chaos_e2e.rs",
   "src/1000x_cli_telepathy_qol.rs",
@@ -79,38 +114,26 @@ exclude = [
   "src/mutation.rs",
 ]
 
-[[bin]]
-name = "affi"
-path = "src/bin/affi.rs"
-
-[[bin]]
-name = "affi-shell"
-path = "src/bin/affi-shell.rs"
-required-features = ["shell"]
+[lints]
+workspace = true
 
 [lib]
 name = "affidavit"
 path = "src/lib.rs"
 
-[[example]]
-name = "verdict_diagnostics"
-required-features = ["lsp"]
+[[bin]]
+name = "affi"
+path = "src/bin/affi.rs"
 
-[[example]]
-name = "full_pipeline"
-required-features = ["lsp"]
+[[bin]]
+name = "affi-shell-cnsa2"
+path = "src/bin/affi-shell-cnsa2.rs"
+required-features = ["profile-cnsa2-nss"]
 
-[[example]]
-name = "discover_shapeb"
-required-features = ["discovery"]
-
-[[example]]
-name = "conformance_report"
-required-features = ["discovery"]
-
-[[example]]
-name = "seal_sj_record"
-required-features = ["crypto-trust"]
+[[bin]]
+name = "affi-shell-eu-nato"
+path = "src/bin/affi-shell-eu-nato.rs"
+required-features = ["profile-eu-nato-hybrid"]
 
 [[example]]
 name = "proof_carrying_ocel_dfg"
@@ -121,210 +144,71 @@ name = "proof_carrying_declare"
 [[example]]
 name = "proof_carrying_federation_import"
 
-[[example]]
-name = "proof_carrying_ocel_seal"
-required-features = ["crypto-trust"]
-
-[[test]]
-name = "ct_timing_invariance"
-required-features = ["ct_timing_invariance"]
-
-[[bench]]
-name = "receipt_operations"
-harness = false
-required-features = ["discovery"]
-
 [[bench]]
 name = "architecture_receipts"
 harness = false
 
 [[bench]]
-name = "quality_western_electric"
+name = "ctrt_hot_path"
 harness = false
-required-features = ["quality-monitor"]
 
-[[bench]]
-name = "variance"
-harness = false
-required-features = ["discovery"]
+[[test]]
+name = "court_1_bitflip_exhaustive"
+
+[[test]]
+name = "court_2_nist_acvp_cnsa2"
+
+[[test]]
+name = "court_3_wycheproof_dual_oracle"
+
+[[test]]
+name = "court_4_lease_replay_race"
+
+[[test]]
+name = "court_5_no_alloc_zero_optionality"
+
+[[test]]
+name = "court_6_tri_runtime_parity"
+
+[features]
+default = ["profile-cnsa2-nss"]
+profile-cnsa2-nss = ["affidavit-core/profile-cnsa2-nss"]
+profile-eu-nato-hybrid = ["affidavit-core/profile-eu-nato-hybrid"]
+slh-dsa = ["affidavit-core/slh-dsa"]
+hss = ["affidavit-core/hss"]
+lms-software-sign = ["affidavit-core/lms-software-sign"]
+standalone-lattice = ["affidavit-core/standalone-lattice"]
 
 [dependencies]
-# --- CORE INFRASTRUCTURE (Always Mandatory) ---
 linkme = "0.3"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-blake3 = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
 anyhow = "1"
 thiserror = "2"
 walkdir = "2"
 regex = "1"
-# Zero-String Sealed AOD kernel (AFFI-SPEC-26.11.19) — path pin; own workspace.
-affidavit-core = { path = "affidavit-core", version = "26.10.17" }
-# RFC 9162 Merkle transparency log + canonical framing — narrow path pin; own workspace.
-affidavit-transparency = { path = "affidavit-transparency", version = "26.10.17" }
+sha2 = { workspace = true }
+zeroize = { workspace = true }
+subtle = { workspace = true }
+affidavit-core = { path = "affidavit-core", version = "26.12.8", default-features = false }
+# Structural admission vocabulary (local path pin; non-crypto).
+wasm4pm-compat = { package = "wasm4pm-contracts", path = "../wasm4pm-contracts", features = ["formats"] }
 
-# --- FEATURE-GATED ECOSYSTEM INTEGRATIONS ---
-# Phase 1: Inspection & catalog
-chicago-tdd-tools = { version = "26.10.11", optional = true, features = ["ledger", "nato"] }
-glob = { version = "0.3", optional = true }
-
-# Phase 2: Process Discovery & LSP
-# Structural admission/authority/process-mining vocabulary rebased onto
-# local `wasm4pm-contracts` (aliased as `wasm4pm-compat`).
-wasm4pm-compat = { package = "wasm4pm-contracts", path = "../wasm4pm-contracts", features = ["formats"], optional = true }
-lsp-max = { version = "26.6", optional = true }
-notify = { version = "8", optional = true }
-
-# Phase 3: Mutation & Test Generation
-clnrm-core = { version = "1.3", optional = true }
-tera = { version = "1", optional = true }
-quickcheck = { version = "1", optional = true }
-uuid = { version = "1", features = ["v4", "serde"], optional = true }
-
-# Phase 4: Observability (OTel Stack)
-opentelemetry = { version = "0.32", features = ["trace", "metrics"], optional = true }
-opentelemetry_sdk = { version = "0.32", features = ["trace"], optional = true }
-opentelemetry-jaeger = { version = "0.22", optional = true }
-opentelemetry-prometheus = { version = "0.13", optional = true }
-prometheus = { version = "0.14", optional = true }
-tracing = { version = "0.1", optional = true }
-tracing-subscriber = { version = "0.3", features = ["env-filter"], optional = true }
-
-# Phase 5: CLI Ergonomics & REPL
-rustyline = { version = "12", features = ["derive"], optional = true }
-shlex = { version = "2", optional = true }
-tokio = { version = "1", features = ["full"], optional = true }
-colored = { version = "2", optional = true }
-indicatif = { version = "0.17", optional = true }
-
-# Phase 2: Webhook sink for quality violations
-reqwest = { version = "0.13", features = ["json"], optional = true }
-
-# Shared Utils
-chrono = { version = "0.4", features = ["serde"], optional = true }
-hex = { version = "0.4", optional = true }
-rayon = { version = "1", optional = true }
-criterion = { version = "0.8", optional = true }
-rand = { version = "0.8", optional = true }
-
-# --- Cryptographic trust plane (affidavit-trust-plane-pack projections) ---
-# Real implementations only: ES256 (RFC 6979 deterministic), ML-DSA-65 (FIPS 204),
-# SLH-DSA-SHA2-128s (FIPS 205), hybrid composition at the encoded-bytes level.
-signature = { version = "2.2", optional = true }
-p256 = { version = "0.13.2", optional = true }
-ml-dsa = { version = "0.1.1", optional = true }
-slh-dsa = { version = "=0.2.0-rc.5", optional = true }
-rand_core = { version = "0.6", features = ["getrandom"], optional = true }
-
-# FIPS 203 and Hybrid Post-Quantum KEM
-ml-kem = { version = "0.3.2", optional = true, features = ["hazmat"] }
-x-wing = { version = "0.1.1", optional = true, features = ["hazmat"] }
-
-# Formally verified oracles for defense qualification (Cryspen / Inria Euridice/F*)
-libcrux-ml-dsa = { version = "0.0.10", optional = true, default-features = false }
-libcrux-ml-kem = { version = "0.0.10", optional = true, default-features = false }
-
-# --- Advanced witness capability set (accumulator / quorum / ZK / causal DAG) ---
-# Sparse Merkle tree state accumulator (BLAKE3): O(log n) inclusion AND absence
-# proofs over key-value state claims.
-monotree = { version = "0.2", optional = true }
-# Bitfield traversal for SMT key paths and footprint matrices.
-bitvec = { version = "1.0", default-features = false, features = ["alloc"], optional = true }
-# FROST threshold signatures (RFC 9591, Ed25519): t-of-n quorum signing that
-# aggregates into one verifiable Schnorr signature.
-frost-ed25519 = { version = "2.1", optional = true }
-# Classical Ed25519 witness signing/verification (same dalek stack as FROST).
-ed25519-dalek = { version = "2.1", default-features = false, features = [
-  "alloc",
-  "rand_core",
-  # R3-03: SigningKey zeroizes its seed on drop (Cargo.lock: zeroize 1.9.0).
-  "zeroize",
-], optional = true }
-# Bulletproofs zero-knowledge range proofs (Ristretto): prove a committed
-# metric lies in [0, 2^bits) without disclosing the value. Note: bulletproofs
-# 4.0 is built on the curve25519-dalek-ng fork, so the scalar/point types in
-# this feature come from `-ng`, not from `curve25519-dalek`.
-bulletproofs = { version = "4", optional = true }
-curve25519-dalek-ng = { version = "4.1", optional = true }
-merlin = { version = "3", optional = true }
-# Causal DAG certification: Tarjan SCC cycle refusal and topological order.
-petgraph = { version = "0.6", default-features = false, features = ["graphmap"], optional = true }
-# RFC 8785 JSON Canonicalization Scheme: bit-identical serialization for
-# signature preimages across hosts.
-serde_jcs = { version = "0.1", optional = true }
-# Compact, unambiguous no_std-derived binary envelopes for receipts and proofs.
-postcard = { version = "1.0", default-features = false, features = ["alloc"], optional = true }
-# Secp256k1 BIP-340 Schnorr + ECDSA witness verification (pure Rust).
-k256 = { version = "0.14", default-features = false, features = [
-  "ecdsa",
-  "schnorr",
-  "arithmetic",
-  "alloc",
-], optional = true }
-# BLS signatures over BLS12-381: non-interactive aggregation of many witnesses.
-w3f-bls = { version = "0.1", optional = true }
-ark-ec = { version = "0.4", default-features = false, optional = true }
-ark-bls12-381 = { version = "0.4", features = ["curve"], optional = true }
-# Deletable probabilistic membership filter: replay detection / revocation lookups.
-cuckoofilter = { version = "0.5", optional = true }
-# Compressed bitmaps: contiguity certification over monotonic sequence numbers.
-roaring = { version = "0.10", optional = true }
-# Canonical RFC 3339 / ISO-8601 parse and emit.
-iso8601-timestamp = { version = "0.3", optional = true }
-# Zero-copy archival deserialization for large historical receipt stores.
-rkyv = { version = "0.8", default-features = false, features = [
-  "alloc",
-  "pointer_width_32",
-  "bytecheck",
-], optional = true }
-# Sandboxed, fuel-bounded execution of untrusted witness validators (WASM).
-wasmtime = { version = "25.0", default-features = false, features = [
-  "cranelift",
-  "runtime",
-  "wat",
-], optional = true }
-# Formally verified, decidable authority-policy evaluation (AWS Cedar).
-cedar-policy = { version = "4.0", optional = true }
-
-# Git provenance: in-process tree traversal, commit signing, and refs/notes
-gix-object = { version = "0.45", default-features = false, optional = true }
-gix-odb = { version = "0.64", default-features = false, optional = true }
-gix-hash = { version = "0.15", default-features = false, optional = true }
-gix-actor = { version = "0.33", default-features = false, optional = true }
-
-# Secure Enclave signing adapter (macOS; Security.framework, non-exportable P-256).
-[target.'cfg(target_os = "macos")'.dependencies]
-security-framework = { version = "3.7", optional = true }
-
-# CLI framework — host-only (wasm32 lib builds exclude it; Phase D sovereignty split).
+# CLI framework — host-only (wasm32 lib builds exclude it).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clap-noun-verb = "26.6"
 clap-noun-verb-macros = "26.6"
 
-# GPU Acceleration (1000X)
-wgpu = { version = "0.19", optional = true }
-bytemuck = { version = "1", features = ["derive"], optional = true }
-pollster = { version = "1.0", optional = true }
-
-# 1000X Innovation Hardening
-syn = { version = "3", features = ["full", "visit", "extra-traits", "parsing"], optional = true }
-quote = { version = "1", optional = true }
-proc-macro2 = { version = "1", features = ["span-locations"], optional = true }
-tempfile = { version = "3", optional = true }
-# wasm-encoder was a MANDATORY dependency — compiled and linked into every build
-# and carried in the published dependency graph — while its only consumer,
-# src/1000x_receipt_to_wasm_qol.rs, is declared by no `mod` and therefore never
-# compiled. A provenance tool should not ship a supply-chain edge for code that
-# does not exist. Re-add it as an optional dependency behind a feature if that
-# file is ever wired up (ROADMAP P2-8).
-# wasm-encoder = "0.252.0"
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
+getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 
 [dev-dependencies]
-# Lane: kem_dual_impl_kat (register row 30) — test-scoped only. Enables the
-# `mlkem768` module of the already-optional libcrux-ml-kem dep (root pins it
-# with default-features = false, so the module is dormant there). Feature
-# unification activates it only when compiling tests.
-libcrux-ml-kem = { version = "0.0.10", default-features = false, features = ["mlkem768"] }
+libcrux-ml-dsa = { workspace = true, features = ["mldsa87"] }
+libcrux-ml-kem = { workspace = true, features = ["mlkem1024"] }
+proptest = { workspace = true }
+hkdf = { workspace = true }
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3"
@@ -334,283 +218,28 @@ quickcheck = "1"
 quickcheck_macros = "1"
 tokio = { version = "1", features = ["full"] }
 chicago-tdd-tools = { version = "26.10.11" }
-# Path-only: dev-dependencies without a version are stripped from the published
-# package, so crates.io never sees (or resolves) the real `wasm4pm`, whose
-# `=0.2.100` wasm-bindgen pin cannot coexist with wgpu 30 (`^0.2.127`) and made
-# `cargo publish --dry-run` fail to resolve. Only the local test stub is used.
+wasmi = "1"
+affidavit-wasm = { path = "affidavit-wasm" }
+# Path-only local test stub (the root package is `publish = false`).
 wasm4pm = { path = "stubs/wasm4pm" }
-# Test-scoped dev-dependency enables formats, strict, and wasm4pm bridge surfaces.
 wasm4pm-compat = { package = "wasm4pm-contracts", path = "../wasm4pm-contracts", features = ["formats", "strict", "wasm4pm"] }
 clnrm-core = { version = "1.3" }
-# Invariant stress-testing for the advanced witness capability set.
-proptest = "1.6"
 arbitrary = { version = "1.4", features = ["derive"] }
-# Lane disclosure (register row 44, sj_projection_parity lane): test-only edge to the
-# REAL clnrm-core (never the stubs/clnrm-core fence) to consume ONLY its receipt
-# projection/shape surface (receipts::sj_projection::{SjReceipt, SjStanding,
-# SjIdentity, SjReplay, to_sj_receipt, to_sj_receipt_resolved} + ReceiptStore).
-# The sha2-based digest functions inside clnrm-core (TestReceipt::compute_id,
-# ContentHash::from_bytes) are NEVER consumed into any affidavit receipt
-# commitment — affidavit commitments stay BLAKE3-only; sha2 hashes here are
-# clnrm-internal content addresses used solely to make the SjReceipt shape
-# constructible and its validate()/standing law exercisable.
-# Renamed (package = "clnrm-core") so it coexists with the patched stub at
-# version 1.3.0; the real crate is 26.5.28 (semver-incompatible, distinct node).
-# SJ parity court needs the unpublished real clnrm-core 26.5.x. That path pin
-# lived at `/Users/sac/clnrm/...` and broke every non-Mac host. The court in
-# `tests/sj_projection_parity.rs` is `#[ignore]` until a portable edge is
-# admitted. Do not reintroduce a Mac absolute path.
-# Lane disclosure (register #52 minimal unblock): pkcs8 0.11 is already in the
-# dependency tree via slh-dsa 0.2.0-rc.5, but slh-dsa does not re-export it, so
-# the SPKI/PKCS8 round-trip court needs a nameable path to
-# `pkcs8::{EncodePublicKey, SubjectPublicKeyInfoRef}`. dev-only, never linked
-# into non-test builds.
-pkcs8 = { version = "0.11", default-features = false, features = ["alloc"] }
-
-[features]
-# Default feature set
-default = ["core", "slsa-offline"]
-
-# FNOX-SJ-PROV-3: offline ECDSA P-256 verification of sealed in-toto/SLSA envelopes.
-slsa-offline = ["dep:p256"]
-
-# Core Provenance: emit, assemble, verify, show, inspect.
-core = ["wasm4pm-compat"]
-
-# Phase 1: Inspection tools (diff, visualize, catalog).
-inspection = ["dep:chicago-tdd-tools", "glob", "colored"]
-
-# Phase 2: Process Discovery (model, conform, predict).
-# `wasm4pm` is now a plain marker feature (no crates.io dependency behind it): the
-# optional dependency was removed so the crate can be published (see
-# [dev-dependencies]), but the feature NAME is kept because `cfg(feature =
-# "wasm4pm")` gates code and tests. `discovery` was already non-compiling against
-# the stub (README, ROADMAP P1-7) and remains so until the real integration is
-# admitted and tested.
-wasm4pm = []
-discovery = ["wasm4pm", "chrono", "hex", "core"]
-# Validates receipts against discovered process models.
-conformance = ["discovery"]
-# Predicts future events based on current receipt state.
-predictive = ["conformance"]
-# Enables the Language Server Protocol (LSP) for receipt editing.
-lsp = ["lsp-max", "tokio"]
-# Enables continuous file-watching daemon (Phase 2).
-file-watch = ["notify", "shell", "tokio"]
-
-# Phase 3: Mutation Testing and high-volume test generation.
-mutation = ["clnrm-core", "tera", "quickcheck", "uuid", "dep:rand"]
-# Local storage for test fixtures.
-fixture-db = ["chrono"]
-
-# Phase 4: Observability and distributed tracing (OpenTelemetry).
-otel = ["opentelemetry", "opentelemetry_sdk", "opentelemetry-jaeger", "tracing", "tracing-subscriber"]
-# Metrics collection and Prometheus exporter.
-metrics = ["otel", "prometheus", "opentelemetry-prometheus"]
-
-# Phase 5: CLI Ergonomics and interactivity.
-# Enables JSON output mode for all CLI verbs.
-json-output = []
-# Enables the interactive REPL shell.
-shell = ["rustyline", "tokio", "shlex"]
-# Native port of the excised `ctdd_ledger` CLI verbs (Phase D M2). The
-# wire/domain law (352-byte CTRT records, chain replay, dossier sealing,
-# ML-DSA-65 sealing, LedgerExitCode classes) lives entirely in
-# chicago-tdd-tools; affi owns only filesystem traversal and verb plumbing.
-# NOTE: CTT 26.10.11 is not published on crates.io; the version req plus the
-# [patch.crates-io] path pin at the bottom of this manifest point the edge at
-# the local checkout until it is published.
-ctdd = ["dep:chicago-tdd-tools"]
-# Rich UI elements like progress bars and colors.
-ui = ["colored", "indicatif"]
-
-# Register row 24: large-file BLAKE3 hashing takes an mmap+rayon fast path
-# (blake3's update_mmap_rayon) above LARGE_FILE_MMAP_RAYON_THRESHOLD. Optional:
-# default builds do not pull mmap/rayon and take the streaming path.
-sbom-rayon-hash = ["blake3/mmap", "blake3/rayon"]
-
-# Extra: Performance & Benchmarking
-benchmarking = ["criterion", "rayon"]
-# Extended profiling support.
-profiling = ["benchmarking"]
-
-# GPU Acceleration for high-throughput verification (1000X).
-gpu = ["wgpu", "bytemuck", "pollster"]
-
-# Cryptographic trust plane: keys, custody, canonicalization, signature
-# envelopes, signing providers, verification -> cryptographic standing.
-# Manufactured from ggen-marketplace affidavit-trust-plane-pack via `ggen sync run`.
-crypto-trust = [
-  "dep:signature",
-  "dep:p256",
-  "dep:ml-dsa",
-  "dep:slh-dsa",
-  "dep:ml-kem",
-  "dep:x-wing",
-  "dep:rand_core",
-  "ed25519",
-  "secp256k1",
-  "dep:chicago-tdd-tools"
-]
-# Dedicated feature gate for formally verified oracles
-pqc-verified-oracle = ["dep:libcrux-ml-dsa", "dep:libcrux-ml-kem"]
-# PQC umbrella: trust plane plus verified oracle
-pqc = ["crypto-trust", "pqc-verified-oracle"]
-# QG-05 constant-time invariance court: timing harness over the wire decoder
-# and the deterministic ML-DSA-65 signer (tests/ct_timing_invariance.rs).
-ct_timing_invariance = ["crypto-trust"]
-# OPTIONAL certified-receipts upgrade for paid-delivery receipts: signs the
-# canonical "affidavit-paid-delivery/v1|<subject>|<payload_hash_hex>" subject
-# through the existing certify_signed path. The chain rule itself stays the
-# plain sha256 fold; this seam adds signatures, never replaces it, and fails
-# OPEN to uncertified (absent feature => module absent => fold-only verify).
-certified-receipts = ["crypto-trust"]
-# Real Secure Enclave signing (macOS only): non-exportable P-256 keys via
-# Security.framework; affidavit owns KeyRef/custody semantics, never key bytes.
-secure-enclave = ["crypto-trust", "dep:security-framework"]
-
-# --- Advanced witness capability set (hand-written consumer modules) ---
-# Sparse Merkle tree accumulator (monotree, BLAKE3): inclusion + absence proofs
-# over key-value state claims; bitvec drives key-path traversal.
-smt = ["dep:monotree", "dep:bitvec"]
-# FROST threshold quorum certification (RFC 9591, Ed25519): t-of-n signing,
-# single aggregate signature verification against the group key.
-threshold-quorum = ["dep:frost-ed25519", "dep:rand_core"]
-# Zero-knowledge bounded-metric witnesses (bulletproofs range proofs over
-# Ristretto): prove 0 <= v < 2^bits without disclosing v.
-zk-range = ["dep:bulletproofs", "dep:curve25519-dalek-ng", "dep:merlin", "dep:rand_core"]
-# Causal DAG certification (petgraph): Tarjan SCC cycle refusal + topological order.
-causal-graph = ["dep:petgraph"]
-# RFC 8785 JCS canonical serialization: bit-identical signature preimages.
-jcs = ["dep:serde_jcs"]
-# Compact binary envelopes (postcard): unambiguous receipt/proof encoding.
-binary-envelope = ["dep:postcard"]
-# Classical Ed25519 witness signatures (dalek stack shared with FROST).
-ed25519 = ["dep:ed25519-dalek"]
-# Secp256k1 BIP-340 Schnorr + ECDSA witness verification.
-secp256k1 = ["dep:k256"]
-# BLS12-381 BLS signatures with non-interactive witness aggregation.
-bls = ["dep:w3f-bls", "dep:ark-ec", "dep:ark-bls12-381", "dep:rand", "dep:rand_core"]
-# Replay detection / revocation membership (cuckoo filter, deletable).
-replay-filter = ["dep:cuckoofilter"]
-# Sequence-number contiguity certification (roaring bitmaps).
-seq-bitmap = ["dep:roaring"]
-# Hybrid logical clocks: causal ordering without wall-clock trust. In-tree
-# implementation under a marker feature: `hybrid-logical-clocks` was the
-# intended crate but does not exist on crates.io (failed edge, receipt
-# 2026-10-03) and a second implementation would not be bought twice.
-hlc = []
-# Canonical RFC 3339 / ISO-8601 timestamps.
-iso8601 = ["dep:iso8601-timestamp"]
-# Zero-copy archival access to large historical receipt stores (rkyv).
-zero-copy = ["dep:rkyv"]
-# Fuel-bounded sandboxed execution of untrusted witness validators (wasmtime).
-wasm-court = ["dep:wasmtime"]
-# Decidable authority-policy gate (AWS Cedar, Lean-verified semantics).
-policy-cedar = ["dep:cedar-policy"]
-# Float->Q16.16 quantization seam to the CMCA payoff layout (in-tree;
-# consumes wasm4pm-compat's DependencyMeasure content, hence requires core).
-quantized-payoff = ["core"]
-# Umbrella for the full advanced witness surface.
-advanced-crypto = [
-  "smt",
-  "threshold-quorum",
-  "zk-range",
-  "causal-graph",
-  "jcs",
-  "binary-envelope",
-  "ed25519",
-  "secp256k1",
-  "bls",
-  "replay-filter",
-  "seq-bitmap",
-  "hlc",
-  "iso8601",
-  "zero-copy",
-  "wasm-court",
-  "policy-cedar",
-  "quantized-payoff",
-]
-# Parallel-session single-file trust plane (unreachable WIP) — gated verbatim, pending consolidation.
-
-# Git provenance: in-process tree traversal, commit signing, and refs/notes dossier
-git-provenance = ["dep:gix-object", "dep:gix-odb", "dep:gix-hash", "dep:gix-actor"]
-
-# 1000X Innovation Hardening
-# Automatic code remediation based on policy violations.
-# `tracing` is required: src/1000x_auto_remediate_dx.rs:37 imports it.
-remediation = ["syn", "quote", "proc-macro2", "tempfile", "tracing"]
-# Post-Quantum Cryptography support.
-
-# Quality monitoring with Western Electric rules
-quality-monitor = ["syn", "quote", "shell", "tokio"]
-
-# Phase 2: Webhook sink for quality violations (POST violations to external service)
-webhook = ["reqwest", "shell", "tokio"]
-
-# COMBINATORIAL MAXIMALISM: Enables all optional features.
-all = [
-    "inspection",
-    "discovery",
-    "conformance",
-    "predictive",
-    "lsp",
-    "file-watch",
-    "mutation",
-    "fixture-db",
-    "otel",
-    "metrics",
-    "json-output",
-    "shell",
-    "ui",
-    "benchmarking",
-    "profiling",
-    "gpu",
-    "crypto-trust",
-    "remediation",
-    "quality-monitor",
-    "webhook",
-    "advanced-crypto"
-]
-
-# Development environment: alias for 'all'.
-dev = ["all"]
 
 [patch.crates-io]
-# Preserve the still-necessary local fence. wasm4pm-compat is deliberately
-# NOT patched: v26.8.7 is the current proven structural compatibility release
-# and affidavit now consumes its real admission/authority surface directly.
-#
-# wasm4pm is no longer patched: it is a path-only dev-dependency on
-# stubs/wasm4pm (see [dev-dependencies]), so there is nothing on crates.io to
-# patch and the published package carries no edge to the real crate.
-#
-# clnrm-core — version "1.3" in Cargo.toml vs "26.5.x" upstream. The real repo
-# pulls in a large transitive surface for an optional mutation feature; keep the
-# bounded stub until that version/feature boundary is intentionally graduated.
+# Bounded local fence for clnrm-core (see stubs/clnrm-core).
 clnrm-core = { path = "stubs/clnrm-core" }
-# Vendored clap-noun-verb 26.6.2 (vendor/clap-noun-verb): sole change vs
-# crates.io is suppression of the framework's print of a unit-returning
-# verb's Value::Null (the stray trailing "null" line on every success
-# path, ROADMAP B13). See vendor/clap-noun-verb/src/cli/registry.rs.
+# Vendored clap-noun-verb 26.6.2: suppresses the stray trailing "null" line
+# on unit-returning verbs (ROADMAP B13).
 clap-noun-verb = { path = "vendor/clap-noun-verb" }
-# chicago-tdd-tools comes from crates.io (see [dependencies]/[dev-dependencies]).
-# The former `/Users/sac/chicago-tdd-tools` path pin broke every non-Mac host.
 
-# CI/test latency: optimize crypto dependency compute without changing first-party dev checks.
 [profile.dev.package.ml-dsa]
 opt-level = 3
-[profile.dev.package.slh-dsa]
-opt-level = 3
 [profile.dev.package.ml-kem]
-opt-level = 3
-[profile.dev.package.x-wing]
 opt-level = 3
 [profile.dev.package.libcrux-ml-dsa]
 opt-level = 3
 [profile.dev.package.libcrux-ml-kem]
-opt-level = 3
-[profile.dev.package.p256]
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
@@ -631,42 +260,31 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-[profile.wasm-release]
+# Fat wasm artifact (affidavit-wasm). Embedded source paths are checkout-independent so the pinned
+# artifact hash (registry/ARTIFACTS.sha256) is reproducible across machines.
+[profile.wasm]
 inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+trim-paths = "all"
+
+# Size-gated gatekeeper wafer (affidavit-gatekeeper-wasm).
+[profile.wasm-gate]
+inherits = "release"
+opt-level = "z"
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-opt-level = "z"
+trim-paths = "all"
 
-[[bench]]
-name = "crypto_trust_bench"
-harness = false
-required-features = ["crypto-trust"]
-
-# QG-01 (lane G1b): getrandom on wasm32-unknown-unknown.
-# 0.2 needs "js"; 0.3/0.4 need "wasm_js" plus `--cfg getrandom_backend="wasm_js"`
-# (set in .cargo/config.toml). Renamed entries still unify features onto the
-# transitive getrandom chains (rand_core 0.6 -> 0.2, rand 0.9 -> 0.3, rand 0.10 -> 0.4).
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-getrandom = { version = "0.4", features = ["wasm_js"] }
-getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
-getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
-
-[[test]]
-name = "slsa_provenance_offline"
-required-features = ["slsa-offline"]
-[[test]]
-name = "ed25519_strict_parity"
-required-features = ["crypto-trust"]
-[[test]]
-name = "ed25519_strict_vectors"
-required-features = ["crypto-trust"]
-
-[[test]]
-name = "l19_zeroize"
-required-features = ["crypto-trust"]
-
-[[test]]
-name = "kem_dual_impl_kat"
-required-features = ["pqc"]
+[profile.dev.package.wasmi]
+opt-level = 3
+[profile.dev.package.wasmi_core]
+opt-level = 3
+[profile.dev.package.wasmi_ir]
+opt-level = 3
+[profile.dev.package.wasmi_collections]
+opt-level = 3

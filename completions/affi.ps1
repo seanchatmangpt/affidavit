@@ -4,7 +4,7 @@
 #
 # GENERATED FILE — DO NOT EDIT.
 # Generator: python3 scripts/generate_completions.py
-# Source: src/registry.rs — Registry verbs: 107, Registry nouns: 14
+# Source: src/registry.rs — Registry verbs: 113, Registry nouns: 19
 # Regenerate after every registry change; tests/completions_drift.rs enforces it.
 #
 # Install: add `. /path/to/completions/affi.ps1` to your $PROFILE.
@@ -21,14 +21,24 @@ $script:AffiCompletions = [ordered]@{
         'verify' = 'Live Gate: match CompiledOntology, burn monoatomic lease nullifier, exit 0 or 0xE5xx'
         'witness' = 'Historical Witness on expired/rotated fossils: envelope-only, zero Region 3 mapping'
     }
+    'artifact' = [ordered]@{
+        'sign' = 'Sign an artifact with ML-DSA-87 (CNSA 2.0) over a SHA-512 domain-separated digest'
+        'verify' = 'Verify an ML-DSA-87 artifact signature against a public key'
+    }
+    'c2' = [ordered]@{
+        'approve-ref' = 'Emit a C2 approval reference bound to a CTRT v2 receipt (HC2 WebAuthn + ML-DSA-87)'
+        'verify-v2' = 'Verify a C2 v2 approval reference against its CTRT v2 receipt'
+    }
     'certificate' = [ordered]@{
         'fre-902' = 'Generates self-authenticating electronic records affidavit under FRE 902(14)'
     }
+    'dod' = [ordered]@{
+        'seal' = 'Seal a definition-of-done bundle into a SHA-512 Merkle commitment with ML-DSA-87 signature'
+        'verify' = 'Verify a sealed definition-of-done bundle: Merkle commitment and signature'
+    }
     'dossier' = [ordered]@{
         'emit' = '[crypto-trust] Emit a signed NATO STANAG 4107 JSON dossier from 20 court receipts (N01..N20.json)'
-        'inspect' = '[crypto-trust] Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-65 signature'
-        'seal' = '[ctdd] Seal a directory of 352-byte court records into a signed sealed-dossier wire file'
-        'verify' = '[ctdd] Verify a sealed-dossier wire file against the local ML-DSA-65 key store'
+        'inspect' = '[crypto-trust] Inspect an AFFI-DOSSIER-v2 dossier: recompute the Merkle root, optionally verify the ML-DSA-87 signature'
     }
     'ecosystem' = [ordered]@{
         'certify' = 'Federate sealed member standing receipts into one quorum-scored receipt'
@@ -62,6 +72,10 @@ $script:AffiCompletions = [ordered]@{
         'revoke' = '[crypto-trust] Revoke a registered key: append a tamper-evident revocation entry to the checksummed sidecar beside the key store'
         'rotate' = '[crypto-trust] Rotate a registered ES256 key to a freshly generated ES256 successor: the successor signs the rotation record and its public record joins the store'
     }
+    'lease' = [ordered]@{
+        'issue' = 'Issue a PHI lease v2 (192-byte, epoch-bound, nullifier-burned on use)'
+        'verify' = 'Verify a PHI lease v2 and burn its nullifier; refuses spent or expired leases'
+    }
     'legal-hold' = [ordered]@{
         'status' = 'Audits local OCEL and CTRT event chains to certify FRCP 37(e) evidentiary hold integrity'
     }
@@ -75,7 +89,6 @@ $script:AffiCompletions = [ordered]@{
         'bus-factor' = 'Compute the bus factor for each object in the chain based on contributor events'
         'catalog' = 'Index a directory of receipts into a local catalog for fast search and lookup'
         'causality-chain' = 'Build a causality chain graph linking events by causal relationships'
-        'chain-verify' = '[ctdd] Replay the BLAKE3 receipt chain across all court records in a directory'
         'conformance' = 'Check a receipt against custom conformance rules or a named profile'
         'coverage-analysis' = 'Measure what fraction of defined event types appear in the receipt'
         'dependency-matrix' = 'Build an object-to-object dependency matrix from co-occurrence in receipt events'
@@ -91,6 +104,7 @@ $script:AffiCompletions = [ordered]@{
         'emit-from-monitoring' = 'Ingest events from monitoring/observability systems (Datadog, Prometheus, PagerDuty)'
         'emit-from-sbom' = 'Ingest SBOM document events (CycloneDX or SPDX) into the receipt chain'
         'emit-from-security' = 'Ingest security scan events (Snyk, Trivy, Dependabot, SARIF) into the receipt chain'
+        'erase' = 'Produce an AFFI-ERASE-v1 erasure record for a receipt payload and verify it'
         'explain-incident' = 'Generate a structured incident explanation from events surrounding a failure'
         'find-blast-radius' = 'Find all receipt events transitively affected by a given failing event'
         'fix' = 'Apply a safe structural repair: quarantine a tampered receipt or finalize a working one. Use --dry-run to preview.'
@@ -110,7 +124,7 @@ $script:AffiCompletions = [ordered]@{
         'predict' = 'Forecast future chain state or failure probability based on historical receipt patterns'
         'profile' = 'Profile the performance of verify and assemble operations on a receipt'
         'proof-carrying' = 'Mint a seal/v2 subject from grounded OCEL DFG fitness/precision (admit_flat → digest)'
-        'proof-carrying-verify' = 'Verify an ML-DSA-65 seal/v2 over a proof-carrying conformance subject'
+        'proof-carrying-verify' = 'Verify an ML-DSA-87 seal/v2 over a proof-carrying conformance subject'
         'query' = 'Query receipt events using a filter expression (event_type, object, seq range)'
         'receipt-throughput' = 'Measure how many receipts per second the local store can verify under load'
         'replay' = 'Re-execute chain from stored events, optionally applying custom handlers'
@@ -130,7 +144,6 @@ $script:AffiCompletions = [ordered]@{
         'tech-debt' = 'Identify stale or low-quality events that signal accumulated technical debt'
         'timeline' = 'Render a temporal timeline of events ordered by sequence number'
         'trend-analysis' = 'Compute rolling trends over event frequency, latency, and error rates across receipts'
-        'validate' = '[ctdd] Validate one 352-byte CTRT court receipt record (file or stdin)'
         'variance' = 'Measure variance in event timing and payload size across a collection of receipts'
         'verify' = 'Run the 7-stage certify pipeline against a receipt (exit 0=ACCEPT, 2=REJECT)'
         'verify-compliance' = 'Check evidence presence for a compliance framework (evidence present/absent — not a legal determination)'
@@ -141,6 +154,9 @@ $script:AffiCompletions = [ordered]@{
     }
     'restitution' = [ordered]@{
         'calculate' = 'Computes liquidated avoided-cost distributions under Restatement of Restitution § 42'
+    }
+    'serve' = [ordered]@{
+        'stdio' = 'Serve the affi verb surface over a length-prefixed stdio protocol'
     }
     'standing' = [ordered]@{
         'certify' = 'Seal a standing claim over an admitted receipt (affidavit/standing/v2)'

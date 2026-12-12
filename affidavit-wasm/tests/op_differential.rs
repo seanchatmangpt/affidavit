@@ -36,17 +36,83 @@ fn every_op_has_exactly_one_example_and_it_dispatches_that_op() {
 #[test]
 fn native_and_wasm_are_byte_identical_over_every_example() {
     let mut h = Host::new();
+    // Retired ops are named by the module itself (not pasted here): their
+    // example answers a typed `malformed` refusal, every other example works.
+    let caps = h.call(json!({"op": "capabilities"}));
+    let retired: Vec<String> = caps["retired_ops"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|o| o.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut served = 0usize;
     for (op, req) in examples() {
         let raw = serde_json::to_vec(&req).unwrap();
         let wasm = h.call_raw(&raw);
         assert_eq!(wasm, call(&raw), "native vs wasm diverged on op `{op}`");
         let v: Value = serde_json::from_slice(&wasm).unwrap();
+        if retired.contains(&op) {
+            assert_eq!(v["ok"], false, "retired op `{op}` must refuse: {v}");
+            assert_eq!(v["error"]["code"], "malformed", "{v}");
+            continue;
+        }
         assert_eq!(
             v["ok"], true,
             "example for `{op}` must be a working request: {v}"
         );
         assert_eq!(v["op"], json!(op));
+        served += 1;
     }
+    assert!(
+        served >= 1,
+        "no served example was exercised: vacuous court"
+    );
+}
+
+#[test]
+fn assemble_then_verify_is_byte_identical_across_targets() {
+    // A receipt the module itself sealed (no pasted digests) round-trips
+    // through verify on both targets, and a one-field mutation is rejected
+    // on both with the same bytes.
+    let mut h = Host::new();
+    let assemble = json!({"op": "assemble", "events": [
+        {"event_type": "build", "payload": "compile", "objects": ["repo:git:main"]},
+        {"event_type": "test", "payload": "unit"},
+    ]});
+    let raw = serde_json::to_vec(&assemble).unwrap();
+    let wasm_sealed = h.call_raw(&raw);
+    assert_eq!(wasm_sealed, call(&raw), "assemble diverged across targets");
+    let sealed: Value = serde_json::from_slice(&wasm_sealed).unwrap();
+    assert_eq!(sealed["ok"], true, "{sealed}");
+    assert_eq!(sealed["chain_hash"].as_str().map(str::len), Some(128));
+
+    let verify = json!({"op": "verify", "receipt": sealed["receipt"].clone()});
+    let raw = serde_json::to_vec(&verify).unwrap();
+    let wasm_v = h.call_raw(&raw);
+    assert_eq!(wasm_v, call(&raw), "verify diverged across targets");
+    let v: Value = serde_json::from_slice(&wasm_v).unwrap();
+    assert_eq!(v["accepted"], true, "{v}");
+
+    let mut mutated = sealed["receipt"].clone();
+    mutated["events"][1]["event_type"] = json!("tampered");
+    let raw = serde_json::to_vec(&json!({"op": "verify", "receipt": mutated})).unwrap();
+    let wasm_bad = h.call_raw(&raw);
+    assert_eq!(
+        wasm_bad,
+        call(&raw),
+        "tampered verify diverged across targets"
+    );
+    let bad: Value = serde_json::from_slice(&wasm_bad).unwrap();
+    assert_eq!(bad["accepted"], false, "{bad}");
+    assert!(
+        bad["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("chain_integrity:"),
+        "{bad}"
+    );
 }
 
 #[test]
@@ -121,6 +187,8 @@ fn every_error_code_the_module_emits_is_declared() {
         br#"{"op":"nope"}"#,
         br#"{"op":"verify"}"#,
         br#"{"op":"assemble","events":[{"event_type":"x"}]}"#,
+        br#"{"op":"pqc_assemble","events":[{"event_type":"x","payload":"p"}],"ml_dsa_sig_hex":"00","ml_dsa_pk_hex":"00"}"#,
+        br#"{"op":"verify_signature_input"}"#,
     ] {
         let r: Value = serde_json::from_slice(&h.call_raw(raw)).unwrap();
         let code = r["error"]["code"].as_str().unwrap();

@@ -1,0 +1,366 @@
+#!/usr/bin/env bash
+# DoD-AFF-01..20 gate runner for affidavit v26.12.8 (PRD section 10).
+# Each gate runs a real command; rc is captured un-piped. Exit 1 on any failure.
+#
+#   bin/verify-dod-aff-v26.12.8              run the 20 gates
+#   bin/verify-dod-aff-v26.12.8 --self-test  negative controls: each static predicate must
+#                                            FLIP (fail) on a mutated temp tree and pass on a
+#                                            clean one. Runs no cargo.
+#
+# Law for every static ("absence") predicate in this file:
+#   * every path it scans must exist (a missing path is a FAIL, never a pass);
+#   * rg must exit exactly 1 (no match). rg exit 2 (error) is a FAIL, so `! rg` inversion
+#     can no longer turn an error into a pass.
+# Test gates additionally require the filter to LIST >= 1 test and 0 ignored tests, so a
+# renamed/deleted/#[ignore]d test module cannot leave a gate green ("cargo ran" != "tests ran").
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+# Sibling-repo locations (overridable so --self-test can mutate temp copies).
+export LOUPE_DIVERGENCES="${LOUPE_DIVERGENCES:-/Users/sac/loupe/docs/DIVERGENCES.md}"
+export ASH_A2A_DIR="${ASH_A2A_DIR:-/Users/sac/ash_a2a}"
+
+command -v rg >/dev/null 2>&1 || { echo "refusing to fake-pass: rg missing" >&2; exit 2; }
+
+# ---------------------------------------------------------------- predicates
+# need_paths P...  : every path must exist.
+need_paths() {
+  local p
+  for p in "$@"; do
+    [ -e "$p" ] || { echo "MISSING PATH: $p"; return 1; }
+  done
+}
+
+# rg_absent PATTERN PATH...  (RG_EXTRA = extra rg flags, space separated, no spaces inside)
+# PASS iff all paths exist AND rg exits 1 (no match). rg exit 0 (match) or 2 (error) = FAIL.
+rg_absent() {
+  local pat="$1" rc=0
+  shift
+  need_paths "$@" || return 1
+  local -a extra=()
+  if [ -n "${RG_EXTRA:-}" ]; then
+    set -f
+    # shellcheck disable=SC2206
+    extra=(${RG_EXTRA})
+    set +f
+  fi
+  rg -n "${extra[@]}" -e "$pat" "$@" || rc=$?
+  if [ "$rc" -eq 1 ]; then return 0; fi
+  echo "rg_absent: pattern '$pat' rc=$rc (0=match found, 2=rg error)"
+  return 1
+}
+
+# tests_min MIN cargo-test-args...  : filter must list >= MIN tests, 0 ignored, and pass.
+# MIN is 1 everywhere: it detects deletion/rename of EVERY test behind a filter, not partial
+# loss (a higher pinned floor would be an unmeasured literal; raise per gate from a receipt).
+tests_min() {
+  local min="$1" out n ign
+  shift
+  out="$(cargo test "$@" -- --list 2>&1)" || { echo "$out"; return 1; }
+  n="$(printf '%s\n' "$out" | grep -c ': test$' || true)"
+  out="$(cargo test "$@" -- --list --ignored 2>&1)" || { echo "$out"; return 1; }
+  ign="$(printf '%s\n' "$out" | grep -c ': test$' || true)"
+  echo "tests_min: listed=$n floor=$min ignored=$ign :: $*"
+  [ "$n" -ge "$min" ] || { echo "tests_min: FEWER THAN FLOOR"; return 1; }
+  [ "$ign" -eq 0 ] || { echo "tests_min: #[ignore]d tests behind filter"; return 1; }
+  cargo test "$@"
+}
+
+# g02 DIR : zero BLAKE3 in the lock, the three workspace-member manifests, and all member src.
+# Scope is explicit: tests/, examples/, benches/, praxis/ (separate lockfile) and
+# affidavit-transparency/ (quarantined, not a workspace member; still declares blake3) are NOT
+# covered by this gate -- see gate 02 advisory output. Root Cargo.toml is scanned for a blake3
+# dependency line only (its description legitimately says "zero-BLAKE3").
+g02() {
+  (
+    cd "$1" || return 1
+    RG_EXTRA="-i" rg_absent 'blake3' src affidavit-core/src affidavit-wasm/src affidavit-gatekeeper-wasm/src || return 1
+    RG_EXTRA="-i" rg_absent '^name = "blake3"' Cargo.lock || return 1
+    RG_EXTRA="-i" rg_absent '^\s*blake3\s*[=.]|"blake3"' Cargo.toml affidavit-core/Cargo.toml \
+      affidavit-wasm/Cargo.toml affidavit-gatekeeper-wasm/Cargo.toml || return 1
+  )
+}
+
+# g03 DIR : AlgId single size source. Exactly one const MLDSA87_PK_LEN, and no new code file
+# hard-codes ML-DSA-87/ML-KEM-1024 size literals. The allowlisted files below carry pre-existing
+# literals (receipt.rs ML_DSA_87_*_BYTES, hc2_webauthn.rs HC2_PQ_SIG_LEN + pq_pk array,
+# meter.rs test fixture); this set may only shrink -- growth fails the gate.
+g03() {
+  (
+    cd "$1" || return 1
+    need_paths affidavit-core/src/alg.rs affidavit-core/src || return 1
+    rg -q "enum AlgId" affidavit-core/src/alg.rs || { echo "AlgId enum missing"; return 1; }
+    local n
+    n="$(rg -l "const MLDSA87_PK_LEN" --glob "*.rs" --glob '!target' . | wc -l | tr -d " ")"
+    [ "$n" = 1 ] || { echo "MLDSA87_PK_LEN defined in $n files"; return 1; }
+    local hits rc=0 rc2=0
+    hits="$(rg -n '\b(2592|4627|1568|3168|4864)\b' affidavit-core/src --glob '*.rs' \
+      --glob '!alg.rs' --glob '!receipt.rs' --glob '!hc2_webauthn.rs' --glob '!meter.rs')" || rc=$?
+    # rc 1 = no match at all (pass); rc 2 = rg error (fail); rc 0 = filter out comment lines.
+    [ "$rc" -eq 1 ] && return 0
+    [ "$rc" -eq 0 ] || { echo "g03: rg error rc=$rc"; return 1; }
+    hits="$(printf '%s\n' "$hits" | rg -v '^[^:]+:[0-9]+:\s*//')" || rc2=$?
+    if [ "$rc2" -eq 1 ]; then return 0; fi
+    echo "size literal outside allowlist (rc=$rc2):"
+    echo "$hits"
+    return 1
+  )
+}
+
+# g15neg DIR : no Clone/Debug derive (with arbitrary intervening attributes) on secret types.
+# Includes an internal positive control: the pattern must match a synthetic offender.
+SECRET_RE='derive\([^)]*(Clone|Debug)[^)]*\)\]\s*(#\[[^\]]*\]\s*)*pub struct (MlDsa87Secret|MlKem1024Secret|Gmac256Key)\b'
+g15neg() {
+  local sample='#[derive(Clone, Debug)]
+#[repr(transparent)]
+pub struct MlDsa87Secret(u8);'
+  printf '%s\n' "$sample" | rg -U -q -e "$SECRET_RE" || { echo "g15 positive control did NOT fire"; return 1; }
+  RG_EXTRA="-U" rg_absent "$SECRET_RE" "$1/affidavit-core/src"
+}
+
+# g17 DIR ASH : python approver wire reference deleted (ash_a2a checkout must exist to be judged).
+g17() {
+  [ -d "$2" ] || { echo "MISSING DIR (cannot judge): $2"; return 1; }
+  local found
+  found="$(find "$1" "$2" -name approver_wire_reference.py -not -path '*/target/*' \
+    -not -path '*/deps/*' -not -path '*/_build/*' -not -path '*/node_modules/*' 2>/dev/null | head -n1)"
+  [ -z "$found" ] || { echo "still present: $found"; return 1; }
+}
+
+# g18 FILE : the DIV-LOUPE-04 row is gone from the Loupe divergence register. File must exist.
+g18() {
+  [ -f "$1" ] || { echo "MISSING FILE (cannot judge): $1"; return 1; }
+  rg_absent 'DIV-LOUPE-04' "$1"
+}
+
+# g20static DIR : version literal in [package]/[workspace.package], non-empty DFARS boundary doc,
+# CBOM + receipt files present and non-empty, receipt carries a standing field.
+# Not checked here (stated, not hidden): receipt sha == HEAD (the receipt is produced after the
+# commit it names), CNSA mapping doc, 902(13)/(14) bundle, SBOM regeneration.
+cargo_version_ok() {
+  awk -v want="$2" '
+    /^\[/ { sec = $0 }
+    sec == "[package]" || sec == "[workspace.package]" {
+      if ($0 ~ /^version = "/) { if ($0 == "version = \"" want "\"") ok++; else bad++ }
+    }
+    END { exit !(ok > 0 && bad == 0) }' "$1"
+}
+g20static() {
+  (
+    cd "$1" || return 1
+    cargo_version_ok Cargo.toml 26.12.8 || { echo "version != 26.12.8"; return 1; }
+    [ -s docs/DFARS_BOUNDARY.md ] || { echo "docs/DFARS_BOUNDARY.md missing/empty"; return 1; }
+    [ -s docs/cbom/affidavit_v26.12.8_cbom.target.cdx.json ] || { echo "CBOM target missing/empty"; return 1; }
+    [ -s receipts/affidavit_v26.12.8_dod_receipt.json ] || { echo "receipt missing/empty"; return 1; }
+    [ -s receipts/affidavit_v26.12.8_dod_receipt.sealed.json ] || { echo "sealed receipt missing/empty"; return 1; }
+    grep -qi 'standing' receipts/affidavit_v26.12.8_dod_receipt.json || { echo "receipt has no standing field"; return 1; }
+    [ -s deny.toml ] || { echo "deny.toml missing/empty"; return 1; }
+  )
+}
+
+export -f need_paths rg_absent tests_min g02 g03 g15neg g17 g18 cargo_version_ok g20static
+export SECRET_RE
+
+# ---------------------------------------------------------------- self-test
+# Each case builds a clean temp tree, asserts the predicate PASSES, applies ONE mutation, and
+# asserts the predicate FAILS. A predicate that cannot flip is a vacuous gate (FAIL).
+self_test() {
+  local T fails=0
+  T="$(mktemp -d)"
+  trap 'rm -rf "$T"' RETURN
+  expect() { # expect pass|fail "name" cmd...
+    local want="$1" name="$2" rc=0
+    shift 2
+    "$@" >/dev/null 2>&1 || rc=$?
+    if { [ "$want" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$want" = fail ] && [ "$rc" -ne 0 ]; }; then
+      echo "SELF-TEST ok   ($want) $name"
+    else
+      echo "SELF-TEST BAD  (wanted $want, rc=$rc) $name"
+      fails=$((fails + 1))
+    fi
+  }
+  mkdir -p "$T/t/src" "$T/t/affidavit-core/src" "$T/t/affidavit-wasm/src" \
+    "$T/t/affidavit-gatekeeper-wasm/src" "$T/t/docs/cbom" "$T/t/receipts" "$T/ash" "$T/loupe"
+  local R="$T/t"
+  printf 'pub enum AlgId {}\npub const MLDSA87_PK_LEN: usize = 2592;\n' >"$R/affidavit-core/src/alg.rs"
+  printf 'fn main(){}\n' >"$R/src/lib.rs"
+  : >"$R/affidavit-wasm/src/lib.rs"
+  : >"$R/affidavit-gatekeeper-wasm/src/lib.rs"
+  printf '[workspace]\n[workspace.package]\nversion = "26.12.8"\n[package]\ndescription = "zero-BLAKE3"\nversion = "26.12.8"\n' >"$R/Cargo.toml"
+  printf '[package]\nname = "x"\n' >"$R/affidavit-core/Cargo.toml"
+  cp "$R/affidavit-core/Cargo.toml" "$R/affidavit-wasm/Cargo.toml"
+  cp "$R/affidavit-core/Cargo.toml" "$R/affidavit-gatekeeper-wasm/Cargo.toml"
+  printf '[[package]]\nname = "sha2"\n' >"$R/Cargo.lock"
+  printf 'boundary\n' >"$R/docs/DFARS_BOUNDARY.md"
+  printf '{}\n' >"$R/docs/cbom/affidavit_v26.12.8_cbom.target.cdx.json"
+  printf '{"standing":"UNVERIFIED"}\n' >"$R/receipts/affidavit_v26.12.8_dod_receipt.json"
+  printf '{}\n' >"$R/receipts/affidavit_v26.12.8_dod_receipt.sealed.json"
+  printf '[advisories]\n' >"$R/deny.toml"
+  printf '# divergences\nDIV-LOUPE-01\n' >"$T/loupe/D.md"
+
+  # gate 02
+  expect pass "g02 clean" g02 "$R"
+  echo 'use blake3;' >>"$R/affidavit-core/src/alg.rs"
+  expect fail "g02 blake3 in core src" g02 "$R"
+  printf 'pub enum AlgId {}\npub const MLDSA87_PK_LEN: usize = 2592;\n' >"$R/affidavit-core/src/alg.rs"
+  printf '[[package]]\nname = "blake3"\n' >"$R/Cargo.lock"
+  expect fail "g02 blake3 in lock" g02 "$R"
+  printf '[[package]]\nname = "sha2"\n' >"$R/Cargo.lock"
+  printf 'blake3 = "1"\n' >>"$R/affidavit-wasm/Cargo.toml"
+  expect fail "g02 blake3 dep in member manifest" g02 "$R"
+  printf '[package]\nname = "x"\n' >"$R/affidavit-wasm/Cargo.toml"
+  mv "$R/affidavit-wasm/src" "$R/affidavit-wasm/src.gone"
+  expect fail "g02 missing scanned dir (rg exit 2 must not pass)" g02 "$R"
+  mv "$R/affidavit-wasm/src.gone" "$R/affidavit-wasm/src"
+  expect pass "g02 restored" g02 "$R"
+
+  # gate 03
+  expect pass "g03 clean" g03 "$R"
+  printf 'const SIG: usize = 4627;\n' >"$R/affidavit-core/src/aoq1_v4.rs"
+  expect fail "g03 new size literal" g03 "$R"
+  rm "$R/affidavit-core/src/aoq1_v4.rs"
+  printf 'pub const MLDSA87_PK_LEN: usize = 2592;\n' >"$R/affidavit-core/src/dup.rs"
+  expect fail "g03 second MLDSA87_PK_LEN" g03 "$R"
+  rm "$R/affidavit-core/src/dup.rs"
+
+  # gate 15
+  expect pass "g15 clean" g15neg "$R"
+  printf '#[derive(Clone, Debug)]\n#[repr(transparent)]\npub struct Gmac256Key([u8;32]);\n' >"$R/affidavit-core/src/k.rs"
+  expect fail "g15 Clone+Debug secret behind intervening attr" g15neg "$R"
+  rm "$R/affidavit-core/src/k.rs"
+
+  # gate 17
+  expect pass "g17 clean" g17 "$R" "$T/ash"
+  expect fail "g17 ash_a2a missing" g17 "$R" "$T/ash.gone"
+  : >"$T/ash/approver_wire_reference.py"
+  expect fail "g17 python reference present" g17 "$R" "$T/ash"
+  rm "$T/ash/approver_wire_reference.py"
+
+  # gate 18
+  expect pass "g18 clean" g18 "$T/loupe/D.md"
+  expect fail "g18 file missing (the round-2 HIGH)" g18 "$T/loupe/none.md"
+  echo 'DIV-LOUPE-04 open' >>"$T/loupe/D.md"
+  expect fail "g18 row still present" g18 "$T/loupe/D.md"
+
+  # gate 20 static
+  expect pass "g20 clean" g20static "$R"
+  : >"$R/docs/DFARS_BOUNDARY.md"
+  expect fail "g20 empty DFARS doc" g20static "$R"
+  printf 'boundary\n' >"$R/docs/DFARS_BOUNDARY.md"
+  rm "$R/receipts/affidavit_v26.12.8_dod_receipt.json"
+  expect fail "g20 receipt missing" g20static "$R"
+  printf '{"standing":"UNVERIFIED"}\n' >"$R/receipts/affidavit_v26.12.8_dod_receipt.json"
+  sed -i.bak 's/^version = "26.12.8"$/version = "26.12.7"/' "$R/Cargo.toml"
+  expect fail "g20 wrong version" g20static "$R"
+  rm -f "$R/Cargo.toml.bak"
+
+  # tests_min is exercised by its own arithmetic only when cargo is available; documented as
+  # shown-to-flip by: rename `mod lms` tests -> --list count 0 -> "FEWER THAN FLOOR" -> rc 1.
+  if [ "$fails" -ne 0 ]; then
+    echo "SELF-TEST: FAIL ($fails predicate(s) did not flip)"
+    return 1
+  fi
+  echo "SELF-TEST: PASS (all predicates flip on mutation)"
+}
+
+if [ "${1:-}" = "--self-test" ]; then
+  self_test
+  exit $?
+fi
+
+# ---------------------------------------------------------------- gate runner
+LOG_DIR=/tmp/aff_26_12_8_gates
+LOG="$LOG_DIR/dod_aff_20_gates.log"
+mkdir -p "$LOG_DIR"
+: >"$LOG"
+
+HEAD_SHA="$(git rev-parse HEAD)"
+echo "HEAD=$HEAD_SHA" | tee -a "$LOG"
+
+FAILED=0
+
+# gate NN "description" command...   (command run via bash -c; rc captured un-piped)
+gate() {
+  local nn="$1" desc="$2" cmd="$3" rc=0
+  {
+    echo "=== DOD-$nn: $desc"
+    echo "+ $cmd"
+  } >>"$LOG"
+  bash -c "$cmd" >>"$LOG" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "DOD-$nn PASS rc=$rc" | tee -a "$LOG"
+  else
+    echo "DOD-$nn FAIL rc=$rc" | tee -a "$LOG"
+    FAILED=1
+  fi
+}
+
+gate 01 "workspace + one lockfile + zero_optionality" \
+  '[ -f Cargo.lock ] && [ ! -e affidavit-core/Cargo.lock ] && [ ! -e affidavit-wasm/Cargo.lock ] && [ ! -e affidavit-gatekeeper-wasm/Cargo.lock ] && grep -q "^\[workspace\]" Cargo.toml && tests_min 1 --test court_5_no_alloc_zero_optionality'
+# Scope (explicit, session change): gate 02 covers the lock, the three workspace-member manifests
+# and member src. It does NOT cover tests/, examples/, benches/, praxis/ (separate component and
+# lockfile) or affidavit-transparency/ (quarantined, non-member, still declares blake3). Those
+# are listed by the advisory line below so the exclusion is visible, not silent. The claim is
+# "zero BLAKE3 in the three workspace crates + root", never "workspace-wide repo".
+gate 02 "no blake3 in workspace lock, member manifests, member src (scope: see comment)" \
+  'g02 .'
+{
+  echo "=== ADVISORY (non-gating) blake3 outside gate-02 scope"
+  rg -il blake3 --glob '!target' --glob '!*.md' --glob '!Cargo.lock' tests examples benches \
+    affidavit-transparency praxis 2>/dev/null | sort | head -n 50 || true
+} >>"$LOG" 2>&1
+gate 03 "AlgId single size source (+ no new size literals outside allowlist)" \
+  'g03 .'
+gate 04 "pure ML-DSA-87 ctx sign/verify; sign_internal only in KAT" \
+  'tests_min 1 -p affidavit-core pqc && tests_min 1 --test court_5_no_alloc_zero_optionality sign_internal_absent_outside_tests'
+gate 05 "ML-KEM-1024 + HKDF-SHA-512; X-Wing removed" \
+  'tests_min 1 -p affidavit-core kem && RG_EXTRA="-i --glob *.rs --glob *.toml --glob !target" rg_absent "x-wing|xwing" src affidavit-core affidavit-wasm Cargo.toml'
+gate 06 "LMS no_std verifier" \
+  'tests_min 1 -p affidavit-core lms'
+gate 07 "CtrtV2 384 B + bitflip court" \
+  'tests_min 1 -p affidavit-core ctrt_v2 && tests_min 1 --test court_1_bitflip_exhaustive'
+gate 08 ".aod v2 Merkle digest" \
+  'tests_min 1 -p affidavit-core aod'
+gate 09 "AFFI-HC2 verify strict" \
+  'tests_min 1 -p affidavit-core hc2'
+gate 10 "binding record / RDFC refusal / one digest family" \
+  'tests_min 1 -p affidavit-core digest && tests_min 1 --test court_2_nist_acvp_cnsa2'
+gate 11 "lease burn table + bitmap replay" \
+  'tests_min 1 --test court_4_lease_replay_race'
+gate 12 "UsageMeterState + waiver" \
+  'tests_min 1 -p affidavit-core meter'
+gate 13 "PCCf single Rust source" \
+  'tests_min 1 -p affidavit-core pccf'
+gate 14 "refusal registry unified" \
+  'tests_min 1 -p affidavit-core refuse && tests_min 1 --lib registry'
+gate 15 "zeroize/subtle sweep; erase verb; no Clone/Debug on secret types (positive-controlled)" \
+  'tests_min 1 -p affidavit-core erase && g15neg .'
+gate 16 "CLI verbs parity" \
+  'cargo build --bin affi && cargo test --test completions_drift --test docs_verb_parity --test release_identity --test value_matrix_index'
+# Host dependence removed: the old `[ ! -e $HOME/.venvs/tai-py ]` clause depended on the
+# machine, not the checkout. It is advisory only (below). The ash_a2a checkout must EXIST for
+# the gate to be judged; a missing sibling is FAIL, not PASS.
+gate 17 "Python approver wire reference deleted (ash_a2a checkout must exist)" \
+  'g17 . "$ASH_A2A_DIR"'
+{
+  echo "=== ADVISORY (non-gating) host venv"
+  if [ -e "$HOME/.venvs/tai-py" ]; then echo "present: $HOME/.venvs/tai-py"; else echo "absent: $HOME/.venvs/tai-py"; fi
+} >>"$LOG"
+gate 18 "DIV-LOUPE-04 row removed (Loupe divergence register; file must exist)" \
+  'g18 "$LOUPE_DIVERGENCES"'
+# Session change: AFFIDAVIT_REQUIRE_WASM was a no-op (read nowhere) and is removed. Court 6 reads
+# AFFIDAVIT_WASM (path) and panics when the artifact is missing. The gate now builds the wasm32
+# artifact first so a stale artifact cannot be compared, then requires it to exist. Scope: court 6
+# is native vs wasmi only; the BEAM leg lives in a sibling repo and is NOT attested by this gate.
+gate 19 "five courts + court 6 native/wasmi leg, fresh wasm32 artifact (BEAM leg not attested)" \
+  'cargo build -p affidavit-wasm --release --target wasm32-unknown-unknown && [ -s target/wasm32-unknown-unknown/release/affidavit_wasm.wasm ] && cargo test --test court_1_bitflip_exhaustive --test court_2_nist_acvp_cnsa2 --test court_3_wycheproof_dual_oracle --test court_4_lease_replay_race --test court_5_no_alloc_zero_optionality --test court_6_tri_runtime_parity'
+gate 20 "version bump, DFARS doc, CBOM + receipt present, deny.toml (CNSA map/902(13) not gated)" \
+  'g20static . && cargo deny check'
+
+if [ "$FAILED" -ne 0 ]; then
+  echo "DOD-AFF: FAIL (see $LOG)" | tee -a "$LOG"
+  exit 1
+fi
+echo "DOD-AFF: ALL 20 PASS head=$HEAD_SHA" | tee -a "$LOG"

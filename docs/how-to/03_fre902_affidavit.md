@@ -23,13 +23,13 @@ Federal Rule of Evidence 902(14) provides that certified data copied from an ele
    ```
 
 3. **Output Artifact:**
-   The CLI outputs an evidentiary declaration referencing the exact BLAKE3 root and ML-DSA-65 witness block:
+   The CLI outputs an evidentiary declaration referencing the exact SHA-512 root and ML-DSA-87 witness block:
    ```text
    AFFIDAVIT OF AUTHENTICITY PURSUANT TO FEDERAL RULE OF EVIDENCE 902(14)
    --------------------------------------------------------------------
    I hereby certify that the electronic data and records sealed in the
    attached Compact Trust Receipt Token (CTRT) chain have been verified
-   by mathematical cryptographic process (BLAKE3 / FIPS 204 ML-DSA-65).
+   by mathematical cryptographic process (SHA-512 / FIPS 204 ML-DSA-87).
    No alteration, deletion, or spoliation was detected.
    Status: SELF_AUTHENTICATING_FRE_902_VALID
    ```

@@ -52,7 +52,7 @@ Let $\mathcal{X}$ be the Alexandrov topological space associated with the poset 
 $$\rho_{U_i, U_i \cap U_j}(s_i) = \rho_{U_j, U_i \cap U_j}(s_j)$$
 there exists a unique global verifiable execution trace $s \in \mathcal{F}(\mathcal{X})$ satisfying $\rho_{\mathcal{X}, U_i}(s) = s_i$ for all $i \in I$.
 
-*Proof.* Follows directly from the sheaf condition on Grothendieck topologies induced by canonical causal graphs with prefix-closed BLAKE3 merkleization. $\blacksquare$
+*Proof.* Follows directly from the sheaf condition on Grothendieck topologies induced by canonical causal graphs with prefix-closed SHA-512 merkleization. $\blacksquare$
 
 ---
 
@@ -91,7 +91,7 @@ Affidavit integrates a defense-in-depth cryptographic foundation spanning classi
 
 ### 4.1 Merkleized Attestation Trees (SMT)
 
-Let $\mathcal{H}: \{0, 1\}^* \to \{0, 1\}^{256}$ denote the collision-resistant hash function BLAKE3. A Sparse Merkle Tree (SMT) of depth 256 represents an authenticated dictionary $D: \mathbb{F}_2^{256} \to \mathbb{F}_2^{256}$.
+Let $\mathcal{H}: \{0, 1\}^* \to \{0, 1\}^{512}$ denote the collision-resistant hash function SHA-512. A Sparse Merkle Tree (SMT) of depth 512 represents an authenticated dictionary $D: \mathbb{F}_2^{512} \to \mathbb{F}_2^{512}$.
 - **Inclusion Proofs:** A logarithmic proof path $\pi_{\mathrm{inc}} = \{h_0, h_1, \dots, h_{255}\}$ certifying $D(k) = v$.
 - **Absence Proofs:** A certified neighbor path demonstrating prefix divergence without disclosing neighboring storage keys:
   $$\mathcal{H}(\mathrm{prefix} \,\|\, 0) \ne \mathcal{H}(\mathrm{leaf})$$

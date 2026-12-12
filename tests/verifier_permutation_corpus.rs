@@ -13,7 +13,7 @@
 
 use affidavit::chain::{recompute_chain, ChainAssembler};
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::{Blake3Hash, Receipt};
+use affidavit::types::{Receipt, Sha512Hash};
 use affidavit::verifier::verify;
 
 /// Derivation laws applied to the honest base receipt.
@@ -143,7 +143,7 @@ fn derive(seed: u64, class: Class) -> Receipt {
         }
         Class::MalformedCommitment => {
             let k = rng.below(n);
-            r.events[k].payload_commitment = Blake3Hash::from_hex("NOT-A-DIGEST");
+            r.events[k].payload_commitment = Sha512Hash::from_hex("NOT-A-DIGEST");
             reseal(&mut r);
             r
         }

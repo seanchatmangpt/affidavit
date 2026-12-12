@@ -9,12 +9,12 @@
 //! and 6), so a journal answers WHO was standing WHEN under WHICH key without
 //! unsealing anything.
 //!
-//! CHAIN LAW: `entry_hash` is the lowercase-hex BLAKE3 of
+//! CHAIN LAW: `entry_hash` is the lowercase-hex SHA-512 of
 //! `digest(JOURNAL_DOMAIN, &[jcs(entry-minus-entry_hash)])` — the canonical
 //! (JCS, RFC 8785) JSON of every field except the hash itself, domain-separated
 //! by [`JOURNAL_DOMAIN`] through `crypto_trust_canonical::digest_hex`. Each
 //! entry's `prev` binds its predecessor's `entry_hash`; entry 0 binds
-//! [`JOURNAL_GENESIS`] (64 hex zeros). Any bit flipped anywhere in the chain —
+//! [`JOURNAL_GENESIS`] (128 hex zeros). Any bit flipped anywhere in the chain —
 //! payload, link, or hash — is refused on load ([`JournalError::ChainBroken`]);
 //! any sequence discontinuity is refused as [`JournalError::SeqGap`]. The load
 //! path (`from_jsonl`) re-verifies every byte it reads: the wire form is never
@@ -26,9 +26,8 @@ use crate::crypto_trust_canonical::{digest_hex, jcs, CanonicalError};
 pub const JOURNAL_FORMAT: &str = "CTP-JOURNAL-v1";
 
 /// Genesis anchor for entry 0's `prev` link
-/// (ctp:journal-v1 ctp:journalGenesis): 64 lowercase-hex zeros.
-pub const JOURNAL_GENESIS: &str =
-    "0000000000000000000000000000000000000000000000000000000000000000";
+/// (ctp:journal-v1 ctp:journalGenesis): 128 lowercase-hex zeros.
+pub const JOURNAL_GENESIS: &str = "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
 
 /// Domain-separation tag mixed into every entry digest
 /// (ctp:policy-v1 ctp:domainTag); identical to the plane-wide domain tag.
@@ -55,7 +54,7 @@ pub struct JournalEntry {
     pub revocation_epoch: u64,
     /// The decided standing's SCREAMING_SNAKE_CASE name (e.g. `VALID`).
     pub standing: String,
-    /// Lowercase-hex BLAKE3 commitment over the envelope's signed bytes,
+    /// Lowercase-hex SHA-512 commitment over the envelope's signed bytes,
     /// copied from the receipt.
     pub envelope_commitment: String,
     /// The receipt's own canonical hash, copied verbatim: the journal chains
@@ -79,7 +78,7 @@ struct JournalEntryMaterial<'a> {
 }
 
 /// Chain hash over the canonical JSON of `material`, domain-separated by
-/// [`JOURNAL_DOMAIN`]: `hex(BLAKE3(JOURNAL_DOMAIN || 0x00 || JOURNAL_DOMAIN
+/// [`JOURNAL_DOMAIN`]: `hex(SHA-512(JOURNAL_DOMAIN || 0x00 || JOURNAL_DOMAIN
 /// || 0x00 || len(jcs) || jcs))` via `crypto_trust_canonical::digest_hex`.
 /// Refusals are typed [`JournalError::Serialization`] — the JCS layer refuses
 /// non-I-JSON integers (any field beyond 2^53) rather than coercing them.
@@ -344,7 +343,6 @@ pub fn record_receipt(
 mod tests {
     use super::*;
     use crate::crypto_trust_envelope::{NonceJournal, SignatureEnvelope, ENVELOPE_VERSION};
-    use crate::crypto_trust_es256::Es256SigningKey;
     use crate::crypto_trust_keys::{
         fingerprint_public_key, AlgorithmId, CryptoProfile, CustodianIdentity, InMemoryKeyRegistry,
         KeyId, KeyOrigin, KeyRecord, KeyRegistry, PublicKeyMaterial,
@@ -375,7 +373,7 @@ mod tests {
     #[test]
     fn consts_render_pack_ontology() {
         assert_eq!(JOURNAL_FORMAT, "CTP-JOURNAL-v1");
-        assert_eq!(JOURNAL_GENESIS, "0".repeat(64));
+        assert_eq!(JOURNAL_GENESIS, "0".repeat(128));
         assert_eq!(JOURNAL_DOMAIN, "affidavit.crypto-trust-plane.v1");
         // Cross-module graph consistency: every lane rendered the same facts.
         assert_eq!(JOURNAL_DOMAIN, crate::crypto_trust_verify::DOMAIN_TAG);
@@ -417,7 +415,7 @@ mod tests {
         let entry = journal.append(draft(KID_A, 1, 0)).expect("append");
         assert_eq!(entry.prev, JOURNAL_GENESIS);
         // The stored hash is exactly the documented pre-image: JCS of the
-        // entry minus entry_hash, domain-separated, BLAKE3, lowercase hex.
+        // entry minus entry_hash, domain-separated, SHA-512, lowercase hex.
         let material = JournalEntryMaterial {
             seq: entry.seq,
             prev: &entry.prev,
@@ -434,7 +432,7 @@ mod tests {
             entry.entry_hash,
             digest_hex(JOURNAL_DOMAIN, &[canonical.as_bytes()])
         );
-        assert_eq!(entry.entry_hash.len(), 64);
+        assert_eq!(entry.entry_hash.len(), 128);
         assert_eq!(
             entry.recomputed_hash().expect("recomputes"),
             entry.entry_hash
@@ -627,15 +625,18 @@ mod tests {
 
     // -- real receipts through the trust plane ----------------------------------------
 
-    /// Builds a real ES256 signing key and its registry record (mirrors the
-    /// rendered crypto_trust_verify court fixture — real bodies throughout).
-    fn es256_fixture(tag: u8) -> (Es256SigningKey, KeyRecord) {
-        let signing = Es256SigningKey::from_seed(&[tag; 32]).expect("valid scalar seed");
-        let public = PublicKeyMaterial::Es256Sec1(signing.public_key_sec1());
-        let fingerprint = fingerprint_public_key(AlgorithmId::Es256, &public);
+    /// Builds a real ML-DSA-87 signing key, its public key bytes, and its
+    /// registry record (mirrors the rendered crypto_trust_verify court
+    /// fixture — real bodies throughout).
+    fn mldsa87_fixture(tag: u8) -> (affidavit_core::MlDsa87Secret, Vec<u8>, KeyRecord) {
+        let mut seed = [0x5Cu8; 32];
+        seed[0] = tag;
+        let (signing, pk) = affidavit_core::pqc::mldsa87_keygen(&seed);
+        let public = PublicKeyMaterial::MlDsa87(pk.to_vec());
+        let fingerprint = fingerprint_public_key(AlgorithmId::MlDsa87, &public);
         let record = KeyRecord {
             id: KeyId::from_fingerprint(&fingerprint),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             fingerprint,
             custodian: CustodianIdentity {
                 subject: "subject-a".to_string(),
@@ -646,16 +647,28 @@ mod tests {
             public_key: public,
             created_epoch: NOW - 1_000,
         };
-        (signing, record)
+        (signing, pk.to_vec(), record)
+    }
+
+    /// Signs the envelope's canonical pre-image under the envelope context.
+    fn sign_env(signing: &affidavit_core::MlDsa87Secret, env: &SignatureEnvelope) -> Vec<u8> {
+        let input = env.signing_input_checked().expect("canonical pre-image");
+        affidavit_core::pqc::mldsa87_sign(
+            signing,
+            &input,
+            crate::crypto_trust_verify::ENVELOPE_SIGN_CTX,
+            affidavit_core::pqc::SignMode::Deterministic,
+        )
+        .expect("fixture signature")
     }
 
     /// A fresh, in-window envelope naming `kid`.
     fn envelope(kid: &KeyId, nonce: [u8; 16]) -> SignatureEnvelope {
         SignatureEnvelope {
             version: ENVELOPE_VERSION.to_string(),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             key_id: kid.clone(),
-            profile: CryptoProfile::Classical,
+            profile: CryptoProfile::Pqc,
             policy_epoch: 1,
             revocation_epoch: 0,
             generation: 1,
@@ -667,7 +680,8 @@ mod tests {
             subject_digest: crate::crypto_trust_canonical::digest(
                 crate::crypto_trust_canonical::DOMAIN_TAG,
                 &[b"subject-a"],
-            ),
+            )
+            .to_vec(),
             audience: "affidavit.seal".to_string(), // policy allowlist (see certify_signed)
         }
     }
@@ -686,11 +700,11 @@ mod tests {
 
     #[test]
     fn record_receipt_binds_the_sealed_receipt_verbatim() {
-        let (signing, record) = es256_fixture(31);
+        let (signing, pk, record) = mldsa87_fixture(31);
         let env = envelope(&record.id, [31u8; 16]);
-        let signature = signing.sign(&env.signing_input_checked().expect("canonical pre-image"));
+        let signature = sign_env(&signing, &env);
         let receipt = engine_with(&record)
-            .certify_signed(&env, &signature, "subject-a", &signing)
+            .certify_signed(&env, &signature, "subject-a", &signing, &pk)
             .expect("VALID verdict mints a receipt");
 
         let mut journal = StandingJournal::new();
@@ -716,16 +730,15 @@ mod tests {
 
     #[test]
     fn receipt_journal_is_deterministic_and_survives_a_round_trip() {
-        let (_, record_first) = es256_fixture(32);
+        let (_, _, record_first) = mldsa87_fixture(32);
         let mut journal_a = StandingJournal::new();
         let mut journal_b = StandingJournal::new();
         for (tag, nonce) in [(32u8, [32u8; 16]), (33, [33u8; 16])] {
-            let (signing, record) = es256_fixture(tag);
+            let (signing, pk, record) = mldsa87_fixture(tag);
             let env = envelope(&record.id, nonce);
-            let signature =
-                signing.sign(&env.signing_input_checked().expect("canonical pre-image"));
+            let signature = sign_env(&signing, &env);
             let receipt = engine_with(&record)
-                .certify_signed(&env, &signature, "subject-a", &signing)
+                .certify_signed(&env, &signature, "subject-a", &signing, &pk)
                 .expect("mint");
             record_receipt(&mut journal_a, &receipt, 2, 0).expect("record a");
             record_receipt(&mut journal_b, &receipt, 2, 0).expect("record b");

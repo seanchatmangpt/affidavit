@@ -16,8 +16,12 @@ default:
 # --- the verification ladder (AGENTS.md §6) ---------------------------------
 
 # Run the full ladder, cheapest high-information court first. This is the gate.
-validate: errc-court fmt-check build test doctest clippy completions core-validate golden wasm-build wasm-test
+validate: errc-court fmt-check build test doctest clippy completions core-validate golden wasm-build wasm-test gatekeeper-wasm-test deny
     @echo "validate: every court passed"
+
+# Supply-chain policy (deny.toml): advisories, licenses, bans (zero-BLAKE3), sources.
+deny:
+    cargo deny check
 
 # Exact-head ERRC fast court unit tests (cheapest court, no Rust build).
 errc-court:
@@ -31,21 +35,21 @@ fmt-check:
 fmt:
     cargo fmt --all
 
-# Build every target (lib, bins, tests, benches, examples).
+# Build every target of every workspace member (root, core, wasm, gatekeeper-wasm).
 build:
-    cargo build --all-targets
+    cargo build --workspace --all-targets
 
-# Run the test suite across every target.
+# Run the test suite across every target of every workspace member.
 test:
-    cargo test --all-targets
+    cargo test --workspace --all-targets
 
 # Run documentation tests.
 doctest:
-    cargo test --doc
+    cargo test --workspace --doc
 
 # Lint with warnings denied. This is a blocking CI gate.
 clippy:
-    cargo clippy --all-targets -- -D warnings
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # --- end-to-end smoke -------------------------------------------------------
 
@@ -86,27 +90,24 @@ web-check:
 
 # --- sibling evidence lanes -------------------------------------------------
 
-# The zero-dependency no_std core crate (not a workspace member).
+# The no_std, SHA-512-only core verifier crate (workspace member; the crate has no
+# cargo features, so there is a single plane).
 core-test:
     cd affidavit-core && cargo test
 
-# Full core-crate gate: tests, feature planes, lint, fmt, doc build.
-core-validate: core-test core-ocel-test core-no-default core-clippy core-fmt-check core-doc
+# Full core-crate gate: tests, no-default build, lint, fmt, doc build.
+core-validate: core-test core-no-default core-clippy core-fmt-check core-doc
 
-# ocel-compat plane: mining module against wasm4pm-compat OCEL v2 types.
-core-ocel-test:
-    cd affidavit-core && cargo test --features ocel-compat --lib mining
-
-# Prove the verifier works without an allocator.
+# Prove the verifier builds with default features off (no-allocator verify path).
 core-no-default:
     cd affidavit-core && cargo build --no-default-features
 
-# Lint both feature planes (core is outside the root workspace; root clippy cannot see it).
+# Lint the core crate on its own, with and without default features.
 core-clippy:
     cd affidavit-core && cargo clippy --all-targets -- -D warnings
     cd affidavit-core && cargo clippy --no-default-features -- -D warnings
 
-# Formatting for the non-workspace core crate (root fmt-check cannot see it).
+# Formatting for the core crate on its own.
 core-fmt-check:
     cd affidavit-core && cargo fmt --all -- --check
 
@@ -126,17 +127,20 @@ wasm-build:
 wasm-test:
     cd affidavit-wasm && cargo test
 
-# Slim gatekeeper verify_witness-only WASM (does NOT touch affidavit-wasm fat pin).
-# Crate: affidavit-gatekeeper-wasm. Emits dist + ARTIFACTS pin; size court ≤ 256000.
+# Slim gatekeeper WASM, ABI 2 (does NOT touch the affidavit-wasm fat pin).
+# Crate: affidavit-gatekeeper-wasm. Emits dist + SHA-512 ARTIFACTS pin; size court <= 256000.
+# Requires the pinned binaryen release (version_112); other wasm-opt builds are refused.
 gatekeeper-wasm-build:
     ./scripts/gatekeeper_wasm_build.sh
 
-# Fail-closed ≤256000 court against the gatekeeper artifact (or AFFIDAVIT_GATEKEEPER_WASM).
+# Fail-closed <=256000 court against the gatekeeper artifact (or AFFIDAVIT_GATEKEEPER_WASM),
+# including the artifact-to-source binding recorded in artifact-pin.json.
 gatekeeper-wasm-size-court:
     cd affidavit-gatekeeper-wasm && cargo test --locked --test size_court -- --nocapture
 
+# Native unit tests, positive-control foundry/presence vectors, then the size court.
 gatekeeper-wasm-test:
-    cd affidavit-gatekeeper-wasm && cargo test --locked --lib
+    cd affidavit-gatekeeper-wasm && cargo test --locked --lib --test foundry_positive
     just gatekeeper-wasm-size-court
 
 # --- shell completions --------------------------------------------------------
@@ -150,16 +154,18 @@ completions:
 # --- mutation court (crypto trust surface) -----------------------------------
 
 # Targeted cargo-mutants regression court over the crypto-critical files.
-# Crypto is unconditional by law: ML-DSA-65 via the external `ml-dsa` crate
-# (affidavit-core/src/pqc.rs) and BLAKE3 via the external `blake3` crate
-# (affidavit-core/src/digest.rs, crypto_verify.rs). No feature flags, no
-# hand-rolled primitives. Baseline (2026-10-05): 129 mutants, 116+ caught,
-# <= 3 survivors, all classified equivalent (see mutations/BASELINE.json).
+# Crypto is unconditional by law and external: ML-DSA-87 / ML-KEM-1024 via the
+# `ml-dsa` / `ml-kem` crates (affidavit-core/src/pqc.rs, kem.rs), SHA-512 digests via
+# `sha2` (digest.rs), AES-256-GCM GMAC via `aes-gcm` (gmac.rs), LMS SP 800-208 verify
+# (lms_sp800_208.rs). No BLAKE3, no feature flags, no hand-rolled primitives. The
+# mutation baseline in mutations/BASELINE.json predates this surface: re-measure
+# before quoting any count.
 mutate-crypto:
     cd affidavit-core && cargo mutants \
         --file src/pqc.rs \
-        --file src/crypto_verify.rs \
+        --file src/kem.rs \
         --file src/digest.rs \
+        --file src/gmac.rs \
+        --file src/lms_sp800_208.rs \
         --timeout 300 \
-        -j 4 \
-        -- --lib --test blake3_chain_court --test pqc_external_validation
+        -j 4

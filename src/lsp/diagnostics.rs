@@ -1,7 +1,7 @@
 //! verdict_to_diagnostics() — moved from src/lsp.rs.
 //! Fulfills the core "Diagnostics -> real-time tamper/forgery detection" requirement.
 
-use lsp_max::lsp_types_max::{Diagnostic, DiagnosticSeverity, Position, Range};
+use super::types::{Diagnostic, DiagnosticSeverity, Position, Range};
 
 /// The source string used for affidavit diagnostics.
 pub const DIAGNOSTIC_SOURCE: &str = "affidavit";

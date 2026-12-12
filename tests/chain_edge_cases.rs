@@ -2,11 +2,11 @@
 
 use affidavit::chain::{content_address, recompute_chain, ChainAssembler, GENESIS_SEED};
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::Blake3Hash;
+use affidavit::types::Sha512Hash;
 use affidavit::verifier::verify;
 
-fn genesis_hash() -> Blake3Hash {
-    Blake3Hash::from_bytes(GENESIS_SEED)
+fn genesis_hash() -> Sha512Hash {
+    Sha512Hash::from_bytes(GENESIS_SEED)
 }
 
 fn mk_event(counter: &mut SeqCounter, payload: &[u8]) -> affidavit::types::OperationEvent {
@@ -98,7 +98,7 @@ fn chain_grows_with_each_append() {
     let mut c = SeqCounter::new();
     let mut asm = ChainAssembler::new();
 
-    let mut hashes: Vec<Blake3Hash> = vec![ChainAssembler::new().finalize().chain_hash];
+    let mut hashes: Vec<Sha512Hash> = vec![ChainAssembler::new().finalize().chain_hash];
     for payload in [b"x".as_slice(), b"y", b"z"] {
         asm.append(mk_event(&mut c, payload)).unwrap();
         hashes.push(asm.clone().finalize().chain_hash);

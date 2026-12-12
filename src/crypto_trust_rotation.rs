@@ -10,11 +10,12 @@
 // next sync. The ceremony gate runs FIRST: an unadmitted profile pair is a
 // typed [`RotationError::MigrationRefused`], never a silent success.
 //
-// Successor-signature law: the NEW (hybrid) key signs the rotation record —
-// the successor attests its own takeover. Both hybrid halves (ES256 DER +
-// ML-DSA-65) sign the domain-separated BLAKE3 digest of the JCS-canonical
-// record-minus-signature; the wire form is `es256_der || mldsa65`, and the
-// split is unambiguous because the ML-DSA-65 half is fixed-length.
+// Successor-signature law: the NEW key signs the rotation record — the
+// successor attests its own takeover. Under strict CNSA 2.0 the successor is
+// an ML-DSA-87 (FIPS 204) key; it signs the domain-separated SHA-512 digest of
+// the JCS-canonical record-minus-signature under the rotation digest label as
+// the FIPS 204 context. The wire form is the raw fixed-length ML-DSA-87
+// signature.
 //
 // House law: refusal-as-value (typed [`RotationError`], never panics); every
 // variant witnessed by tests; teeth-before-tamper (the honest round trip is
@@ -26,8 +27,7 @@ use crate::crypto_trust_keys::{
     fingerprint_public_key, AlgorithmId, CryptoProfile, KeyId, PublicKeyMaterial,
 };
 use crate::crypto_trust_pqc::{
-    hybrid_sign, hybrid_verify, ml_dsa65_from_seed, HybridSecret, HybridSignature,
-    ML_DSA_65_SIGNATURE_LEN,
+    ml_dsa87_from_seed, ml_dsa87_sign, ml_dsa87_verify, ML_DSA_87_SEED_LEN, ML_DSA_87_SIGNATURE_LEN,
 };
 
 /// Trust-plane domain tag as bound by rotation.rq (ctp:policy-v1
@@ -39,7 +39,7 @@ pub const ROTATION_DOMAIN_TAG: &str = "affidavit.crypto-trust-plane.v1";
 /// Domain-separation label for rotation-record digests: every digest this
 /// module computes mixes the trust-plane domain tag AND this label, so a
 /// rotation digest can never collide with an envelope, seal, or PQ randomizer
-/// digest even over identical bytes.
+/// digest even over identical bytes. Also the FIPS 204 signing context.
 pub const ROTATION_DIGEST_LABEL: &[u8] = b"ctp.rotation.record.v1";
 
 /// The admitted profile migration table, rendered from the graph's
@@ -48,22 +48,26 @@ pub const ROTATION_DIGEST_LABEL: &[u8] = b"ctp.rotation.record.v1";
 /// hand-typed list — is the authority [`admission_allowed`] and
 /// [`assert_not_downgrade_under`] judge against, so a graph-side migration
 /// change breaks the render loudly instead of drifting silently.
+///
+/// The CLASSICAL -> PQC row is the strict CNSA 2.0 path: the only successor
+/// algorithm is ML-DSA-87, so the ES256 -> ML-DSA-87 takeover is direct.
 pub const MIGRATIONS: &[(&str, &str, &str)] = &[
     ("CLASSICAL", "HYBRID", "upgrade"),
+    ("CLASSICAL", "PQC", "upgrade"),
     ("HYBRID", "CLASSICAL", "downgrade"),
     ("HYBRID", "PQC", "upgrade"),
 ];
 
 /// The record a rotation ceremony produces: the takeover binding signed BY
 /// the successor key. Every field except `successor_signature` is the signed
-/// payload — JCS-canonicalized, domain-digested, then covered by BOTH hybrid
-/// halves of the successor signature.
+/// payload — JCS-canonicalized, domain-digested, then covered by the ML-DSA-87
+/// successor signature.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RotationRecord {
     /// Trust-plane id of the retiring key.
     pub old_key_id: String,
-    /// Trust-plane id of the successor key (fingerprint of its hybrid
-    /// public material, bound to the hybrid algorithm identity).
+    /// Trust-plane id of the successor key (fingerprint of its ML-DSA-87
+    /// public key, bound to [`AlgorithmId::MlDsa87`]).
     pub new_key_id: String,
     /// Profile the rotation migrates FROM (rendered profileName form).
     pub from_profile: String,
@@ -71,7 +75,7 @@ pub struct RotationRecord {
     pub to_profile: String,
     /// Epoch seconds at which the takeover was attested.
     pub rotated_at: u64,
-    /// Both hybrid halves over the record digest, `es256_der || mldsa65`.
+    /// Raw ML-DSA-87 signature over the record digest.
     pub successor_signature: Vec<u8>,
 }
 
@@ -112,12 +116,12 @@ pub enum RotationError {
     Serialization(String),
 }
 
-/// Domain-separated BLAKE3 digest over the JCS-canonical signed fields:
+/// Domain-separated SHA-512 digest over the JCS-canonical signed fields:
 /// `digest(ROTATION_DOMAIN_TAG, [ROTATION_DIGEST_LABEL, jcs(fields)])`.
 /// Refusals are typed: a `rotated_at` beyond JCS double precision (> 2^53,
 /// the canonical module's certify-don't-coerce law) is
 /// [`RotationError::Serialization`], never a silent rounding.
-fn rotation_digest(fields: &SignedRotationFields) -> Result<[u8; 32], RotationError> {
+fn rotation_digest(fields: &SignedRotationFields) -> Result<[u8; 64], RotationError> {
     let value =
         serde_json::to_value(fields).map_err(|e| RotationError::Serialization(e.to_string()))?;
     let canonical = jcs(&value).map_err(|e| RotationError::Serialization(e.to_string()))?;
@@ -127,27 +131,13 @@ fn rotation_digest(fields: &SignedRotationFields) -> Result<[u8; 32], RotationEr
     ))
 }
 
-/// Hybrid signature wire form: `es256_der || mldsa65`. The ML-DSA-65 half is
-/// the fixed FIPS 204 encoding ([`ML_DSA_65_SIGNATURE_LEN`]), so the trailing
-/// split is unambiguous.
-fn encode_hybrid_signature(sig: &HybridSignature) -> Vec<u8> {
-    let mut out = Vec::with_capacity(sig.es256_der.len() + sig.mldsa65.len());
-    out.extend_from_slice(&sig.es256_der);
-    out.extend_from_slice(&sig.mldsa65);
-    out
-}
-
-/// Inverse of [`encode_hybrid_signature`]; `None` when the bytes are too
-/// short to contain the fixed-length ML-DSA-65 half.
-fn decode_hybrid_signature(bytes: &[u8]) -> Option<HybridSignature> {
-    if bytes.len() < ML_DSA_65_SIGNATURE_LEN {
-        return None;
-    }
-    let (es256_der, mldsa65) = bytes.split_at(bytes.len() - ML_DSA_65_SIGNATURE_LEN);
-    Some(HybridSignature {
-        es256_der: es256_der.to_vec(),
-        mldsa65: mldsa65.to_vec(),
-    })
+/// The trust-plane key id of an ML-DSA-87 successor public key.
+fn successor_key_id(mldsa87_pk: &[u8]) -> String {
+    KeyId::from_fingerprint(&fingerprint_public_key(
+        AlgorithmId::MlDsa87,
+        &PublicKeyMaterial::MlDsa87(mldsa87_pk.to_vec()),
+    ))
+    .to_string()
 }
 
 /// Whether the graph admits migrating `from` -> `to`: true iff a
@@ -229,55 +219,46 @@ pub fn assert_not_downgrade(from: CryptoProfile, to: CryptoProfile) -> Result<()
 pub struct RotationCeremony;
 
 impl RotationCeremony {
-    /// CLASSICAL -> HYBRID rotation ([`rotate_es256_to_hybrid`]).
-    pub fn rotate_es256_to_hybrid(
+    /// CLASSICAL -> PQC rotation ([`rotate_es256_to_mldsa87`]).
+    pub fn rotate_es256_to_mldsa87(
         old: &Es256SigningKey,
-        hybrid_secret: &HybridSecret,
+        successor_seed: &[u8; ML_DSA_87_SEED_LEN],
         at: u64,
     ) -> Result<RotationRecord, RotationError> {
-        rotate_es256_to_hybrid(old, hybrid_secret, at)
+        rotate_es256_to_mldsa87(old, successor_seed, at)
     }
 
     /// Record verification ([`verify_rotation`]).
     pub fn verify_rotation(
         record: &RotationRecord,
-        hybrid_pk_es256: &[u8],
-        hybrid_pk_mldsa65: &[u8],
+        successor_pk_mldsa87: &[u8],
     ) -> Result<bool, RotationError> {
-        verify_rotation(record, hybrid_pk_es256, hybrid_pk_mldsa65)
+        verify_rotation(record, successor_pk_mldsa87)
     }
 }
 
-/// Rotates a CLASSICAL (ES256) key to a HYBRID (ES256+ML-DSA-65) successor at
-/// epoch time `at`. Order of judgment:
+/// Rotates a CLASSICAL (ES256) key to a PQC (ML-DSA-87) successor derived
+/// from `successor_seed`, at epoch time `at`. Order of judgment:
 ///
-/// 1. Admission FIRST: CLASSICAL -> HYBRID must be a graph migration row,
-///    else [`RotationError::MigrationRefused`] (the table decides, not this
+/// 1. Admission FIRST: CLASSICAL -> PQC must be a graph migration row, else
+///    [`RotationError::MigrationRefused`] (the table decides, not this
 ///    function).
 /// 2. Successor identity: `new_key_id` is the trust-plane fingerprint of the
-///    hybrid public material (classical half then PQ half, bound to
-///    `AlgorithmId::HybridEs256MlDsa65`).
-/// 3. Successor attests takeover: BOTH hybrid halves sign
-///    `digest(ROTATION_DOMAIN_TAG, [ROTATION_DIGEST_LABEL, jcs(fields)])`.
-pub fn rotate_es256_to_hybrid(
+///    ML-DSA-87 public key, bound to `AlgorithmId::MlDsa87`.
+/// 3. Successor attests takeover: the ML-DSA-87 key signs
+///    `digest(ROTATION_DOMAIN_TAG, [ROTATION_DIGEST_LABEL, jcs(fields)])`
+///    under [`ROTATION_DIGEST_LABEL`] as the FIPS 204 context.
+pub fn rotate_es256_to_mldsa87(
     old: &Es256SigningKey,
-    hybrid_secret: &HybridSecret,
+    successor_seed: &[u8; ML_DSA_87_SEED_LEN],
     at: u64,
 ) -> Result<RotationRecord, RotationError> {
     let from = CryptoProfile::Classical;
-    let to = CryptoProfile::Hybrid;
+    let to = CryptoProfile::Pqc;
     admission_checked(from, to)?;
 
-    let es256_pk = hybrid_secret.es256.public_key_sec1();
-    let mldsa65_kp = ml_dsa65_from_seed(&hybrid_secret.mldsa65_seed);
-    let new_key_id = KeyId::from_fingerprint(&fingerprint_public_key(
-        AlgorithmId::HybridEs256MlDsa65,
-        &PublicKeyMaterial::Hybrid {
-            es256: es256_pk.clone(),
-            mldsa65: mldsa65_kp.public.clone(),
-        },
-    ))
-    .to_string();
+    let successor = ml_dsa87_from_seed(successor_seed);
+    let new_key_id = successor_key_id(&successor.public);
 
     let fields = SignedRotationFields {
         old_key_id: KeyId::from_fingerprint(&old.key_id_fingerprint()).to_string(),
@@ -287,7 +268,7 @@ pub fn rotate_es256_to_hybrid(
         rotated_at: at,
     };
     let record_digest = rotation_digest(&fields)?;
-    let signature = hybrid_sign(hybrid_secret, &record_digest)
+    let signature = ml_dsa87_sign(successor_seed, &record_digest, ROTATION_DIGEST_LABEL)
         .map_err(|e| RotationError::Provider(e.to_string()))?;
 
     Ok(RotationRecord {
@@ -296,54 +277,48 @@ pub fn rotate_es256_to_hybrid(
         from_profile: fields.from_profile,
         to_profile: fields.to_profile,
         rotated_at: fields.rotated_at,
-        successor_signature: encode_hybrid_signature(&signature),
+        successor_signature: signature,
     })
 }
 
-/// Verifies a rotation record against the successor hybrid public material
-/// (the ES256 SEC1 point and the raw ML-DSA-65 encoded public key). Order of
-/// judgment:
+/// Verifies a rotation record against the successor ML-DSA-87 public key.
+/// Order of judgment:
 ///
 /// 1. Identity digest BEFORE the signature check: `new_key_id` must equal the
-///    trust-plane fingerprint of the SUPPLIED hybrid public material. A
-///    mismatch proves the verification keys are not this record's successor
-///    keys — [`RotationError::SuccessorSignatureInvalid`] — before any
-///    signature work runs.
-/// 2. Signature check: both hybrid halves must verify over the recomputed
-///    domain digest of the signed fields. With (1) having established the
-///    keys are the right ones, a signature that still fails means the record
-///    content no longer matches what the successor signed —
-///    [`RotationError::RecordTampered`].
+///    trust-plane fingerprint of the SUPPLIED public key. A mismatch proves
+///    the verification key is not this record's successor key —
+///    [`RotationError::SuccessorSignatureInvalid`] — before any signature work
+///    runs.
+/// 2. Shape: the signature must be exactly [`ML_DSA_87_SIGNATURE_LEN`] bytes
+///    ([`RotationError::SuccessorSignatureInvalid`] otherwise).
+/// 3. Signature check over the recomputed domain digest of the signed fields.
+///    With (1) having established the key is the right one, a signature that
+///    still fails means the record content no longer matches what the
+///    successor signed — [`RotationError::RecordTampered`].
 ///
 /// `Ok(true)` only for a fully verified record; every other outcome is a
 /// typed refusal.
 pub fn verify_rotation(
     record: &RotationRecord,
-    hybrid_pk_es256: &[u8],
-    hybrid_pk_mldsa65: &[u8],
+    successor_pk_mldsa87: &[u8],
 ) -> Result<bool, RotationError> {
     // 1. Identity digest check (before any signature work).
-    let expected_new_key_id = KeyId::from_fingerprint(&fingerprint_public_key(
-        AlgorithmId::HybridEs256MlDsa65,
-        &PublicKeyMaterial::Hybrid {
-            es256: hybrid_pk_es256.to_vec(),
-            mldsa65: hybrid_pk_mldsa65.to_vec(),
-        },
-    ))
-    .to_string();
-    if record.new_key_id != expected_new_key_id {
+    if record.new_key_id != successor_key_id(successor_pk_mldsa87) {
         return Err(RotationError::SuccessorSignatureInvalid);
     }
 
-    // 2. Signature check over the recomputed digest.
-    let signature = decode_hybrid_signature(&record.successor_signature)
-        .ok_or(RotationError::SuccessorSignatureInvalid)?;
+    // 2. Shape.
+    if record.successor_signature.len() != ML_DSA_87_SIGNATURE_LEN {
+        return Err(RotationError::SuccessorSignatureInvalid);
+    }
+
+    // 3. Signature check over the recomputed digest.
     let record_digest = rotation_digest(&record.signed_fields())?;
-    let ok = hybrid_verify(
-        hybrid_pk_es256,
-        hybrid_pk_mldsa65,
+    let ok = ml_dsa87_verify(
+        successor_pk_mldsa87,
         &record_digest,
-        &signature,
+        ROTATION_DIGEST_LABEL,
+        &record.successor_signature,
     )
     .map_err(|e| RotationError::Provider(e.to_string()))?;
     if ok {
@@ -359,31 +334,20 @@ mod tests {
     use crate::crypto_trust_canonical::DOMAIN_TAG;
 
     const OLD_SEED: [u8; 32] = [0x11u8; 32];
-    const HYBRID_ES_SEED: [u8; 32] = [0x42u8; 32];
-    const HYBRID_ML_SEED: [u8; 32] = [0xA5u8; 32];
-    const OTHER_ES_SEED: [u8; 32] = [0x77u8; 32];
+    const SUCCESSOR_SEED: [u8; 32] = [0xA5u8; 32];
+    const OTHER_SEED: [u8; 32] = [0x3Cu8; 32];
     const AT: u64 = 1_700_000_000;
 
     fn old_key() -> Es256SigningKey {
         Es256SigningKey::from_seed(&OLD_SEED).expect("valid p256 scalar")
     }
 
-    fn hybrid_secret() -> HybridSecret {
-        HybridSecret {
-            es256: Es256SigningKey::from_seed(&HYBRID_ES_SEED).expect("valid p256 scalar"),
-            mldsa65_seed: HYBRID_ML_SEED,
-        }
-    }
-
-    fn successor_pks(secret: &HybridSecret) -> (Vec<u8>, Vec<u8>) {
-        (
-            secret.es256.public_key_sec1(),
-            ml_dsa65_from_seed(&secret.mldsa65_seed).public,
-        )
+    fn successor_pk() -> Vec<u8> {
+        ml_dsa87_from_seed(&SUCCESSOR_SEED).public.clone()
     }
 
     fn rotated_record() -> RotationRecord {
-        rotate_es256_to_hybrid(&old_key(), &hybrid_secret(), AT).expect("admitted rotation")
+        rotate_es256_to_mldsa87(&old_key(), &SUCCESSOR_SEED, AT).expect("admitted rotation")
     }
 
     /// Parses a rendered profileName ("CLASSICAL" | "HYBRID" | "PQC") into
@@ -407,6 +371,7 @@ mod tests {
             MIGRATIONS,
             &[
                 ("CLASSICAL", "HYBRID", "upgrade"),
+                ("CLASSICAL", "PQC", "upgrade"),
                 ("HYBRID", "CLASSICAL", "downgrade"),
                 ("HYBRID", "PQC", "upgrade"),
             ]
@@ -433,27 +398,32 @@ mod tests {
                 );
             }
         }
-        // The two-step law: CLASSICAL -> PQC direct is NOT a graph row.
-        assert!(!admission_allowed(
+        // The strict CNSA 2.0 path: CLASSICAL -> PQC is admitted directly.
+        assert!(admission_allowed(
             CryptoProfile::Classical,
             CryptoProfile::Pqc
+        ));
+        // No way back down from PQC.
+        assert!(!admission_allowed(
+            CryptoProfile::Pqc,
+            CryptoProfile::Classical
         ));
     }
 
     #[test]
-    fn classical_to_pqc_direct_is_migration_refused_two_step_required() {
-        let err = admission_checked(CryptoProfile::Classical, CryptoProfile::Pqc)
-            .expect_err("CLASSICAL -> PQC is not a graph migration row");
+    fn pqc_to_classical_is_migration_refused() {
+        let err = admission_checked(CryptoProfile::Pqc, CryptoProfile::Classical)
+            .expect_err("PQC -> CLASSICAL is not a graph migration row");
         assert!(
             matches!(
                 err,
-                RotationError::MigrationRefused(CryptoProfile::Classical, CryptoProfile::Pqc)
+                RotationError::MigrationRefused(CryptoProfile::Pqc, CryptoProfile::Classical)
             ),
             "got {err:?}"
         );
         assert_eq!(
             err.to_string(),
-            "migration Classical -> Pqc is not admitted by the profile migration policy"
+            "migration Pqc -> Classical is not admitted by the profile migration policy"
         );
     }
 
@@ -501,36 +471,26 @@ mod tests {
         assert!(assert_not_downgrade(CryptoProfile::Hybrid, CryptoProfile::Classical).is_err());
         // A pair the graph does not admit at all is not the downgrade gate's
         // concern (admission_checked refuses it first on the rotation path).
-        assert!(assert_not_downgrade(CryptoProfile::Classical, CryptoProfile::Pqc).is_ok());
+        assert!(assert_not_downgrade(CryptoProfile::Pqc, CryptoProfile::Classical).is_ok());
     }
 
     #[test]
     fn rotate_then_verify_round_trip() {
         let record = rotated_record();
-        let secret = hybrid_secret();
-        let (es_pk, ml_pk) = successor_pks(&secret);
+        let pk = successor_pk();
 
         assert_eq!(record.from_profile, "CLASSICAL");
-        assert_eq!(record.to_profile, "HYBRID");
+        assert_eq!(record.to_profile, "PQC");
         assert_eq!(record.rotated_at, AT);
+        assert_eq!(record.successor_signature.len(), ML_DSA_87_SIGNATURE_LEN);
         assert_eq!(
             record.old_key_id,
             KeyId::from_fingerprint(&old_key().key_id_fingerprint()).to_string()
         );
-        assert_eq!(
-            record.new_key_id,
-            KeyId::from_fingerprint(&fingerprint_public_key(
-                AlgorithmId::HybridEs256MlDsa65,
-                &PublicKeyMaterial::Hybrid {
-                    es256: es_pk.clone(),
-                    mldsa65: ml_pk.clone()
-                },
-            ))
-            .to_string()
-        );
+        assert_eq!(record.new_key_id, successor_key_id(&pk));
 
         assert!(
-            verify_rotation(&record, &es_pk, &ml_pk).expect("verify"),
+            verify_rotation(&record, &pk).expect("verify"),
             "the honest round trip must verify before any tamper falsifier"
         );
     }
@@ -538,21 +498,9 @@ mod tests {
     #[test]
     fn wrong_successor_pk_is_successor_signature_invalid() {
         let record = rotated_record();
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
-        let wrong_es = Es256SigningKey::from_seed(&OTHER_ES_SEED)
-            .expect("valid p256 scalar")
-            .public_key_sec1();
-
-        let err = verify_rotation(&record, &wrong_es, &ml_pk)
-            .expect_err("record must refuse under a wrong ES256 pk");
-        assert!(
-            matches!(err, RotationError::SuccessorSignatureInvalid),
-            "got {err:?}"
-        );
-
-        let wrong_ml = ml_dsa65_from_seed(&[0x3Cu8; 32]).public;
-        let err = verify_rotation(&record, &es_pk, &wrong_ml)
-            .expect_err("record must refuse under a wrong ML-DSA-65 pk");
+        let wrong = ml_dsa87_from_seed(&OTHER_SEED).public.clone();
+        let err = verify_rotation(&record, &wrong)
+            .expect_err("record must refuse under a wrong ML-DSA-87 pk");
         assert!(
             matches!(err, RotationError::SuccessorSignatureInvalid),
             "got {err:?}"
@@ -562,12 +510,12 @@ mod tests {
     #[test]
     fn truncated_signature_is_successor_signature_invalid() {
         let mut record = rotated_record();
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
+        let pk = successor_pk();
         record
             .successor_signature
-            .truncate(ML_DSA_65_SIGNATURE_LEN - 1);
-        let err = verify_rotation(&record, &es_pk, &ml_pk)
-            .expect_err("bytes shorter than the fixed PQ half cannot decode");
+            .truncate(ML_DSA_87_SIGNATURE_LEN - 1);
+        let err = verify_rotation(&record, &pk)
+            .expect_err("bytes shorter than the fixed signature length cannot verify");
         assert!(
             matches!(err, RotationError::SuccessorSignatureInvalid),
             "got {err:?}"
@@ -577,9 +525,9 @@ mod tests {
     #[test]
     fn tampered_rotated_at_is_record_tampered() {
         let mut record = rotated_record();
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
+        let pk = successor_pk();
         record.rotated_at ^= 0x01;
-        let err = verify_rotation(&record, &es_pk, &ml_pk)
+        let err = verify_rotation(&record, &pk)
             .expect_err("a flipped timestamp breaks the signed digest");
         assert!(matches!(err, RotationError::RecordTampered), "got {err:?}");
     }
@@ -587,28 +535,33 @@ mod tests {
     #[test]
     fn tampered_profile_field_is_record_tampered() {
         let mut record = rotated_record();
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
-        record.to_profile = String::from("PQC");
-        let err = verify_rotation(&record, &es_pk, &ml_pk)
+        let pk = successor_pk();
+        record.to_profile = String::from("HYBRID");
+        let err = verify_rotation(&record, &pk)
             .expect_err("a flipped profile field breaks the signed digest");
         assert!(matches!(err, RotationError::RecordTampered), "got {err:?}");
     }
 
     #[test]
-    fn structurally_broken_signature_is_a_typed_provider_refusal() {
+    fn flipped_signature_byte_is_refused() {
         let mut record = rotated_record();
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
-        // Same total length (the fixed-length split still succeeds), broken
-        // DER structure in the classical half: the provider layer refuses.
-        record.successor_signature[0] ^= 0xFF;
-        let err = verify_rotation(&record, &es_pk, &ml_pk)
-            .expect_err("broken DER must be refused by the ES256 provider");
-        assert!(matches!(err, RotationError::Provider(_)), "got {err:?}");
+        let pk = successor_pk();
+        if let Some(b) = record.successor_signature.get_mut(0) {
+            *b ^= 0xFF;
+        }
+        let err = verify_rotation(&record, &pk).expect_err("a corrupted signature must refuse");
+        assert!(
+            matches!(
+                err,
+                RotationError::RecordTampered | RotationError::Provider(_)
+            ),
+            "got {err:?}"
+        );
     }
 
     #[test]
     fn rotated_at_beyond_jcs_precision_is_a_typed_serialization_refusal() {
-        let err = rotate_es256_to_hybrid(&old_key(), &hybrid_secret(), u64::MAX)
+        let err = rotate_es256_to_mldsa87(&old_key(), &SUCCESSOR_SEED, u64::MAX)
             .expect_err("2^64-1 exceeds JCS double precision (2^53)");
         assert!(
             matches!(err, RotationError::Serialization(_)),
@@ -637,23 +590,21 @@ mod tests {
         let bytes_b = serde_json::to_vec(&b).expect("serialize record b");
         assert_eq!(
             bytes_a, bytes_b,
-            "RFC 6979 ES256 + domain-bound ML-DSA rnd give identical record bytes"
+            "deterministic ML-DSA-87 signing gives identical record bytes"
         );
         let back: RotationRecord =
             serde_json::from_str(&serde_json::to_string(&a).expect("to string"))
                 .expect("deserialize record");
         assert_eq!(back, a);
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
-        assert!(verify_rotation(&back, &es_pk, &ml_pk).expect("verify round-tripped record"));
+        assert!(verify_rotation(&back, &successor_pk()).expect("verify round-tripped record"));
     }
 
     #[test]
     fn ceremony_namespace_delegates_to_the_free_functions() {
-        let record = RotationCeremony::rotate_es256_to_hybrid(&old_key(), &hybrid_secret(), AT)
+        let record = RotationCeremony::rotate_es256_to_mldsa87(&old_key(), &SUCCESSOR_SEED, AT)
             .expect("ceremony rotate");
-        let (es_pk, ml_pk) = successor_pks(&hybrid_secret());
         assert!(
-            RotationCeremony::verify_rotation(&record, &es_pk, &ml_pk).expect("ceremony verify")
+            RotationCeremony::verify_rotation(&record, &successor_pk()).expect("ceremony verify")
         );
     }
 }

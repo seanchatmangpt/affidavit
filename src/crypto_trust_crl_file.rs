@@ -8,12 +8,12 @@
 //! disk are exactly the canonical form the signature covers — no pretty-print
 //! drift between wire and file. [`CrlFile::write`] stages the bytes to a
 //! unique same-directory temporary
-//! (`.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>`) created with
+//! (`.<name>.tmp-<pid>-<sha512(time, pid, path)[..8] hex>`) created with
 //! `create_new(true)` — anything already staged at that path (a pre-placed
 //! symlink above all) is REFUSED at the open, never followed, closing the
 //! arbitrary-file-clobber class structurally — syncs, and renames them into
 //! place: a crash before the rename leaves the previous publication intact
-//! (readers never see a partial CRL). The pid + blake3(time) suffixes keep
+//! (readers never see a partial CRL). The pid + sha512(time) suffixes keep
 //! concurrent publishers from staging into one temporary and keep the
 //! staging name unpredictable in advance; a nanos-clock tie duplicating a
 //! name is a typed refusal (fail-closed), never a clobber. On a failed
@@ -45,6 +45,8 @@
 
 // Consumed query columns (crl-file.rq): publication_file, domain_tag.
 
+use affidavit_core::digest::sha512;
+
 use crate::crypto_trust_canonical::jcs;
 use crate::crypto_trust_es256::Es256SigningKey;
 use crate::crypto_trust_keys::KeyId;
@@ -59,7 +61,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The staging sibling for an atomic write of the file at `path`: same
 /// directory (same filesystem, so `rename` is atomic), name
-/// `.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>` — unique per attempt
+/// `.<name>.tmp-<pid>-<sha512(time, pid, path)[..8] hex>` — unique per attempt
 /// (concurrent publishers never stage into one temporary) and unpredictable
 /// in advance (an attacker cannot pre-plant the path the next write stages
 /// at). A nanos-clock tie duplicating a name is a typed refusal at the
@@ -73,12 +75,12 @@ fn tmp_sibling(path: &Path) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     let seed = format!("{nanos}|{}|{}", std::process::id(), path.display());
-    let digest = blake3::hash(seed.as_bytes()).to_hex();
-    path.with_file_name(format!(
-        ".{name}.tmp-{}-{}",
-        std::process::id(),
-        &digest[..16]
-    ))
+    let digest = sha512(seed.as_bytes());
+    let mut suffix = String::with_capacity(16);
+    for byte in digest.iter().take(8) {
+        suffix.push_str(&format!("{byte:02x}"));
+    }
+    path.with_file_name(format!(".{name}.tmp-{}-{suffix}", std::process::id()))
 }
 
 /// CRL publication file location (ctp:crl-file-v1 ctp:publicationFile),

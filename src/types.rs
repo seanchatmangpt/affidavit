@@ -12,115 +12,130 @@ use serde::{Deserialize, Deserializer, Serialize};
 use wasm4pm_compat::evidence::Evidence;
 use wasm4pm_compat::state::Admitted;
 
-/// A BLAKE3 digest rendered as a lowercase hex string.
+/// Lowercase hex rendering of a byte slice (no external hex crate).
+pub(crate) fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len().saturating_mul(2));
+    for b in bytes {
+        out.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
+        out.push(char::from_digit(u32::from(b & 0x0f), 16).unwrap_or('0'));
+    }
+    out
+}
+
+/// Required hex length of a digest commitment (SHA-512 = 64 bytes = 128 hex chars).
+pub const DIGEST_HEX_LEN: usize = 128;
+
+/// A SHA-512 digest rendered as a lowercase hex string (128 chars).
+///
+/// The digest is SHA-512 (64 bytes) via `affidavit_core::digest`.
 ///
 /// Stored as hex so receipts serialize to canonical, human-diffable JSON.
 ///
 /// # Examples
 ///
 /// ```rust
-/// use affidavit::Blake3Hash;
-/// let hash = Blake3Hash::from_bytes(b"hello world");
-/// assert_eq!(hash.as_hex().len(), 64);
+/// use affidavit::Sha512Hash;
+/// let hash = Sha512Hash::from_bytes(b"hello world");
+/// assert_eq!(hash.as_hex().len(), 128);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-pub struct Blake3Hash(pub String);
+pub struct Sha512Hash(pub String);
 
-/// Typed refusal classes for a non-canonical BLAKE3 hex commitment.
+/// Typed refusal classes for a non-canonical SHA-512 hex commitment.
 ///
 /// Named so courts and callers can match on the refusal class by kind, not by
 /// parsing an error string.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Blake3HashError {
+pub enum Sha512HashError {
     /// Contains characters outside [0-9a-f].
     NotHex,
-    /// Hex length != 64 (a BLAKE3 digest is 32 bytes = 64 lowercase hex chars).
+    /// Hex length != 128 (a SHA-512 digest is 64 bytes = 128 lowercase hex chars).
     WrongLength(usize),
     /// Contains uppercase hex digits — uppercase is refused as non-canonical.
     UppercaseNonCanonical,
 }
 
-impl std::fmt::Display for Blake3HashError {
+impl std::fmt::Display for Sha512HashError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Blake3HashError::NotHex => f.write_str("blake3 hex refused: not valid lowercase hex"),
-            Blake3HashError::WrongLength(n) => {
-                write!(f, "blake3 hex refused: wrong length {n} (expected 64)")
+            Sha512HashError::NotHex => f.write_str("digest hex refused: not valid lowercase hex"),
+            Sha512HashError::WrongLength(n) => {
+                write!(f, "digest hex refused: wrong length {n} (expected 128)")
             }
-            Blake3HashError::UppercaseNonCanonical => {
-                f.write_str("blake3 hex refused: uppercase is non-canonical")
+            Sha512HashError::UppercaseNonCanonical => {
+                f.write_str("digest hex refused: uppercase is non-canonical")
             }
         }
     }
 }
 
-impl std::error::Error for Blake3HashError {}
+impl std::error::Error for Sha512HashError {}
 
-impl Blake3Hash {
-    /// Validate a hex string as a canonical BLAKE3 digest (64 lowercase hex chars).
+impl Sha512Hash {
+    /// Validate a hex string as a canonical SHA-512 digest (128 lowercase hex chars).
     ///
     /// Refusal classes, in check order: wrong length, non-hex characters,
     /// uppercase (refused as non-canonical by name).
     ///
     /// # Errors
     ///
-    /// Returns [`Blake3HashError`] naming the exact refusal class.
+    /// Returns [`Sha512HashError`] naming the exact refusal class.
     ///
     /// # Examples
     ///
     /// ```rust
-    /// use affidavit::Blake3Hash;
-    /// let hash = Blake3Hash::try_from_hex(
-    ///     "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592",
+    /// use affidavit::Sha512Hash;
+    /// let hash = Sha512Hash::try_from_hex(
+    ///     "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e",
     /// )
     /// .expect("valid digest");
     /// ```
-    pub fn try_from_hex(hex: &str) -> Result<Self, Blake3HashError> {
+    pub fn try_from_hex(hex: &str) -> Result<Self, Sha512HashError> {
         Self::validate(hex)?;
-        Ok(Blake3Hash(hex.to_string()))
+        Ok(Sha512Hash(hex.to_string()))
     }
 
     /// Shared validation used by both the constructor and Deserialize refuser.
-    fn validate(hex: &str) -> Result<(), Blake3HashError> {
-        if hex.len() != 64 {
-            return Err(Blake3HashError::WrongLength(hex.len()));
+    fn validate(hex: &str) -> Result<(), Sha512HashError> {
+        if hex.len() != DIGEST_HEX_LEN {
+            return Err(Sha512HashError::WrongLength(hex.len()));
         }
         if !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(Blake3HashError::NotHex);
+            return Err(Sha512HashError::NotHex);
         }
         if hex.bytes().any(|b| b.is_ascii_uppercase()) {
-            return Err(Blake3HashError::UppercaseNonCanonical);
+            return Err(Sha512HashError::UppercaseNonCanonical);
         }
         Ok(())
     }
 
-    /// Construct a hash from raw bytes by computing their BLAKE3 digest.
+    /// Construct a hash from raw bytes by computing their SHA-512 digest.
     ///
     /// # Examples
     ///
     /// ```rust
-    /// use affidavit::Blake3Hash;
-    /// let hash = Blake3Hash::from_bytes(b"data");
+    /// use affidavit::Sha512Hash;
+    /// let hash = Sha512Hash::from_bytes(b"data");
     /// ```
     pub fn from_bytes(bytes: &[u8]) -> Self {
-        Blake3Hash(blake3::hash(bytes).to_hex().to_string())
+        Sha512Hash(hex_lower(&affidavit_core::digest::sha512(bytes)))
     }
 
     /// Construct a hash from an already-computed lowercase hex string.
     ///
     /// Internal convenience for code paths that already hold a lowercase digest
-    /// (e.g. `blake3::Hash::to_hex` output or a validated round-trip). New code
-    /// with externally-sourced hex must use [`Blake3Hash::try_from_hex`], which
+    /// (e.g. a validated round-trip). New code
+    /// with externally-sourced hex must use [`Sha512Hash::try_from_hex`], which
     /// refuses malformed input; deserialization uses that validation directly.
     ///
     /// # Examples
     ///
     /// ```rust
-    /// use affidavit::Blake3Hash;
-    /// let hash = Blake3Hash::from_hex("d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592");
+    /// use affidavit::Sha512Hash;
+    /// let hash = Sha512Hash::from_hex("cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
     /// ```
     pub fn from_hex(hex: impl Into<String>) -> Self {
-        Blake3Hash(hex.into())
+        Sha512Hash(hex.into())
     }
 
     /// Borrow the hex representation of this hash.
@@ -128,8 +143,8 @@ impl Blake3Hash {
     /// # Examples
     ///
     /// ```rust
-    /// use affidavit::Blake3Hash;
-    /// let hash = Blake3Hash::from_bytes(b"data");
+    /// use affidavit::Sha512Hash;
+    /// let hash = Sha512Hash::from_bytes(b"data");
     /// let hex = hash.as_hex();
     /// ```
     pub fn as_hex(&self) -> &str {
@@ -137,27 +152,27 @@ impl Blake3Hash {
     }
 }
 
-/// Deserialization refuser (register row 48): a `Blake3Hash` decoded from any
-/// wire form must be 64 lowercase hex characters. Refusals are typed by class
-/// via [`Blake3HashError`] and named in the serde error, so a malformed
+/// Deserialization refuser (register row 48): a `Sha512Hash` decoded from any
+/// wire form must be 128 lowercase hex characters. Refusals are typed by class
+/// via [`Sha512HashError`] and named in the serde error, so a malformed
 /// commitment dies at decode time instead of surviving to a late verifier stage.
-impl<'de> Deserialize<'de> for Blake3Hash {
+impl<'de> Deserialize<'de> for Sha512Hash {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         use serde::de::Error;
         let hex = String::deserialize(deserializer)?;
-        Self::validate(&hex).map(|_| Blake3Hash(hex)).map_err(|e| {
+        Self::validate(&hex).map(|_| Sha512Hash(hex)).map_err(|e| {
             D::Error::custom(match e {
-                Blake3HashError::NotHex => {
-                    "blake3 commitment refused at decode: not valid lowercase hex".to_string()
+                Sha512HashError::NotHex => {
+                    "digest commitment refused at decode: not valid lowercase hex".to_string()
                 }
-                Blake3HashError::WrongLength(n) => {
-                    format!("blake3 commitment refused at decode: wrong length {n} (expected 64)")
+                Sha512HashError::WrongLength(n) => {
+                    format!("digest commitment refused at decode: wrong length {n} (expected 128)")
                 }
-                Blake3HashError::UppercaseNonCanonical => {
-                    "blake3 commitment refused at decode: uppercase hex is non-canonical"
+                Sha512HashError::UppercaseNonCanonical => {
+                    "digest commitment refused at decode: uppercase hex is non-canonical"
                         .to_string()
                 }
             })
@@ -165,16 +180,16 @@ impl<'de> Deserialize<'de> for Blake3Hash {
     }
 }
 
-impl std::fmt::Display for Blake3Hash {
+impl std::fmt::Display for Sha512Hash {
     /// Render the hash as its lowercase hex string.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
 }
 
-/// Witness marker for Affidavit receipts: structurally lawful (OCEL) + chain-sealed (BLAKE3).
+/// Witness marker for Affidavit receipts: structurally lawful (OCEL) + chain-sealed (SHA-512).
 /// Per ARDPR ADR-4: `Evidence<_, Admitted, AffidavitReceiptChain>` means the receipt passed
-/// both wasm4pm-compat's OCEL admission and Affidavit's BLAKE3 chain-seal atomically (Layer 2 seam).
+/// both wasm4pm-compat's OCEL admission and Affidavit's SHA-512 chain-seal atomically (Layer 2 seam).
 ///
 /// This is a zero-sized witness type used at the type level; it carries no runtime value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -191,7 +206,7 @@ impl Receipt {
     pub(crate) fn sealed(
         format_version: String,
         events: Vec<OperationEvent>,
-        chain_hash: Blake3Hash,
+        chain_hash: Sha512Hash,
     ) -> Self {
         Receipt {
             format_version,
@@ -216,7 +231,7 @@ impl<'de> Deserialize<'de> for Receipt {
         struct RawReceipt {
             format_version: String,
             events: Vec<OperationEvent>,
-            chain_hash: Blake3Hash,
+            chain_hash: Sha512Hash,
         }
 
         let raw = RawReceipt::deserialize(deserializer)?;
@@ -271,13 +286,13 @@ pub struct ObjectRef {
 /// # Examples
 ///
 /// ```rust
-/// use affidavit::{OperationEvent, Blake3Hash};
+/// use affidavit::{OperationEvent, Sha512Hash};
 /// let event = OperationEvent {
 ///     id: "evt-0".to_string(),
 ///     seq: 0,
 ///     event_type: "compile".to_string(),
 ///     objects: vec![],
-///     payload_commitment: Blake3Hash::from_bytes(b"some payload"),
+///     payload_commitment: Sha512Hash::from_bytes(b"some payload"),
 /// };
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,8 +305,8 @@ pub struct OperationEvent {
     pub event_type: String,
     /// Qualified object references this event relates to.
     pub objects: Vec<ObjectRef>,
-    /// BLAKE3 commitment to the event's payload bytes.
-    pub payload_commitment: Blake3Hash,
+    /// SHA-512 commitment to the event's payload bytes.
+    pub payload_commitment: Sha512Hash,
 }
 
 /// An immutable, content-addressed chain of operation-events.
@@ -317,8 +332,8 @@ pub struct Receipt {
     pub format_version: String,
     /// Ordered, append-only operation-events.
     pub events: Vec<OperationEvent>,
-    /// Rolling BLAKE3 hash computed over the events in order.
-    pub chain_hash: Blake3Hash,
+    /// Rolling SHA-512 hash computed over the events in order.
+    pub chain_hash: Sha512Hash,
     /// Private seal field — struct-literal construction is unconstructable (E0451).
     #[serde(skip)]
     _seal: (),
@@ -454,7 +469,7 @@ pub struct EmitOutput {
 pub struct AssembleOutput {
     /// Path to the finalized receipt file.
     pub receipt_path: String,
-    /// Content-addressed BLAKE3 hash of the entire receipt.
+    /// Content-addressed SHA-512 hash of the entire receipt.
     pub content_address: String,
     /// Number of events included in the receipt.
     pub event_count: usize,
@@ -711,35 +726,35 @@ mod tests {
 
     // ---- Register row 48 court: differential decode corpus -----------------
 
-    const GOOD_HEX: &str = "d7a8fbb307d7809469ca9abcb0082e4f8d5651e46d3cdb762d02d0bf37c9e592";
+    const GOOD_HEX: &str = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e";
 
-    fn decode_blake3(json: &str) -> Result<Blake3Hash, serde_json::Error> {
-        serde_json::from_str::<Blake3Hash>(json)
+    fn decode_sha512(json: &str) -> Result<Sha512Hash, serde_json::Error> {
+        serde_json::from_str::<Sha512Hash>(json)
     }
 
     #[test]
     fn row48_valid_lowercase_hex_is_admitted() {
-        let got = decode_blake3(&format!("\"{GOOD_HEX}\"")).expect("valid digest must decode");
-        assert!(got.as_hex().len() == 64);
+        let got = decode_sha512(&format!("\"{GOOD_HEX}\"")).expect("valid digest must decode");
+        assert!(got.as_hex().len() == 128);
         assert_eq!(got.as_hex(), GOOD_HEX);
     }
 
     #[test]
     fn row48_corpus_every_malformed_row_refused_typed_at_deserialize() {
-        // 63-hex -> WrongLength(63), typed, at deserialize
-        let err = decode_blake3(&format!("\"{}\"", &GOOD_HEX[..63]))
+        // 127-hex -> WrongLength(127), typed, at deserialize
+        let err = decode_sha512(&format!("\"{}\"", &GOOD_HEX[..127]))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("wrong length 63"), "63-hex row: {err}");
+        assert!(err.contains("wrong length 127"), "127-hex row: {err}");
 
-        // 65-hex -> WrongLength(65), typed, at deserialize
-        let err = decode_blake3(&format!("\"{GOOD_HEX}0\""))
+        // 129-hex -> WrongLength(129), typed, at deserialize
+        let err = decode_sha512(&format!("\"{GOOD_HEX}0\""))
             .unwrap_err()
             .to_string();
-        assert!(err.contains("wrong length 65"), "65-hex row: {err}");
+        assert!(err.contains("wrong length 129"), "129-hex row: {err}");
 
         // non-hex -> NotHex, typed, at deserialize
-        let err = decode_blake3(&format!("\"{}g\"", &GOOD_HEX[..63]))
+        let err = decode_sha512(&format!("\"{}g\"", &GOOD_HEX[..127]))
             .unwrap_err()
             .to_string();
         assert!(
@@ -748,7 +763,7 @@ mod tests {
         );
 
         // uppercase -> refused as non-canonical, named, at deserialize
-        let err = decode_blake3(format!("\"{}\"", GOOD_HEX.to_uppercase()).as_str())
+        let err = decode_sha512(format!("\"{}\"", GOOD_HEX.to_uppercase()).as_str())
             .unwrap_err()
             .to_string();
         assert!(
@@ -758,16 +773,16 @@ mod tests {
 
         // Constructor parity: same typed refusals off the wire.
         assert_eq!(
-            Blake3Hash::try_from_hex(&GOOD_HEX[..63]),
-            Err(Blake3HashError::WrongLength(63))
+            Sha512Hash::try_from_hex(&GOOD_HEX[..127]),
+            Err(Sha512HashError::WrongLength(127))
         );
         assert_eq!(
-            Blake3Hash::try_from_hex("zz"),
-            Err(Blake3HashError::WrongLength(2)) // length gate fires first for "zz"
+            Sha512Hash::try_from_hex("zz"),
+            Err(Sha512HashError::WrongLength(2)) // length gate fires first for "zz"
         );
         assert_eq!(
-            Blake3Hash::try_from_hex(&GOOD_HEX.to_uppercase()),
-            Err(Blake3HashError::UppercaseNonCanonical)
+            Sha512Hash::try_from_hex(&GOOD_HEX.to_uppercase()),
+            Err(Sha512HashError::UppercaseNonCanonical)
         );
     }
 
@@ -777,8 +792,8 @@ mod tests {
         // uppercase cell would deserialize successfully (flip). Pin the flip
         // condition so reversion is detected by THIS test, not just review.
         let upper = GOOD_HEX.to_uppercase();
-        let plain_derive_would_admit: Result<Blake3Hash, _> =
-            serde_json::from_str::<Blake3Hash>(&format!("\"{upper}\""));
+        let plain_derive_would_admit: Result<Sha512Hash, _> =
+            serde_json::from_str::<Sha512Hash>(&format!("\"{upper}\""));
         assert!(
             plain_derive_would_admit.is_err(),
             "falsifier: plain-String derive admits uppercase; custom Deserialize must refuse it"
@@ -806,23 +821,29 @@ mod tests {
         // Tamper: swap one hex digit of the chain hash (still valid-lowercase,
         // so it passes the new decode gate and must be caught by chain
         // re-verification instead).
-        let tampered_json = honest_json.replacen(
-            &honest.chain_hash.as_hex()[..1],
-            if honest.chain_hash.as_hex().starts_with('0') {
-                "1"
-            } else {
-                "0"
-            },
-            1,
-        );
-        let result: Result<Receipt, _> = serde_json::from_str(&tampered_json);
+        // The replacement is anchored on the full serialized chain_hash value
+        // so an unrelated first-digit occurrence elsewhere in the JSON cannot
+        // be the one flipped.
+        let honest_hex = honest.chain_hash.as_hex().to_string();
+        let flipped_first = if honest_hex.starts_with('0') {
+            '1'
+        } else {
+            '0'
+        };
+        let tampered_hex = format!("{flipped_first}{}", honest_hex.get(1..).unwrap_or(""));
+        let needle = format!("\"chain_hash\":\"{honest_hex}\"");
+        let replacement = format!("\"chain_hash\":\"{tampered_hex}\"");
         assert!(
-            result
-                .as_ref()
-                .unwrap_err()
-                .to_string()
-                .contains("chain hash mismatch"),
-            "tampered chain hash must still propagate to chain mismatch"
+            honest_json.contains(&needle),
+            "serialized receipt must carry the chain_hash field verbatim"
+        );
+        let tampered_json = honest_json.replacen(&needle, &replacement, 1);
+        assert_ne!(tampered_json, honest_json);
+        let result: Result<Receipt, _> = serde_json::from_str(&tampered_json);
+        let err = result.err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(
+            err.contains("chain hash mismatch"),
+            "tampered chain hash must still propagate to chain mismatch, got: {err}"
         );
     }
 

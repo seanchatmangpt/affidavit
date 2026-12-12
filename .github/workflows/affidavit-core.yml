@@ -1,14 +1,12 @@
-# affidavit-core.yml — the real Rust gate.
+# affidavit-core.yml — the core verifier gate.
 #
-# Unlike the root crate (see rust.yml, which cannot build because of a broken
-# upstream dep), affidavit-core/ is a standalone, zero-dependency, no_std,
-# forbid(unsafe) crate that DOES build and test cleanly. It is the repo's
-# strongest honest-green signal: every step below genuinely compiles and tests
-# the committed code, so all of them BLOCK (no continue-on-error).
+# affidavit-core/ is a no_std, forbid(unsafe), SHA-512-only crate whose algorithms
+# all arrive as external dependencies (ml-dsa, ml-kem, sha2, aes-gcm, p256). It is a
+# member of the root workspace (shared Cargo.lock, workspace lints and target dir) and
+# has no cargo features. Every step below compiles and tests the committed code and
+# BLOCKS (no continue-on-error).
 #
-# This mirrors the validate loop in affidavit-core/AGENTS.md. The crate is not a
-# member of the root workspace, so it gets its own job here rather than riding
-# the root crate's (non-building) checks.
+# This mirrors the validate loop in affidavit-core/AGENTS.md.
 name: affidavit-core
 
 on:
@@ -16,11 +14,15 @@ on:
     branches: [main]
     paths:
       - "affidavit-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/affidavit-core.yml"
   pull_request:
     paths:
       - "affidavit-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/affidavit-core.yml"
 
@@ -53,20 +55,20 @@ jobs:
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
-          workspaces: affidavit-core
+          # Workspace member: the target dir is the root `target/`.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: cargo test (unit + doctests, incl. compile_fail seal proof)
-        run: cargo test
+        run: cargo test --locked
 
       - name: cargo clippy (default features)
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: cargo clippy (no-default-features, the no-alloc verify path)
-        run: cargo clippy --no-default-features -- -D warnings
+        run: cargo clippy --locked --no-default-features -- -D warnings
 
       - name: cargo build (no-default-features, proves verify needs no allocator)
-        run: cargo build --no-default-features
+        run: cargo build --locked --no-default-features
 
       - name: cargo fmt --check
         run: cargo fmt -- --check

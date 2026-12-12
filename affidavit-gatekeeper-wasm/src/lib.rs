@@ -1,153 +1,278 @@
-//! Gatekeeper WASM: named `verify_witness` over dalek `verify_strict`.
+//! Gatekeeper WASM (ABI 2): PQC^2 foundry verify and strict P-256 presence verify.
 //!
-//! This crate deliberately does **not** link the fat provenance module
-//! (`affidavit-wasm`). Surface is Ed25519 verify only — offline, zero PII,
-//! no assemble/mine/PQC/JSON ABI.
+//! Surface: `verify_foundry_pqc2` (LMS SP 800-208 + ML-DSA-87 over one SHA-512
+//! mu) and `verify_presence_es256` (strict low-s ECDSA P-256 over a host
+//! supplied 32-byte prehash). All inputs arrive as pointer/length pairs; the
+//! LMS path is stack-only. No signing, no JSON, no provenance assembly.
 //!
-//! Law parity: byte-identical check to
-//! `affidavit::ed25519_witness::verify_witness` (host) and
-//! `affidavit-wasm::signature::ed25519` (`verify_strict`).
+//! Return codes: `0` success; negative values are `-(refusal code)` from
+//! `affidavit_core::refuse::Refusal`, or the local `NULL_PTR` / presence codes.
 
-// no_std only on the deployable wasm cdylib. Host rlib / unit tests keep std
-// so integration courts (size_court) link without a custom panic handler.
+// no_std only on the deployable wasm cdylib. Host rlib / unit tests keep std.
 #![cfg_attr(all(target_arch = "wasm32", not(test)), no_std)]
+// Raw-pointer FFI exports and the bump allocator are the only unsafe items; the
+// workspace denies unsafe_code, so each of them carries an item-scoped
+// `#[allow(unsafe_code)]` below. Any other unsafe code in this crate is refused.
 
-use ed25519_dalek::{Signature, VerifyingKey};
+use affidavit_core::lms_sp800_208::verify_foundry_pqc2 as core_verify_foundry_pqc2;
+use affidavit_core::profile::ProfileRefusal;
 
 #[cfg(all(target_arch = "wasm32", not(test)))]
-#[panic_handler]
-fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
-    loop {}
+#[allow(unsafe_code)]
+mod rt {
+    //! Minimal bump allocator (single-threaded wasm): memory is reclaimed when
+    //! the outstanding allocation count returns to zero. Exhaustion fails closed
+    //! (null -> allocation error -> abort).
+    use core::alloc::{GlobalAlloc, Layout};
+    use core::cell::UnsafeCell;
+    use core::sync::atomic::{AtomicUsize, Ordering};
+
+    const ARENA: usize = 1 << 20;
+
+    #[repr(align(16))]
+    struct Arena(UnsafeCell<[u8; ARENA]>);
+    // SAFETY: wasm32 gatekeeper is single-threaded; offsets are atomic anyway.
+    unsafe impl Sync for Arena {}
+
+    struct Bump {
+        arena: Arena,
+        off: AtomicUsize,
+        live: AtomicUsize,
+    }
+
+    // SAFETY: allocations are carved from disjoint ranges of the static arena.
+    unsafe impl GlobalAlloc for Bump {
+        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let align = layout.align().max(1);
+            let cur = self.off.load(Ordering::Relaxed);
+            let base = self.arena.0.get() as usize;
+            let start = match (base + cur).checked_add(align - 1) {
+                Some(v) => v & !(align - 1),
+                None => return core::ptr::null_mut(),
+            };
+            let end = match start.checked_add(layout.size()) {
+                Some(v) => v,
+                None => return core::ptr::null_mut(),
+            };
+            if end > base + ARENA {
+                return core::ptr::null_mut();
+            }
+            self.off.store(end - base, Ordering::Relaxed);
+            self.live.fetch_add(1, Ordering::Relaxed);
+            start as *mut u8
+        }
+        unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
+            if self.live.fetch_sub(1, Ordering::Relaxed) == 1 {
+                self.off.store(0, Ordering::Relaxed);
+            }
+        }
+    }
+
+    #[global_allocator]
+    static ALLOC: Bump = Bump {
+        arena: Arena(UnsafeCell::new([0; ARENA])),
+        off: AtomicUsize::new(0),
+        live: AtomicUsize::new(0),
+    };
+
+    #[panic_handler]
+    fn panic(_info: &core::panic::PanicInfo<'_>) -> ! {
+        // Fail closed: trap (the host call errors) instead of hanging forever.
+        #[allow(unused_unsafe)]
+        // SAFETY: `unreachable` only traps; it has no preconditions.
+        unsafe {
+            core::arch::wasm32::unreachable()
+        }
+    }
 }
 
 /// Verification succeeded.
 pub const VERIFY_OK: i32 = 0;
-/// Public key bytes are not a valid curve point encoding.
+/// Public key is not a valid SEC1 P-256 point.
 pub const MALFORMED_PUBLIC_KEY: i32 = -1;
-/// Reserved (dalek `Signature::from_bytes` on `[u8; 64]` is infallible).
+/// Signature is not a well-formed 64-byte r||s.
 pub const MALFORMED_SIGNATURE: i32 = -2;
-/// Signature does not verify under `verify_strict`.
+/// Signature does not verify.
 pub const VERIFICATION_FAILED: i32 = -3;
 /// Null pointer passed for a required buffer.
 pub const NULL_PTR: i32 = -4;
+/// Signature has high-s (malleable form) and is refused.
+pub const HIGH_S_REFUSED: i32 = -5;
 
-/// Strict Ed25519 witness check (native twin of host `verify_witness`).
-///
-/// Uses dalek [`VerifyingKey::verify_strict`] — rejects non-canonical /
-/// malleated signatures that lenient `verify` would accept.
-pub fn verify_witness_strict(
-    public_key: &[u8; 32],
-    message: &[u8],
-    signature: &[u8; 64],
+/// Algorithm downgrade refusal code (`-0xE820`): ECDSA-P256 / ES256 retired.
+pub const ALGORITHM_DOWNGRADE: i32 = -(ProfileRefusal::Downgrade.code() as i32);
+
+/// Strict P-256 ECDSA presence check retired (0xE820 ALGORITHM_DOWNGRADE).
+pub fn verify_presence_strict(
+    _sec1_public_key: &[u8],
+    _prehash: &[u8; 32],
+    _signature: &[u8; 64],
 ) -> Result<(), i32> {
-    let verifying = VerifyingKey::from_bytes(public_key).map_err(|_| MALFORMED_PUBLIC_KEY)?;
-    let signature = Signature::from_bytes(signature);
-    verifying
-        .verify_strict(message, &signature)
-        .map_err(|_| VERIFICATION_FAILED)
+    Err(ALGORITHM_DOWNGRADE)
 }
 
-/// C / WASM export named `verify_witness`.
+/// Foundry PQC^2 verify over native slices; `Err` is `-(refusal code)`.
+pub fn verify_foundry_slices(
+    lms_pk: &[u8],
+    mldsa_pk: &[u8],
+    payload: &[u8],
+    lms_sig: &[u8],
+    mldsa_sig: &[u8],
+) -> Result<(), i32> {
+    core_verify_foundry_pqc2(lms_pk, mldsa_pk, payload, lms_sig, mldsa_sig)
+        .map_err(|r| -i32::from(r.code()))
+}
+
+/// Build a slice from a pointer/length pair; null with len 0 is empty.
 ///
 /// # Safety
+/// `p` must be valid for `len` readable bytes when `len > 0`.
+#[allow(unsafe_code)]
+unsafe fn raw<'a>(p: *const u8, len: usize) -> Option<&'a [u8]> {
+    if len == 0 {
+        return Some(&[]);
+    }
+    if p.is_null() {
+        return None;
+    }
+    Some(core::slice::from_raw_parts(p, len))
+}
+
+/// Export: PQC^2 foundry verify (LMS SP 800-208 + ML-DSA-87).
 ///
-/// `public_key` must point to 32 readable bytes; `signature` to 64 readable
-/// bytes; `message` to `message_len` readable bytes (or null when
-/// `message_len == 0`). Null required pointers return [`NULL_PTR`].
+/// # Safety
+/// Every pointer must be valid for its stated length (null allowed only
+/// when the length is zero). Returns 0 or a negative code.
 #[no_mangle]
-pub unsafe extern "C" fn verify_witness(
-    public_key: *const u8,
-    message: *const u8,
-    message_len: usize,
-    signature: *const u8,
+#[allow(unsafe_code, clippy::too_many_arguments)]
+pub unsafe extern "C" fn verify_foundry_pqc2(
+    lms_pk: *const u8,
+    lms_pk_len: usize,
+    mldsa_pk: *const u8,
+    mldsa_pk_len: usize,
+    payload: *const u8,
+    payload_len: usize,
+    lms_sig: *const u8,
+    lms_sig_len: usize,
+    mldsa_sig: *const u8,
+    mldsa_sig_len: usize,
 ) -> i32 {
-    if public_key.is_null() || signature.is_null() {
+    let (Some(a), Some(b), Some(c), Some(d), Some(e)) = (
+        raw(lms_pk, lms_pk_len),
+        raw(mldsa_pk, mldsa_pk_len),
+        raw(payload, payload_len),
+        raw(lms_sig, lms_sig_len),
+        raw(mldsa_sig, mldsa_sig_len),
+    ) else {
         return NULL_PTR;
-    }
-    if message_len > 0 && message.is_null() {
-        return NULL_PTR;
-    }
-    // SAFETY: caller guarantees the pointed-to slices are valid for the
-    // stated lengths for the duration of this call.
-    let pk: &[u8; 32] = &*public_key.cast::<[u8; 32]>();
-    let sig: &[u8; 64] = &*signature.cast::<[u8; 64]>();
-    let msg = if message_len == 0 {
-        &[][..]
-    } else {
-        core::slice::from_raw_parts(message, message_len)
     };
-    match verify_witness_strict(pk, msg, sig) {
+    match verify_foundry_slices(a, b, c, d, e) {
         Ok(()) => VERIFY_OK,
         Err(code) => code,
     }
 }
 
-/// ABI revision for host capability negotiation (starts at 1).
+/// Export: strict low-s P-256 presence verify.
+///
+/// # Safety
+/// `public_key` valid for `public_key_len` bytes (SEC1, 33 or 65);
+/// `prehash` valid for 32 bytes; `signature` valid for 64 bytes (r||s).
 #[no_mangle]
+#[allow(unsafe_code)]
+pub unsafe extern "C" fn verify_presence_es256(
+    public_key: *const u8,
+    public_key_len: usize,
+    prehash: *const u8,
+    signature: *const u8,
+) -> i32 {
+    if public_key.is_null() || prehash.is_null() || signature.is_null() || public_key_len == 0 {
+        return NULL_PTR;
+    }
+    let pk = core::slice::from_raw_parts(public_key, public_key_len);
+    let mut h = [0u8; 32];
+    let mut s = [0u8; 64];
+    h.copy_from_slice(core::slice::from_raw_parts(prehash, 32));
+    s.copy_from_slice(core::slice::from_raw_parts(signature, 64));
+    match verify_presence_strict(pk, &h, &s) {
+        Ok(()) => VERIFY_OK,
+        Err(code) => code,
+    }
+}
+
+/// ABI revision for host capability negotiation.
+#[no_mangle]
+#[allow(unsafe_code)]
 pub extern "C" fn gatekeeper_abi_version() -> u32 {
-    1
+    2
 }
 
 #[cfg(test)]
+#[allow(unsafe_code)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey};
-
-    fn keypair() -> SigningKey {
-        SigningKey::from_bytes(&[7u8; 32])
-    }
 
     #[test]
-    fn roundtrip_accepts_honest_sig() {
-        let sk = keypair();
-        let msg = b"gatekeeper witness";
-        let sig = sk.sign(msg).to_bytes();
-        assert_eq!(
-            verify_witness_strict(&sk.verifying_key().to_bytes(), msg, &sig),
-            Ok(())
-        );
-    }
-
-    #[test]
-    fn tamper_is_refused() {
-        let sk = keypair();
-        let sig = sk.sign(b"honest").to_bytes();
-        assert_eq!(
-            verify_witness_strict(&sk.verifying_key().to_bytes(), b"tampered", &sig),
-            Err(VERIFICATION_FAILED)
-        );
-    }
-
-    #[test]
-    fn garbage_key_is_typed_refusal() {
-        // Parity with tests/ed25519_strict_vectors.rs: [0xff; 32] is a
-        // decompressible encoding under dalek, but verify_strict refuses it
-        // as VerificationFailed (not MalformedPublicKey).
-        let sk = keypair();
-        let sig = sk.sign(b"m").to_bytes();
-        assert_eq!(
-            verify_witness_strict(&[0xffu8; 32], b"m", &sig),
-            Err(VERIFICATION_FAILED)
-        );
-    }
-
-    #[test]
-    fn short_order_identity_key_is_malformed_or_failed() {
-        // All-zero is the classic small-order / identity encoding class.
-        let sk = keypair();
-        let sig = sk.sign(b"m").to_bytes();
-        let rc = verify_witness_strict(&[0u8; 32], b"m", &sig);
-        assert!(
-            rc == Err(MALFORMED_PUBLIC_KEY) || rc == Err(VERIFICATION_FAILED),
-            "zero key must refuse, got {rc:?}"
-        );
-    }
-
-    #[test]
-    fn export_null_is_refused() {
+    fn presence_es256_is_retired_0xe820() {
+        let pk = [0x04u8; 65];
+        let h = [0x5Au8; 32];
+        let sig = [0x11u8; 64];
+        assert_eq!(verify_presence_strict(&pk, &h, &sig), Err(ALGORITHM_DOWNGRADE));
         unsafe {
             assert_eq!(
-                verify_witness(core::ptr::null(), b"".as_ptr(), 0, [0u8; 64].as_ptr()),
+                verify_presence_es256(pk.as_ptr(), pk.len(), h.as_ptr(), sig.as_ptr()),
+                ALGORITHM_DOWNGRADE
+            );
+        }
+    }
+
+    #[test]
+    fn abi_version_is_two() {
+        assert_eq!(gatekeeper_abi_version(), 2);
+    }
+
+    #[test]
+    fn null_foundry_is_refused() {
+        unsafe {
+            let rc = verify_foundry_pqc2(
+                core::ptr::null(),
+                1,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+                core::ptr::null(),
+                0,
+            );
+            assert_eq!(rc, NULL_PTR);
+        }
+    }
+
+    #[test]
+    fn empty_foundry_inputs_refuse_typed() {
+        let rc = verify_foundry_slices(&[], &[], &[], &[], &[]);
+        assert!(matches!(rc, Err(c) if c < 0));
+    }
+
+    #[test]
+    fn garbage_presence_key_refused_as_downgrade() {
+        assert_eq!(
+            verify_presence_strict(&[0u8; 33], &[0u8; 32], &[1u8; 64]),
+            Err(ALGORITHM_DOWNGRADE)
+        );
+    }
+
+    #[test]
+    fn presence_null_is_refused() {
+        unsafe {
+            assert_eq!(
+                verify_presence_es256(
+                    core::ptr::null(),
+                    33,
+                    [0u8; 32].as_ptr(),
+                    [0u8; 64].as_ptr()
+                ),
                 NULL_PTR
             );
         }

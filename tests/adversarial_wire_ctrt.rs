@@ -1,335 +1,254 @@
-//! Adversarial Wire CTRT (352-byte Court Receipt Token) tests.
+//! Adversarial wire CTRT tests.
 //!
-//! Attacks and verifies:
-//! 1. All 352 byte offsets mutated with boundary values (0x00, 0xFF, non-UTF8 in text/payload segments).
-//! 2. Endianness assumptions across LE/BE boundaries for `execution_ticks` and `elapsed_cycles`.
-//! 3. Rejection of truncated buffers (0..351), oversized buffers (353+), and trailing garbage bytes.
-//! 4. Fail-closed rejection of invalid `verdict_status` values (0x02..0xFF) without panic.
-//!    (Note: VerdictStatus has enum values: 0 = Refused, 1 = Accepted, 2 = Pending, 3 = Inconclusive.
-//!    Values 0x04..0xFF are invalid, and any unsupported variant triggers WireCtrtError::InvalidVerdictStatus).
-//! 5. Structural alignment / RM1 offset laws with `dossier_wire::ChainRecord` from `chicago_tdd_tools`.
-//
-// These tests deliberately exercise the raw `WireCtrt::deserialize` (framing /
-// truncation / endianness attacks) alongside `deserialize_verified`; the file-level
-// allow keeps the raw-framing half of the corpus compilable.
-#![allow(deprecated)]
+//! The 352-byte CTRT v1 token is retired (E50E `LegacyV1Retired`); the live wire is the
+//! 384-byte GMAC-sealed `affidavit_core::ctrt_v2::CtrtV2`. Attacks:
+//! 1. Every v1 header (either byte order, any body, any length) is refused E50E.
+//! 2. Truncated (E502) and oversized (E516) v2 buffers are refused without panic.
+//! 3. Invalid verdict codes (4..=255) fail closed.
+//! 4. Every byte offset of a sealed v2 token mutated with boundary values must fail
+//!    structural decode or GMAC verification (no silent acceptance).
+//! 5. Magic / version boundaries and big-endian field semantics.
 
-// These tests deliberately exercise the raw `WireCtrt::deserialize` (framing/truncation/
-// endianness attacks) as well as `deserialize_verified`; the deprecation lint would
-// otherwise blanket-ban the raw-framing half of the corpus.
 use affidavit::wire_ctrt::{
-    VerdictStatus, WireCtrt, WireCtrtError, CTRT_MAGIC, CTRT_PAYLOAD_SIZE, CTRT_WIRE_SIZE,
+    inspect, inspect_legacy, is_legacy_v1, legacy_refusal, CTRT_MAGIC, CTRT_VERSION_1,
+    CTRT_WIRE_SIZE,
 };
+use affidavit_core::ctrt_v2::{
+    CtrtV2, CTRT_V2_LEN, OFF_ELAPSED_CYCLES, OFF_EXEC_TICKS, OFF_GMAC_IV, OFF_GMAC_TAG,
+    OFF_PARENT_DIGEST, OFF_VERDICT, OFF_VERSION,
+};
+use affidavit_core::{derive_epoch_key, Gmac256Key, Refusal};
 
-fn sample_canonical_ctrt() -> WireCtrt {
-    let mut payload = [0u8; CTRT_PAYLOAD_SIZE];
-    // Seed payload with structured data including valid UTF-8 and binary markers
-    let text_header = b"AFFIDAVIT-RECEIPT-LEGAL-ANCHOR-STANAG-4107";
-    payload[..text_header.len()].copy_from_slice(text_header);
-    for (i, slot) in payload.iter_mut().enumerate().skip(text_header.len()) {
-        *slot = ((i * 37) % 251) as u8;
-    }
-
-    WireCtrt::new(
-        [0xAA; 32],
-        [0xBB; 32],
-        [0xCC; 32],
-        [0xDD; 32],
-        0x0102_0304_0506_0708, // Non-symmetric execution_ticks for LE/BE testing
-        0xA1B2_C3D4_E5F6_0718, // Non-symmetric elapsed_cycles for LE/BE testing
-        VerdictStatus::Accepted,
-        payload,
+fn key() -> Gmac256Key {
+    derive_epoch_key(
+        &[7u8; 32],
+        None,
+        &[9u8; 16],
+        5,
+        42,
+        b"affidavit/ctrt-gmac/v2",
     )
 }
 
+fn sealed() -> CtrtV2 {
+    let mut t = CtrtV2::new();
+    t.set_lease_epoch(3);
+    t.set_lease_id(0x1122_3344_5566_7788);
+    t.set_watermark(99);
+    t.set_parent_receipt_digest(&[0xA1; 64]);
+    t.set_state_delta_digest(&[0xB2; 64]);
+    t.set_ontology_hash(&[0xC3; 64]);
+    t.set_execution_ticks(0x0102_0304_0506_0708);
+    t.set_elapsed_cycles(0xA1B2_C3D4_E5F6_0718);
+    t.set_tariff_basis_cents(33);
+    assert!(t.set_verdict(2).is_ok());
+    t.set_modality(1);
+    t.set_alg_suite_id(0x0087);
+    t.set_cap_mask(0xF0F0_0F0F);
+    t.set_statutory_anchor(&[0xD4; 16]);
+    t.set_merkle_commitment(&[0xE5; 64]);
+    t.set_epoch_id(5);
+    assert!(t.seal(&key(), &[1u8; 12]).is_ok());
+    t
+}
+
+fn v1_token(version_le: bool, fill: u8) -> [u8; CTRT_WIRE_SIZE] {
+    let mut b = [fill; CTRT_WIRE_SIZE];
+    b[..4].copy_from_slice(&CTRT_MAGIC);
+    let ver = if version_le {
+        CTRT_VERSION_1.to_le_bytes()
+    } else {
+        CTRT_VERSION_1.to_be_bytes()
+    };
+    b[4..6].copy_from_slice(&ver);
+    b
+}
+
 #[test]
-fn test_buffer_length_boundary_rejection() {
-    let canonical = sample_canonical_ctrt();
-    let valid_bytes = canonical.serialize();
-    assert_eq!(valid_bytes.len(), CTRT_WIRE_SIZE);
+fn control_sealed_v2_token_verifies() {
+    let t = sealed();
+    assert_eq!(t.to_bytes().len(), CTRT_V2_LEN);
+    assert!(t.verify(&key()).is_ok());
+    let d = inspect(&t.to_bytes()).expect("sealed v2 decodes via inspect");
+    assert_eq!(d, t);
+    assert!(d.verify(&key()).is_ok());
+}
 
-    // 1. Truncated buffers: lengths 0..351 must all fail with InvalidLength without panicking
-    for len in 0..CTRT_WIRE_SIZE {
-        let truncated = &valid_bytes[..len];
-        match WireCtrt::deserialize(truncated) {
-            Err(WireCtrtError::InvalidLength(found)) => {
-                assert_eq!(found, len);
+#[test]
+fn v1_headers_are_refused_e50e_at_every_length_and_body() {
+    assert_eq!(legacy_refusal().code(), 0xE50E);
+    for le in [true, false] {
+        for fill in [0x00u8, 0xFF, 0xA5] {
+            let full = v1_token(le, fill);
+            assert!(is_legacy_v1(&full));
+            assert_eq!(inspect(&full).err(), Some(Refusal::LegacyV1Retired));
+            assert_eq!(inspect_legacy(&full), Refusal::LegacyV1Retired);
+            // Legacy refusal precedes the length check: any prefix >= 6 bytes, and
+            // any oversize suffix, is still E50E.
+            for len in 6..=CTRT_WIRE_SIZE {
+                assert_eq!(
+                    inspect(&full[..len]).err(),
+                    Some(Refusal::LegacyV1Retired),
+                    "v1 prefix len {len} le={le}"
+                );
             }
-            other => panic!(
-                "expected InvalidLength({len}) for len {len}, got {:?}",
-                other
-            ),
-        }
-    }
-
-    // 2. Exact length 352 must succeed
-    assert!(WireCtrt::deserialize(&valid_bytes).is_ok());
-
-    // 3. Oversized buffers and trailing garbage: lengths 353..500 must fail with InvalidLength
-    for extra in 1..=148 {
-        let mut oversized = valid_bytes.to_vec();
-        oversized.extend(vec![0xEE; extra]);
-        assert_eq!(oversized.len(), CTRT_WIRE_SIZE + extra);
-
-        match WireCtrt::deserialize(&oversized) {
-            Err(WireCtrtError::InvalidLength(found)) => {
-                assert_eq!(found, CTRT_WIRE_SIZE + extra);
-            }
-            other => panic!(
-                "expected InvalidLength({}) for oversized buffer, got {:?}",
-                CTRT_WIRE_SIZE + extra,
-                other
-            ),
+            let mut oversized = full.to_vec();
+            oversized.extend_from_slice(&[0xEE; 64]);
+            assert_eq!(inspect(&oversized).err(), Some(Refusal::LegacyV1Retired));
         }
     }
 }
 
 #[test]
-fn test_verdict_status_fail_closed_without_panic() {
-    let canonical = sample_canonical_ctrt();
-    let base_bytes = canonical.serialize();
-
-    // Valid verdict status codes: 0 (Refused), 1 (Accepted), 2 (Pending), 3 (Inconclusive)
-    for valid_code in 0..=3u8 {
-        let mut bytes = base_bytes;
-        bytes[150] = valid_code;
-        let res = WireCtrt::deserialize(&bytes);
-        assert!(
-            res.is_ok(),
-            "verdict status {valid_code} should be accepted"
+fn buffer_length_boundary_rejection_v2() {
+    let bytes = sealed().to_bytes();
+    for len in 0..CTRT_V2_LEN {
+        assert_eq!(
+            inspect(&bytes[..len]).err(),
+            Some(Refusal::Truncated),
+            "truncated len {len}"
         );
-        let decoded = res.unwrap();
-        assert_eq!(decoded.verdict_status.to_u8(), valid_code);
     }
-
-    // Invalid verdict status codes: 4..=255 must fail-closed with WireCtrtError::InvalidVerdictStatus
-    for invalid_code in 4..=255u8 {
-        let mut bytes = base_bytes;
-        bytes[150] = invalid_code;
-        match WireCtrt::deserialize(&bytes) {
-            Err(WireCtrtError::InvalidVerdictStatus(bad)) => {
-                assert_eq!(bad, invalid_code);
-            }
-            other => panic!(
-                "expected InvalidVerdictStatus({invalid_code}) for offset 150 = {invalid_code:#04x}, got {:?}",
-                other
-            ),
-        }
+    assert!(inspect(&bytes).is_ok());
+    for extra in 1..=256usize {
+        let mut oversized = bytes.to_vec();
+        oversized.extend(std::iter::repeat(0xEEu8).take(extra));
+        assert_eq!(
+            inspect(&oversized).err(),
+            Some(Refusal::BadLength),
+            "oversized by {extra}"
+        );
     }
 }
 
 #[test]
-fn test_endianness_le_be_boundary_execution_ticks_and_elapsed_cycles() {
-    let canonical = sample_canonical_ctrt();
-    let bytes = canonical.serialize();
-
-    // Verify execution_ticks (offsets 134..142) is parsed strictly as Little-Endian
-    let ticks_u64: u64 = 0x0102_0304_0506_0708;
-    let ticks_le = ticks_u64.to_le_bytes();
-    let ticks_be = ticks_u64.to_be_bytes();
-    assert_ne!(ticks_le, ticks_be, "Ticks byte representations must differ");
-    assert_eq!(&bytes[134..142], &ticks_le);
-
-    // If an adversary swaps execution_ticks to Big-Endian, it must decode to the BE-interpreted integer
-    let mut be_ticks_wire = bytes;
-    be_ticks_wire[134..142].copy_from_slice(&ticks_be);
-    let decoded_be_ticks = WireCtrt::deserialize(&be_ticks_wire).expect("decoding succeeds");
-    assert_eq!(
-        decoded_be_ticks.execution_ticks,
-        u64::from_le_bytes(ticks_be),
-        "LE decoder must read BE bytes as LE integer, strictly preserving wire semantics"
-    );
-    assert_ne!(decoded_be_ticks.execution_ticks, canonical.execution_ticks);
-
-    // Verify elapsed_cycles (offsets 142..150) is parsed strictly as Little-Endian
-    let cycles_u64: u64 = 0xA1B2_C3D4_E5F6_0718;
-    let cycles_le = cycles_u64.to_le_bytes();
-    let cycles_be = cycles_u64.to_be_bytes();
-    assert_ne!(
-        cycles_le, cycles_be,
-        "Cycles byte representations must differ"
-    );
-    assert_eq!(&bytes[142..150], &cycles_le);
-
-    // If an adversary swaps elapsed_cycles to Big-Endian
-    let mut be_cycles_wire = bytes;
-    be_cycles_wire[142..150].copy_from_slice(&cycles_be);
-    let decoded_be_cycles = WireCtrt::deserialize(&be_cycles_wire).expect("decoding succeeds");
-    assert_eq!(
-        decoded_be_cycles.elapsed_cycles,
-        u64::from_le_bytes(cycles_be),
-        "LE decoder must read BE bytes as LE integer"
-    );
-    assert_ne!(decoded_be_cycles.elapsed_cycles, canonical.elapsed_cycles);
+fn verdict_fails_closed_without_panic() {
+    let base = sealed().to_bytes();
+    for code in 0..=3u8 {
+        let mut b = base;
+        b[OFF_VERDICT] = code;
+        let t = inspect(&b).expect("valid verdict decodes structurally");
+        assert_eq!(t.verdict(), code);
+    }
+    for code in 4..=255u8 {
+        let mut b = base;
+        b[OFF_VERDICT] = code;
+        assert_eq!(
+            inspect(&b).err(),
+            Some(Refusal::CtrtBadVerdict),
+            "verdict {code:#04x}"
+        );
+    }
 }
 
 #[test]
-fn test_adversarial_bit_flipping_all_352_byte_offsets() {
-    let canonical = sample_canonical_ctrt();
-    let original_bytes = canonical.serialize();
-    let canonical_digest = canonical.digest();
+fn big_endian_fields_and_tamper_detection() {
+    let t = sealed();
+    let bytes = t.to_bytes();
 
-    // Adversarial mutations at EVERY offset 0..352:
-    // 1. Inversion (0xFF)
-    // 2. Zeroing (0x00)
-    // 3. Bit flips (single bit 0x01, 0x80)
-    // 4. Non-UTF8 byte injection (0xFF, 0xFE, 0x80, 0xC0) in text/payload segments
-    for offset in 0..CTRT_WIRE_SIZE {
-        let original_byte = original_bytes[offset];
+    let ticks: u64 = 0x0102_0304_0506_0708;
+    assert_eq!(
+        &bytes[OFF_EXEC_TICKS..OFF_EXEC_TICKS + 8],
+        &ticks.to_be_bytes()
+    );
+    let cycles: u64 = 0xA1B2_C3D4_E5F6_0718;
+    assert_eq!(
+        &bytes[OFF_ELAPSED_CYCLES..OFF_ELAPSED_CYCLES + 8],
+        &cycles.to_be_bytes()
+    );
 
-        // Test boundary values
-        let attack_bytes = [
-            0x00u8,
-            0xFFu8,
-            original_byte ^ 0x01,
-            original_byte ^ 0x80,
-            original_byte ^ 0xFF,
-            0xC0, // invalid standalone UTF-8 lead byte
-            0xFE, // invalid UTF-8 byte
-        ];
+    // Adversary swaps ticks to little-endian: decodes to the BE reading of those
+    // bytes, which differs, and the GMAC no longer verifies.
+    let mut swapped = bytes;
+    swapped[OFF_EXEC_TICKS..OFF_EXEC_TICKS + 8].copy_from_slice(&ticks.to_le_bytes());
+    let d = inspect(&swapped).expect("structural decode succeeds");
+    assert_eq!(d.execution_ticks(), u64::from_be_bytes(ticks.to_le_bytes()));
+    assert_ne!(d.execution_ticks(), t.execution_ticks());
+    assert!(d.verify(&key()).is_err());
 
-        for &mutated_val in &attack_bytes {
-            if mutated_val == original_byte {
+    let mut swapped = bytes;
+    swapped[OFF_ELAPSED_CYCLES..OFF_ELAPSED_CYCLES + 8].copy_from_slice(&cycles.to_le_bytes());
+    let d = inspect(&swapped).expect("structural decode succeeds");
+    assert_ne!(d.elapsed_cycles(), t.elapsed_cycles());
+    assert!(d.verify(&key()).is_err());
+}
+
+#[test]
+fn bit_flipping_every_offset_never_verifies() {
+    let original = sealed().to_bytes();
+    assert!(inspect(&original).and_then(|t| t.verify(&key())).is_ok());
+
+    for offset in 0..CTRT_V2_LEN {
+        let o = original[offset];
+        let attacks = [0x00u8, 0xFF, o ^ 0x01, o ^ 0x80, o ^ 0xFF, 0xC0, 0xFE];
+        for &m in &attacks {
+            if m == o {
                 continue;
             }
-
-            let mut attacked_wire = original_bytes;
-            attacked_wire[offset] = mutated_val;
-
-            match WireCtrt::deserialize(&attacked_wire) {
-                Ok(mutated_record) => {
-                    // If deserialization passed, it MUST NOT match the canonical instance
-                    assert_ne!(
-                        mutated_record, canonical,
-                        "offset {offset} mutated with {mutated_val:#04x} produced identical WireCtrt!"
-                    );
-                    // Its BLAKE3 digest MUST NOT collide
-                    assert_ne!(
-                        mutated_record.digest(),
-                        canonical_digest,
-                        "offset {offset} mutated with {mutated_val:#04x} collided on BLAKE3 digest!"
-                    );
-                }
-                Err(err) => {
-                    // Header / constrained fields must fail with expected typed errors
-                    match offset {
-                        0..4 => {
-                            assert!(
-                                matches!(err, WireCtrtError::InvalidMagic(_)),
-                                "offset {offset} must fail with InvalidMagic, got {:?}",
-                                err
-                            );
-                        }
-                        4..6 => {
-                            assert!(
-                                matches!(err, WireCtrtError::UnsupportedVersion(_)),
-                                "offset {offset} must fail with UnsupportedVersion, got {:?}",
-                                err
-                            );
-                        }
-                        150 => {
-                            assert!(
-                                matches!(err, WireCtrtError::InvalidVerdictStatus(_)),
-                                "offset 150 must fail with InvalidVerdictStatus, got {:?}",
-                                err
-                            );
-                        }
-                        _ => {
-                            panic!(
-                                "unconstrained offset {offset} failed deserialization with unexpected error: {:?}",
-                                err
-                            );
-                        }
-                    }
-                }
+            let mut b = original;
+            b[offset] = m;
+            let outcome = inspect(&b).and_then(|t| t.verify(&key()));
+            assert!(
+                outcome.is_err(),
+                "offset {offset:#05x} mutated to {m:#04x} was accepted"
+            );
+            if offset < 4 {
+                assert_eq!(
+                    inspect(&b).err(),
+                    Some(Refusal::CtrtBadMagic),
+                    "offset {offset} must be bad magic"
+                );
+            }
+            // IV and tag bytes are structurally valid but fail GMAC.
+            if (OFF_GMAC_IV..OFF_GMAC_TAG + 16).contains(&offset) {
+                assert!(inspect(&b).is_ok(), "iv/tag flip is structurally valid");
             }
         }
     }
 }
 
 #[test]
-fn test_magic_and_version_boundaries() {
-    let canonical = sample_canonical_ctrt();
-    let base_bytes = canonical.serialize();
-
-    // Magic: exact match with b"CTRT"
+fn magic_and_version_boundaries() {
+    let base = sealed().to_bytes();
     for i in 0..4 {
-        let mut bad_magic = base_bytes;
-        bad_magic[i] = bad_magic[i].wrapping_add(1);
-        match WireCtrt::deserialize(&bad_magic) {
-            Err(WireCtrtError::InvalidMagic(m)) => {
-                assert_ne!(m, CTRT_MAGIC);
-            }
-            other => panic!("expected InvalidMagic at byte {i}, got {:?}", other),
-        }
+        let mut b = base;
+        b[i] = b[i].wrapping_add(1);
+        assert_eq!(
+            inspect(&b).err(),
+            Some(Refusal::CtrtBadMagic),
+            "magic byte {i}"
+        );
     }
-
-    // Version: exact match with 1 (u16 LE = [1, 0])
-    for version in [0u16, 2, 3, 255, 256, u16::MAX] {
-        let mut bad_ver = base_bytes;
-        bad_ver[4..6].copy_from_slice(&version.to_le_bytes());
-        match WireCtrt::deserialize(&bad_ver) {
-            Err(WireCtrtError::UnsupportedVersion(v)) => {
-                assert_eq!(v, version);
-            }
-            other => panic!("expected UnsupportedVersion({version}), got {:?}", other),
-        }
+    // Versions that are neither 2 nor a v1 pattern are E510.
+    for v in [0u16, 3, 255, 257, u16::MAX] {
+        let mut b = base;
+        b[OFF_VERSION..OFF_VERSION + 2].copy_from_slice(&v.to_be_bytes());
+        assert_eq!(
+            inspect(&b).err(),
+            Some(Refusal::CtrtBadVersion),
+            "version {v}"
+        );
+    }
+    // v1 patterns (0x0001 BE, 0x0100 as LE-encoded 1) are retired, not merely bad version.
+    for v in [1u16, 256] {
+        let mut b = base;
+        b[OFF_VERSION..OFF_VERSION + 2].copy_from_slice(&v.to_be_bytes());
+        assert_eq!(
+            inspect(&b).err(),
+            Some(Refusal::LegacyV1Retired),
+            "version {v}"
+        );
     }
 }
 
 #[test]
-fn test_non_utf8_in_payload_does_not_panic() {
-    let canonical = sample_canonical_ctrt();
-    let mut bytes = canonical.serialize();
-
-    // Inject illegal UTF-8 byte sequences across payload segment (151..352)
-    // E.g., standalone 0x80..0xBF, 0xC0..0xC1, 0xF5..0xFF
-    let non_utf8_sequences = [0xFF, 0xFE, 0xC0, 0xC1, 0xF5, 0x80];
-    for (idx, &byte) in non_utf8_sequences
-        .iter()
-        .cycle()
-        .take(CTRT_PAYLOAD_SIZE)
-        .enumerate()
-    {
-        bytes[151 + idx] = byte;
+fn non_utf8_digest_region_does_not_panic_and_fails_verify() {
+    let mut b = sealed().to_bytes();
+    let pattern = [0xFFu8, 0xFE, 0xC0, 0xC1, 0xF5, 0x80];
+    for (idx, byte) in pattern.iter().cycle().take(64).enumerate() {
+        b[OFF_PARENT_DIGEST + idx] = *byte;
     }
-
-    // The wire codec handles raw binary buffers and must not panic on non-UTF8 payload
-    let decoded =
-        WireCtrt::deserialize(&bytes).expect("binary payload with non-UTF8 must decode safely");
-    assert_eq!(&decoded.payload[..6], &[0xFF, 0xFE, 0xC0, 0xC1, 0xF5, 0x80]);
-}
-
-#[test]
-fn test_interop_with_chicago_dossier_wire_rm1_offset_law() {
-    // Check alignment with chicago_tdd_tools::ledger::dossier_wire layout:
-    // In dossier_wire: 352-byte record has content at ..304, stored hash at 320..352.
-    // In WireCtrt: 352 bytes total layout:
-    // 0..4: magic (4)
-    // 4..6: version (2)
-    // 6..38: parent_receipt_hash (32)
-    // 38..70: court_id (32)
-    // 70..102: subject_merkle_root (32)
-    // 102..134: compiler_binary_digest (32)
-    // 134..142: execution_ticks (8)
-    // 142..150: elapsed_cycles (8)
-    // 150: verdict_status (1)
-    // 151..352: payload (201)
-    // Total = 352 bytes.
-    let canonical = sample_canonical_ctrt();
-    let wire_bytes = canonical.serialize();
-    assert_eq!(wire_bytes.len(), 352);
-
-    // Verify slicing invariants:
-    let content_slice = &wire_bytes[..304];
-    let middle_slice = &wire_bytes[304..320];
-    let tail_slice = &wire_bytes[320..352];
-
-    assert_eq!(content_slice.len(), 304);
-    assert_eq!(middle_slice.len(), 16);
-    assert_eq!(tail_slice.len(), 32);
-    assert_eq!(
-        content_slice.len() + middle_slice.len() + tail_slice.len(),
-        CTRT_WIRE_SIZE
-    );
+    let t = inspect(&b).expect("binary digest bytes decode structurally");
+    assert_eq!(&t.parent_receipt_digest()[..6], &pattern);
+    assert!(t.verify(&key()).is_err());
 }

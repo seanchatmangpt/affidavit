@@ -11,7 +11,7 @@ Designed for isomorphic execution across **Next.js**, browsers, Web Workers, Clo
 - **100% Headless & Framework Ready**: Clean ECMAScript Modules (`dist-web`, `dist-bundler`) and Node.js (`dist-nodejs`) distributions with full tree-shaking support.
 - **Cryptographic Attestations**:
   - RFC 8785 JSON Canonicalization Scheme (JCS).
-  - BLAKE3 payload commitments and chain integrity verification.
+  - SHA-512 payload commitments and chain integrity verification.
   - Sparse Merkle Tree (SMT) inclusion and absence proofs.
   - Zero-Knowledge Bulletproofs range proof verification.
   - Post-Quantum Cryptography: FIPS 204 ($\mathsf{ML\text{-}DSA}$) & FIPS 205 ($\mathsf{SLH\text{-}DSA}$).
@@ -45,7 +45,7 @@ const client = await createClient();
 const caps = await client.capabilities();
 console.log(caps.ops); // ['commit', 'assemble', 'verify', 'mine', ...]
 
-// Compute BLAKE3 commitment
+// Compute SHA-512 commitment
 const res = await client.commit('hello state transition');
 console.log(res.commitment);
 

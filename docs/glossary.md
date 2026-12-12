@@ -6,7 +6,7 @@ concrete type or constant in the source, that is noted. See the
 
 ### Receipt
 
-The unit of provenance: an append-only, content-addressed BLAKE3 chain of
+The unit of provenance: an append-only, content-addressed SHA-512 chain of
 operation-events plus its metadata (`format_version`, stored `chain_hash`,
 profile). A receipt is the *witness* the verifier certifies. The `Receipt` type
 carries a private `_seal` field so it cannot be built by struct literal — only
@@ -36,21 +36,21 @@ event refers to the *objects* it touched rather than a single case id.
 ### Payload commitment
 
 The cryptographic stand-in for an event's payload. Affidavit stores
-`blake3(payload)` — a digest — and **never** the raw payload itself. This keeps
+`sha512(payload)` — a 64-byte digest, 128 lowercase hex characters — and **never** the raw payload itself. This keeps
 receipts small and payloads private while still binding the event to exact
 content: any change to the payload changes its commitment. Stage 5
-(`verify_commitments`) checks only that each commitment is a well-formed BLAKE3
-digest.
+(`verify_commitments`) checks only that each commitment is a well-formed SHA-512
+digest (128 lowercase hex characters).
 
 ### Rolling chain hash
 
-The running BLAKE3 accumulator that links events into a chain. Starting from the
+The running SHA-512 accumulator that links events into a chain. Starting from the
 genesis seed, each new link folds the previous chain hash together with the
 canonical bytes of the next event:
 
 ```text
-chain_hash_0 = blake3(GENESIS_SEED)
-chain_hash_n = blake3(chain_hash_{n-1} || canonical_bytes(event_n))
+chain_hash_0 = sha512(GENESIS_SEED)
+chain_hash_n = sha512(chain_hash_{n-1} || canonical_bytes(event_n))
 ```
 
 The final value is stored on the receipt as `chain_hash`. Stage 3
@@ -60,7 +60,7 @@ in `src/chain.rs`.
 
 ### Content address
 
-The receipt's identity: the BLAKE3 hash over the receipt's canonical bytes. When
+The receipt's identity: the SHA-512 hash over the receipt's canonical bytes. When
 `assemble` writes a receipt with no explicit `--out`, the content address is the
 filename. Because the bytes are canonical (sorted JSON, no wall-clock, no RNG),
 the same events always yield the same content address.
@@ -76,7 +76,7 @@ pub const GENESIS_SEED: &[u8] = GENESIS_SEED_STR.as_bytes();
 ```
 
 For v26.9.28 this resolves to `affidavit-v26.9.28-genesis`. `chain_hash_0 =
-blake3(GENESIS_SEED)`, and an empty receipt's chain hash equals the genesis hash.
+sha512(GENESIS_SEED)`, and an empty receipt's chain hash equals the genesis hash.
 Receipts from a different release version will fail stage 3 (`chain_integrity`)
 because their genesis seed differs — this is the intended cross-version boundary.
 
@@ -193,8 +193,8 @@ prevent adjudication are typed `VerifyRefusal` values instead.
 ### KeyId / fingerprint
 
 A key's registry identity and its cryptographic root. The **fingerprint** is a
-domain-separated BLAKE3 digest over the algorithm name and the canonical
-public-key bytes (`KeyFingerprint`, 32 bytes); the **KeyId** is `afk1_` plus
+domain-separated SHA-512 digest over the algorithm name and the canonical
+public-key bytes (`KeyFingerprint`, 64 bytes); the **KeyId** is `afk1_` plus
 the first 16 hex characters of that fingerprint (21 characters total). Same
 bytes under a different algorithm or domain diverge; both live in
 `src/crypto_trust_keys.rs`.
@@ -213,7 +213,7 @@ RFC 8785 canonical JSON — the only byte form signatures are computed over in
 the trust plane. Object keys sort by UTF-16 code units, escaping is minimal,
 numbers render as ECMAScript doubles; integer literals beyond 2^53 are refused
 (typed), not coerced. Implemented (honest subset documented in-file) in
-`src/crypto_trust_canonical.rs`, digested with BLAKE3 under the domain tag
+`src/crypto_trust_canonical.rs`, digested with SHA-512 under the domain tag
 `affidavit.crypto-trust-plane.v1`.
 
 ### TrustPolicy
@@ -235,7 +235,7 @@ never actuates and never decides authorization (certify-don't-decide).
 ### CryptoStandingReceipt
 
 The receipt-facing projection of a `VALID` verdict: subject, envelope
-commitment (BLAKE3 over the signed bytes), key id, algorithm, standing,
+commitment (SHA-512 over the signed bytes), key id, algorithm, standing,
 observation instant, and a canonical `receipt_hash`. Its private `_seal` field
 makes struct-literal forging a compile error (the same law as `Receipt`), and
 deserialization recomputes the hash, so a tampered receipt cannot load. Minted

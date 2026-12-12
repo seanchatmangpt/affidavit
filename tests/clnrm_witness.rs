@@ -3,7 +3,7 @@
 // digest harness — the genuine `clnrm-core` integration.
 //
 // This is not a decoration. clnrm-core's `determinism::digest` is a SHA-256
-// trace-verification harness — a DIFFERENT hash family than affidavit's BLAKE3,
+// trace-verification harness — a DIFFERENT hash family than affidavit's SHA-512,
 // owned by a DIFFERENT crate. Using it to confirm that the same evidence yields
 // the same receipt is exactly the "witness terminates outside the producer"
 // discipline: an external party, with its own hash, re-checks affidavit's

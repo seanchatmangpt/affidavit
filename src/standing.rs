@@ -12,7 +12,7 @@
 //! infer that the evidence is truthful; it makes the claim's required structure
 //! explicit, content-addressed, replay-linked, and tamper evident.
 
-use crate::types::{AdmittedReceipt, Blake3Hash};
+use crate::types::{AdmittedReceipt, Sha512Hash};
 use serde::{Deserialize, Deserializer, Serialize};
 use wasm4pm_compat::authority::{AuthorityConstraint, AuthorityEnvelope, AuthorityRefusal};
 use wasm4pm_compat::witness::Witness;
@@ -59,7 +59,7 @@ pub struct ExecutionEvidence {
     /// Observed process exit code.
     pub exit_code: i32,
     /// Commitment to the execution result/log/artifact set.
-    pub result_commitment: Blake3Hash,
+    pub result_commitment: Sha512Hash,
 }
 
 /// Independent verification evidence for the executed subject.
@@ -70,7 +70,7 @@ pub struct VerificationEvidence {
     /// Observed verifier exit code.
     pub exit_code: i32,
     /// Commitment to the verifier report/log/artifact set.
-    pub report_commitment: Blake3Hash,
+    pub report_commitment: Sha512Hash,
 }
 
 /// Replay information sufficient to identify how the evidence can be reproduced.
@@ -79,7 +79,7 @@ pub struct ReplayEvidence {
     /// Replay command or deterministic replay entry point.
     pub command: String,
     /// Commitment to the toolchain/config/environment capsule.
-    pub environment_commitment: Blake3Hash,
+    pub environment_commitment: Sha512Hash,
 }
 
 /// Canonical projection of a validated wasm4pm-compat authority envelope.
@@ -107,7 +107,7 @@ pub struct StandingObservation {
     /// Exact subject identity.
     pub subject: SubjectIdentity,
     /// Commitment to the admitted observation set O* used for this claim.
-    pub observation_commitment: Blake3Hash,
+    pub observation_commitment: Sha512Hash,
     /// Requested standing. ALIVE has the strongest evidence law.
     pub standing: Standing,
     /// Observed execution, when execution occurred.
@@ -117,7 +117,7 @@ pub struct StandingObservation {
     /// Replay recipe/capsule identity, when replay is available.
     pub replay: Option<ReplayEvidence>,
     /// Previous standing receipt hash for receipt-DAG lineage.
-    pub previous_receipt: Option<Blake3Hash>,
+    pub previous_receipt: Option<Sha512Hash>,
 }
 
 /// A sealed, deterministic ecosystem standing receipt.
@@ -133,9 +133,9 @@ pub struct StandingReceipt {
     /// Exact subject identity.
     pub subject: SubjectIdentity,
     /// Commitment to O*.
-    pub observation_commitment: Blake3Hash,
-    /// BLAKE3 chain hash of the already-admitted source Affidavit receipt.
-    pub admitted_receipt_hash: Blake3Hash,
+    pub observation_commitment: Sha512Hash,
+    /// SHA-512 chain hash of the already-admitted source Affidavit receipt.
+    pub admitted_receipt_hash: Sha512Hash,
     /// Structurally validated authority binding.
     pub authority: AuthorityBinding,
     /// Scoped standing.
@@ -147,9 +147,9 @@ pub struct StandingReceipt {
     /// Replay evidence.
     pub replay: Option<ReplayEvidence>,
     /// Previous standing receipt hash, if this extends an earlier receipt.
-    pub previous_receipt: Option<Blake3Hash>,
-    /// Canonical BLAKE3 hash over every field above.
-    pub receipt_hash: Blake3Hash,
+    pub previous_receipt: Option<Sha512Hash>,
+    /// Canonical SHA-512 hash over every field above.
+    pub receipt_hash: Sha512Hash,
     #[serde(skip)]
     _seal: (),
 }
@@ -163,8 +163,8 @@ pub enum StandingRefusal {
     UnsupportedAuthorityConstraint,
     /// A required identity/text field was empty.
     EmptyField(&'static str),
-    /// A claimed BLAKE3 commitment was not exactly 64 lowercase hex digits.
-    MalformedBlake3(&'static str),
+    /// A claimed SHA-512 commitment was not exactly 128 lowercase hex digits.
+    MalformedSha512(&'static str),
     /// ALIVE was requested without observed execution.
     AliveMissingExecution,
     /// ALIVE execution did not exit successfully.
@@ -191,7 +191,7 @@ impl core::fmt::Display for StandingRefusal {
             }
             Self::UnsupportedAuthorityConstraint => f.write_str("unsupported_authority_constraint"),
             Self::EmptyField(field) => write!(f, "empty_field: {field}"),
-            Self::MalformedBlake3(field) => write!(f, "malformed_blake3: {field}"),
+            Self::MalformedSha512(field) => write!(f, "malformed_sha512: {field}"),
             Self::AliveMissingExecution => f.write_str("alive_missing_execution"),
             Self::AliveExecutionFailed(code) => write!(f, "alive_execution_failed: {code}"),
             Self::AliveMissingVerification => f.write_str("alive_missing_verification"),
@@ -212,14 +212,14 @@ impl std::error::Error for StandingRefusal {}
 struct StandingMaterial<'a> {
     profile: &'a str,
     subject: &'a SubjectIdentity,
-    observation_commitment: &'a Blake3Hash,
-    admitted_receipt_hash: &'a Blake3Hash,
+    observation_commitment: &'a Sha512Hash,
+    admitted_receipt_hash: &'a Sha512Hash,
     authority: &'a AuthorityBinding,
     standing: Standing,
     execution: &'a Option<ExecutionEvidence>,
     verification: &'a Option<VerificationEvidence>,
     replay: &'a Option<ReplayEvidence>,
-    previous_receipt: &'a Option<Blake3Hash>,
+    previous_receipt: &'a Option<Sha512Hash>,
 }
 
 impl StandingReceipt {
@@ -316,6 +316,18 @@ pub fn certify_standing<W: Witness>(
     })
 }
 
+/// Authority constraint names `project_authority` can emit. `capability_digest`
+/// is a carried label (see `federation::STANDING_CAPABILITY_DIGEST`), not a
+/// computed digest, so `RequiresDigestPin` pins a name, not content.
+pub(crate) const KNOWN_AUTHORITY_CONSTRAINTS: &[&str] = &[
+    "RequiresWitness",
+    "RequiresDigestPin",
+    "RequiresBoundedScope",
+    "RequiresExpiry",
+    "RequiresDataMinimization",
+    "RequiresFairnessAttestation",
+];
+
 fn project_authority<W: Witness>(
     authority: &AuthorityEnvelope<W>,
 ) -> Result<AuthorityBinding, StandingRefusal> {
@@ -351,14 +363,14 @@ fn project_authority<W: Witness>(
 fn validate_material(
     profile: &str,
     subject: &SubjectIdentity,
-    observation_commitment: &Blake3Hash,
-    admitted_receipt_hash: &Blake3Hash,
+    observation_commitment: &Sha512Hash,
+    admitted_receipt_hash: &Sha512Hash,
     authority: &AuthorityBinding,
     standing: Standing,
     execution: &Option<ExecutionEvidence>,
     verification: &Option<VerificationEvidence>,
     replay: &Option<ReplayEvidence>,
-    previous_receipt: &Option<Blake3Hash>,
+    previous_receipt: &Option<Sha512Hash>,
 ) -> Result<(), StandingRefusal> {
     if profile != STANDING_PROFILE {
         return Err(StandingRefusal::WrongProfile);
@@ -368,8 +380,8 @@ fn validate_material(
     require_text("subject.base", &subject.base)?;
     require_text("subject.tree", &subject.tree)?;
     require_text("subject.candidate", &subject.candidate)?;
-    require_blake3("observation_commitment", observation_commitment)?;
-    require_blake3("admitted_receipt_hash", admitted_receipt_hash)?;
+    require_sha512("observation_commitment", observation_commitment)?;
+    require_sha512("admitted_receipt_hash", admitted_receipt_hash)?;
 
     require_text("authority.witness_key", &authority.witness_key)?;
     require_text("authority.capability", &authority.capability)?;
@@ -378,27 +390,36 @@ fn validate_material(
     if authority.constraints.is_empty() {
         return Err(StandingRefusal::EmptyField("authority.constraints"));
     }
+    // Deserialization and verify() re-run this: a forged receipt cannot carry a
+    // constraint name the projection never emits.
+    if authority
+        .constraints
+        .iter()
+        .any(|c| !KNOWN_AUTHORITY_CONSTRAINTS.contains(&c.as_str()))
+    {
+        return Err(StandingRefusal::UnsupportedAuthorityConstraint);
+    }
 
     if let Some(execution) = execution {
         require_text("execution.command", &execution.command)?;
-        require_blake3("execution.result_commitment", &execution.result_commitment)?;
+        require_sha512("execution.result_commitment", &execution.result_commitment)?;
     }
     if let Some(verification) = verification {
         require_text("verification.command", &verification.command)?;
-        require_blake3(
+        require_sha512(
             "verification.report_commitment",
             &verification.report_commitment,
         )?;
     }
     if let Some(replay) = replay {
         require_text("replay.command", &replay.command)?;
-        require_blake3(
+        require_sha512(
             "replay.environment_commitment",
             &replay.environment_commitment,
         )?;
     }
     if let Some(previous) = previous_receipt {
-        require_blake3("previous_receipt", previous)?;
+        require_sha512("previous_receipt", previous)?;
     }
 
     if standing == Standing::Alive {
@@ -429,15 +450,15 @@ fn validate_material(
 fn compute_receipt_hash(
     profile: &str,
     subject: &SubjectIdentity,
-    observation_commitment: &Blake3Hash,
-    admitted_receipt_hash: &Blake3Hash,
+    observation_commitment: &Sha512Hash,
+    admitted_receipt_hash: &Sha512Hash,
     authority: &AuthorityBinding,
     standing: Standing,
     execution: &Option<ExecutionEvidence>,
     verification: &Option<VerificationEvidence>,
     replay: &Option<ReplayEvidence>,
-    previous_receipt: &Option<Blake3Hash>,
-) -> Result<Blake3Hash, StandingRefusal> {
+    previous_receipt: &Option<Sha512Hash>,
+) -> Result<Sha512Hash, StandingRefusal> {
     let material = StandingMaterial {
         profile,
         subject,
@@ -456,7 +477,7 @@ fn compute_receipt_hash(
     bytes.extend_from_slice(STANDING_PROFILE.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&canonical);
-    Ok(Blake3Hash::from_bytes(&bytes))
+    Ok(Sha512Hash::from_bytes(&bytes))
 }
 
 fn require_text(field: &'static str, value: &str) -> Result<(), StandingRefusal> {
@@ -467,21 +488,21 @@ fn require_text(field: &'static str, value: &str) -> Result<(), StandingRefusal>
     }
 }
 
-fn require_blake3(field: &'static str, value: &Blake3Hash) -> Result<(), StandingRefusal> {
+fn require_sha512(field: &'static str, value: &Sha512Hash) -> Result<(), StandingRefusal> {
     let hex = value.as_hex();
     // Lowercase only. `is_ascii_hexdigit` also accepts A-F, which would let
     // the same digest appear as two distinct strings and therefore hash to
     // two distinct receipt identities — a canonicalisation hole under ADR-5.
-    // Every digest this crate produces is lowercase (`blake3::Hash::to_hex`),
+    // Every digest this crate produces is lowercase (`Sha512Hash::from_bytes`),
     // so this narrows admission to what is already canonical.
-    if hex.len() == 64
+    if hex.len() == 128
         && hex
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
     {
         Ok(())
     } else {
-        Err(StandingRefusal::MalformedBlake3(field))
+        Err(StandingRefusal::MalformedSha512(field))
     }
 }
 
@@ -496,15 +517,15 @@ impl<'de> Deserialize<'de> for StandingReceipt {
         struct RawStandingReceipt {
             profile: String,
             subject: SubjectIdentity,
-            observation_commitment: Blake3Hash,
-            admitted_receipt_hash: Blake3Hash,
+            observation_commitment: Sha512Hash,
+            admitted_receipt_hash: Sha512Hash,
             authority: AuthorityBinding,
             standing: Standing,
             execution: Option<ExecutionEvidence>,
             verification: Option<VerificationEvidence>,
             replay: Option<ReplayEvidence>,
-            previous_receipt: Option<Blake3Hash>,
-            receipt_hash: Blake3Hash,
+            previous_receipt: Option<Sha512Hash>,
+            receipt_hash: Sha512Hash,
         }
 
         let raw = RawStandingReceipt::deserialize(deserializer)?;
@@ -552,7 +573,7 @@ mod tests {
     fn authority(scope: &str) -> AuthorityEnvelope<RustTypestateLaw> {
         let capability = Capability::<RustTypestateLaw>::new(
             "affidavit.certify-standing",
-            Digest::new("blake3:affidavit-standing-v2"),
+            Digest::new("sha512:affidavit-standing-v2"),
         );
         AuthorityEnvelope::new(
             capability,
@@ -573,21 +594,21 @@ mod tests {
                 tree: "cb64a2a465c73519067803df46a0471e088aa39a".to_string(),
                 candidate: "candidate-head".to_string(),
             },
-            observation_commitment: Blake3Hash::from_bytes(b"O-star"),
+            observation_commitment: Sha512Hash::from_bytes(b"O-star"),
             standing: Standing::Alive,
             execution: Some(ExecutionEvidence {
                 command: "cargo test --all-targets".to_string(),
                 exit_code: 0,
-                result_commitment: Blake3Hash::from_bytes(b"execution-log"),
+                result_commitment: Sha512Hash::from_bytes(b"execution-log"),
             }),
             verification: Some(VerificationEvidence {
                 command: "cargo clippy --all-targets -- -D warnings".to_string(),
                 exit_code: 0,
-                report_commitment: Blake3Hash::from_bytes(b"verification-log"),
+                report_commitment: Sha512Hash::from_bytes(b"verification-log"),
             }),
             replay: Some(ReplayEvidence {
                 command: "cargo test --all-targets".to_string(),
-                environment_commitment: Blake3Hash::from_bytes(b"nightly-toolchain"),
+                environment_commitment: Sha512Hash::from_bytes(b"nightly-toolchain"),
             }),
             previous_receipt: None,
         }
@@ -671,15 +692,15 @@ mod tests {
 
     /// Digests must be canonically lowercase.
     ///
-    /// `is_ascii_hexdigit` accepts `A-F`, so before v26.9.6 the same BLAKE3
+    /// `is_ascii_hexdigit` accepts `A-F`, so before v26.9.6 the same SHA-512
     /// digest could be written two ways — and because the digest string is
     /// hashed into the receipt identity, the two spellings produced two
     /// different receipt hashes for the same evidence. That is a
     /// canonicalisation hole in a format whose whole value is that identical
     /// content has identical identity (ADR-5).
     ///
-    /// No receipt this crate has ever produced is affected: `Blake3Hash` is
-    /// built from `blake3::Hash::to_hex`, which is lowercase.
+    /// No receipt this crate has ever produced is affected: `Sha512Hash` is
+    /// built from SHA-512 output rendered as lowercase hex.
     #[test]
     fn an_uppercase_digest_is_refused_as_non_canonical() {
         let admitted = admitted_receipt();
@@ -690,12 +711,12 @@ mod tests {
             observation.observation_commitment.as_hex(),
             "the fixture digest must contain a-f for this test to mean anything"
         );
-        observation.observation_commitment = Blake3Hash::from_hex(upper);
+        observation.observation_commitment = Sha512Hash::from_hex(upper);
 
         assert!(
             matches!(
                 certify_standing(&admitted, &authority("repo:affidavit"), observation),
-                Err(StandingRefusal::MalformedBlake3(_))
+                Err(StandingRefusal::MalformedSha512(_))
             ),
             "an uppercase digest is not canonical and must be refused by name"
         );

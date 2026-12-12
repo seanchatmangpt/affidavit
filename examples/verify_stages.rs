@@ -9,7 +9,7 @@
 //! See the doc on `verify` in src/verifier.rs.
 
 use affidavit::chain::{recompute_chain, ChainAssembler};
-use affidavit::types::{Blake3Hash, ObjectRef, OperationEvent};
+use affidavit::types::{ObjectRef, OperationEvent, Sha512Hash};
 use affidavit::verifier::verify;
 
 fn event(id: &str, seq: u64, payload: &[u8]) -> OperationEvent {
@@ -22,7 +22,7 @@ fn event(id: &str, seq: u64, payload: &[u8]) -> OperationEvent {
             obj_type: "artifact".to_string(),
             qualifier: None,
         }],
-        payload_commitment: Blake3Hash::from_bytes(payload),
+        payload_commitment: Sha512Hash::from_bytes(payload),
     }
 }
 

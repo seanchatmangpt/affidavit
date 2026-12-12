@@ -5,8 +5,6 @@
 //! A test PASSING means the attack was REFUSED. Standing: ALIVE if green at
 //! this commit.
 
-#![cfg(feature = "crypto-trust")]
-
 use affidavit::sj_record::{
     Authority, AuthorityCeiling, BrokenTerm, CommitRecord, ReplayCommand, SjCampaign,
     SjCampaignDraft, SjRecord, SjRefusal, StandingValue,
@@ -46,7 +44,7 @@ fn baseline_draft() -> SjCampaignDraft {
         broken_term: None,
         predecessor_work_order_ids: vec![],
         authority: Authority {
-            ceiling: AuthorityCeiling::Do,
+            ceiling: AuthorityCeiling::Construct,
             grant: "lease-771".to_string(),
             actor: "lane:aff-record".to_string(),
         },
@@ -60,15 +58,15 @@ fn lifecycle_and_wire_roundtrip_verify() {
         .finalize()
         .unwrap();
 
-    // Digest-bound identity: 64-hex blake3, re-derived from the sealed base.
+    // Digest-bound identity: 128-hex sha512, re-derived from the sealed base.
     let digest_hex = record.subject_digest_hex().unwrap();
-    assert_eq!(digest_hex.len(), 64);
+    assert_eq!(digest_hex.len(), 128);
     assert!(digest_hex.bytes().all(|b| b.is_ascii_hexdigit()));
     assert_eq!(
         record.document.identity.subject_digest.value, digest_hex,
         "minted document must carry the re-derived digest"
     );
-    assert_eq!(record.document.identity.subject_digest.algorithm, "blake3");
+    assert_eq!(record.document.identity.subject_digest.algorithm, "sha512");
 
     // Chain-head binding + event claims match the carrier.
     assert_eq!(
@@ -157,7 +155,7 @@ fn tampered_chain_head_refuses() {
         .finalize()
         .unwrap();
     let mut attacked = record.clone();
-    attacked.document.replay_binding.chain_head_hash = "0".repeat(64);
+    attacked.document.replay_binding.chain_head_hash = "0".repeat(128);
     assert_eq!(attacked.verify().unwrap_err(), SjRefusal::ChainHeadMismatch);
 }
 
@@ -168,12 +166,12 @@ fn tampered_subject_digest_refuses() {
         .finalize()
         .unwrap();
     let mut attacked = record.clone();
-    attacked.document.identity.subject_digest.value = "f".repeat(64);
+    attacked.document.identity.subject_digest.value = "f".repeat(128);
     assert_eq!(
         attacked.verify().unwrap_err(),
         SjRefusal::DigestMismatch {
             expected: record.subject_digest_hex().unwrap(),
-            claimed: "f".repeat(64),
+            claimed: "f".repeat(128),
         }
     );
 }
@@ -199,6 +197,89 @@ fn blocked_standing_without_broken_term_refuses() {
     assert_eq!(
         record.document.standing.value.as_str(),
         "BLOCKED:LFS budget"
+    );
+}
+
+#[test]
+fn do_under_construct_origin_refuses_typed() {
+    let mut draft = baseline_draft();
+    draft.authority.ceiling = AuthorityCeiling::Do;
+    assert_eq!(
+        SjCampaign::new(draft).unwrap_err(),
+        SjRefusal::AuthorityExceedsOrigin {
+            executed: "DO",
+            origin: "CONSTRUCT",
+        }
+    );
+
+    // Raising the origin to DO makes the same executed ceiling lawful.
+    let mut draft = baseline_draft();
+    draft.origin_ceiling = Some(AuthorityCeiling::Do);
+    draft.authority.ceiling = AuthorityCeiling::Do;
+    let record = SjCampaign::new(draft).unwrap().finalize().unwrap();
+    record.verify().unwrap();
+}
+
+#[test]
+fn construct_or_do_without_grant_refuses_typed() {
+    let mut draft = baseline_draft();
+    draft.authority.grant = "NONE".to_string();
+    assert_eq!(
+        SjCampaign::new(draft).unwrap_err(),
+        SjRefusal::AuthorityWithoutGrant {
+            ceiling: "CONSTRUCT",
+        }
+    );
+}
+
+#[test]
+fn authority_face_is_bound_into_chain_head() {
+    let base = SjCampaign::new(baseline_draft())
+        .unwrap()
+        .finalize()
+        .unwrap();
+
+    // Producer side: a different authority face yields a different chain head.
+    let mut draft = baseline_draft();
+    draft.authority.grant = "lease-other".to_string();
+    let other = SjCampaign::new(draft).unwrap().finalize().unwrap();
+    assert_ne!(base.base.chain_hash, other.base.chain_hash);
+
+    let mut draft = baseline_draft();
+    draft.authority.ceiling = AuthorityCeiling::Select;
+    let lower = SjCampaign::new(draft).unwrap().finalize().unwrap();
+    assert_ne!(base.base.chain_hash, lower.base.chain_hash);
+
+    // Verifier side: post-hoc edits of the authority face cannot ride.
+    let mut attacked = base.clone();
+    attacked.document.authority.grant = "lease-other".to_string();
+    assert_eq!(
+        attacked.verify().unwrap_err(),
+        SjRefusal::EventClaimMismatch
+    );
+    let mut attacked = base.clone();
+    attacked.document.authority.actor = "lane:intruder".to_string();
+    assert_eq!(
+        attacked.verify().unwrap_err(),
+        SjRefusal::EventClaimMismatch
+    );
+    // Escalation to DO with origin raised in lockstep is still chain-refused.
+    let mut attacked = base.clone();
+    attacked.document.authority.ceiling = AuthorityCeiling::Do;
+    attacked.document.origin_authority.ceiling = Some(AuthorityCeiling::Do);
+    assert_eq!(
+        attacked.verify().unwrap_err(),
+        SjRefusal::EventClaimMismatch
+    );
+    // Escalation to DO alone trips the ceiling law on the document.
+    let mut attacked = base.clone();
+    attacked.document.authority.ceiling = AuthorityCeiling::Do;
+    assert_eq!(
+        attacked.verify().unwrap_err(),
+        SjRefusal::AuthorityExceedsOrigin {
+            executed: "DO",
+            origin: "CONSTRUCT",
+        }
     );
 }
 
@@ -238,7 +319,7 @@ fn empty_required_key_refuses_typed() {
 
 // -- CDT local-severance test vector (spec: ggen
 //    `docs/specs/cdt-revocation/README.md`, ported from `test-vector.rs`
-//    grounded at a82fd95e). Real chain assembler, real BLAKE3, zero mocks
+//    grounded at a82fd95e). Real chain assembler, real SHA-512, zero mocks
 //    (Chicago).
 
 /// Local check walk (spec section 2.2): resolve ancestors to their CURRENT
@@ -312,7 +393,7 @@ fn cdt_record_for(n: usize, tag: &str, preds: Vec<String>) -> SjRecord {
         broken_term: None,
         predecessor_work_order_ids: preds,
         authority: Authority {
-            ceiling: AuthorityCeiling::Do,
+            ceiling: AuthorityCeiling::Construct,
             grant: "lease-cdt".to_string(),
             actor: "lane:cdt-revocation".to_string(),
         },

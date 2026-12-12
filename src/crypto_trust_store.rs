@@ -10,7 +10,7 @@
 //
 // Tamper-evidence law: a store file's checksum is the lowercase hex of
 // `digest(DOMAIN_TAG, &[jcs(records).as_bytes()])` — the same domain-separated
-// BLAKE3 used by the rest of the plane, taken over the JCS canonicalization of
+// SHA-512 used by the rest of the plane, taken over the JCS canonicalization of
 // the records alone (the checksum never covers itself). Load recomputes the
 // checksum and refuses any divergence as
 // [`StoreError::ChecksumMismatch`]; mutation of a stored byte therefore
@@ -18,14 +18,14 @@
 // acceptance.
 //
 // Atomicity law: writes go to a unique sibling temporary file
-// (`.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>`), created with
+// (`.<name>.tmp-<pid>-<sha512(time, pid, path)[..16 hex]>`), created with
 // `create_new(true)` so anything already staged at that path — a pre-placed
 // symlink above all — is REFUSED at the open, never followed, closing the
 // arbitrary-file-clobber class structurally; the temporary is then flushed
 // with `sync_all` and moved into place with `rename`. On POSIX and Windows
 // `rename` within one directory is atomic, so a crash before the rename
 // leaves the previous store intact (readers never see a partial file) and at
-// worst an orphaned dot-prefixed temporary. The pid + blake3(time) suffixes
+// worst an orphaned dot-prefixed temporary. The pid + sha512(time) suffixes
 // keep concurrent processes from staging into one temporary and keep the
 // staging name unpredictable in advance; a nanos-clock tie duplicating a
 // name is a typed refusal (fail-closed), never a clobber. On a failed rename
@@ -41,7 +41,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The staging sibling for an atomic write of the file at `path`: same
 /// directory (same filesystem, so `rename` is atomic), name
-/// `.<name>.tmp-<pid>-<blake3(time, pid, path)[..16]>` — unique per attempt
+/// `.<name>.tmp-<pid>-<sha512(time, pid, path)[..16 hex]>` — unique per attempt
 /// (concurrent processes never stage into one temporary) and unpredictable
 /// in advance (an attacker cannot pre-plant the path the next write stages
 /// at). A nanos-clock tie duplicating a name is a typed refusal at the
@@ -55,12 +55,9 @@ fn tmp_sibling(path: &Path) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or_default();
     let seed = format!("{nanos}|{}|{}", std::process::id(), path.display());
-    let digest = blake3::hash(seed.as_bytes()).to_hex();
-    path.with_file_name(format!(
-        ".{name}.tmp-{}-{}",
-        std::process::id(),
-        &digest[..16]
-    ))
+    let digest = affidavit_core::digest::sha512(seed.as_bytes());
+    let suffix: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    path.with_file_name(format!(".{name}.tmp-{}-{suffix}", std::process::id()))
 }
 
 /// Trust-plane policy domain tag (ctp:policy-v1 ctp:domainTag) mixed into the
@@ -71,7 +68,7 @@ pub const DOMAIN_TAG: &str = "affidavit.crypto-trust-plane.v1";
 /// Digest algorithm over the domain-separated checksum pre-image
 /// (ctp:canon-JCS ctp:digestAlgorithm). Conformance-tested equal to
 /// [`crate::crypto_trust_canonical::DIGEST_ALGORITHM`].
-pub const DIGEST_ALGORITHM: &str = "BLAKE3";
+pub const DIGEST_ALGORITHM: &str = "SHA-512";
 
 /// Store format/version identity stamped in the file
 /// (ctp:store-v1 ctp:storeFormat). The value IS the store version: load
@@ -133,7 +130,7 @@ pub enum StoreError {
 }
 
 /// Checksum over store records: lowercase hex of the domain-separated
-/// BLAKE3 digest over `jcs(records)`. Deterministic; diverges on any record
+/// SHA-512 digest over `jcs(records)`. Deterministic; diverges on any record
 /// byte change (tamper-evidence law).
 pub fn checksum_for(records: &[KeyRecord]) -> Result<String, StoreError> {
     let value = serde_json::to_value(records)?;
@@ -383,21 +380,10 @@ mod tests {
 
     /// Builds key material of an algorithm's declared length, salted by `tag`
     /// so distinct test keys never share a fingerprint.
-    fn material_for(alg: AlgorithmId, tag: u8) -> PublicKeyMaterial {
-        match alg {
-            AlgorithmId::Es256 => PublicKeyMaterial::Es256Sec1(vec![tag; 65]),
-            AlgorithmId::HybridEs256MlDsa65 => PublicKeyMaterial::Hybrid {
-                es256: vec![tag; AlgorithmId::Es256.public_key_len().unwrap_or(33)],
-                mldsa65: vec![
-                    tag.wrapping_add(1);
-                    AlgorithmId::MlDsa65.public_key_len().unwrap_or(1952)
-                ],
-            },
-            AlgorithmId::MlDsa65 => PublicKeyMaterial::MlDsa65(vec![tag; 1952]),
-            AlgorithmId::SlhDsa128s => PublicKeyMaterial::SlhDsa128s(vec![tag; 33]),
-            AlgorithmId::Ed25519 => PublicKeyMaterial::Ed25519(vec![tag; 32]),
-            AlgorithmId::Es256k => PublicKeyMaterial::Es256kSec1(vec![tag; 33]),
-        }
+    fn material_for(_alg: AlgorithmId, tag: u8) -> PublicKeyMaterial {
+        // ES256 (presence verifier) is the one classical algorithm the plane
+        // keeps; the store is algorithm-agnostic, so ES256 material suffices.
+        PublicKeyMaterial::Es256Sec1(vec![tag; 65])
     }
 
     fn record(subject: &str, alg: AlgorithmId, tag: u8) -> KeyRecord {
@@ -435,7 +421,7 @@ mod tests {
     #[test]
     fn consts_render_pack_ontology() {
         assert_eq!(DOMAIN_TAG, "affidavit.crypto-trust-plane.v1");
-        assert_eq!(DIGEST_ALGORITHM, "BLAKE3");
+        assert_eq!(DIGEST_ALGORITHM, "SHA-512");
         assert_eq!(STORE_FORMAT, "CTP-STORE-v1");
         assert_eq!(STORE_FILE, ".affi/keys.json");
     }
@@ -785,7 +771,7 @@ mod tests {
         let mut file_store = FileKeyStore::open(&path).expect("open fresh store");
         let mut memory = InMemoryKeyRegistry::new();
         let a = es256_record("subject-a", 1);
-        let b = record("subject-a", AlgorithmId::MlDsa65, 2);
+        let b = record("subject-a", AlgorithmId::Es256, 2);
         let c = es256_record("subject-b", 3);
         for rec in [&a, &b, &c] {
             file_store.register(rec.clone()).expect("file register");

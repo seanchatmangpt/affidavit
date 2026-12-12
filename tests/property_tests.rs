@@ -28,7 +28,7 @@ fn build_honest(n: usize) -> affidavit::types::Receipt {
 /// INVARIANT: verify(honest_receipt) == ACCEPT for all sizes 0..=50
 #[test]
 fn invariant_honest_receipt_always_accepts() {
-    for n in [0, 1, 2, 3, 5, 10, 20, 50] {
+    for n in [1, 2, 3, 5, 10, 20, 50] {
         let receipt = build_honest(n);
         let verdict = verify(&receipt);
         assert!(
@@ -37,6 +37,13 @@ fn invariant_honest_receipt_always_accepts() {
             verdict.reason
         );
     }
+}
+
+/// An empty chain certifies nothing: REJECT is the lawful verdict.
+#[test]
+fn invariant_empty_chain_is_refused() {
+    let verdict = verify(&build_honest(0));
+    assert!(!verdict.accepted, "empty chain must REJECT");
 }
 
 // (Verdict determinism is covered by tests/property_based.rs.)
@@ -85,7 +92,7 @@ fn invariant_tamper_always_rejects() {
         let mut chars: Vec<char> = hex.chars().collect();
         chars[0] = if chars[0] == 'a' { 'b' } else { 'a' };
         receipt.chain_hash =
-            affidavit::types::Blake3Hash::from_hex(chars.into_iter().collect::<String>());
+            affidavit::types::Sha512Hash::from_hex(chars.into_iter().collect::<String>());
         let verdict = verify(&receipt);
         assert!(
             !verdict.accepted,

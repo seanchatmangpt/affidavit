@@ -24,7 +24,7 @@ Standing: UNVERIFIED
 
 ## What it is
 Deterministic cryptographic provenance engine: assembles, seals, and certifies append-only
-BLAKE3 chains of operation-events, emitting a 352-byte CTRT token with post-quantum (ML-DSA-65)
+SHA-512 chains of operation-events, emitting a 352-byte CTRT token with post-quantum (ML-DSA-65)
 signatures and statutory anchors. Rust core plus a WASM crate.
 
 ## Classification

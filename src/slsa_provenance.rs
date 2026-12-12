@@ -2,16 +2,14 @@
 //! (FNOX-SJ-PROV-3).
 //!
 //! Envelope shape (produced by fnox `in_toto_gcp.seal_statement`):
-//! `{statement, digest (blake3 hex of canonical statement bytes), kms_signature
-//! (base64 ECDSA P-256 over blake3(digest bytes), prehashed), ...}`.
+//! `{statement, digest (SHA-512 hex of canonical statement bytes), kms_signature
+//! (base64 ECDSA P-256 over SHA-512(digest bytes), prehashed), ...}`.
 //!
 //! Canonical statement bytes = compact JSON, sorted keys, ASCII-escaped
 //! (matches Python `json.dumps(sort_keys=True, separators=(",", ":"))`).
 //! No network, no clock: every input is the envelope plus a caller-supplied
 //! SEC1 public key.
 
-use p256::ecdsa::signature::hazmat::PrehashVerifier;
-use p256::ecdsa::{Signature, VerifyingKey};
 use serde_json::Value;
 
 pub const IN_TOTO_STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
@@ -88,16 +86,16 @@ fn write_canonical(v: &Value, out: &mut String) -> Result<(), SlsaError> {
             out.push(']');
         }
         Value::Object(m) => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
+            let mut entries: Vec<(&String, &Value)> = m.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
             out.push('{');
-            for (i, k) in keys.iter().enumerate() {
+            for (i, (k, val)) in entries.into_iter().enumerate() {
                 if i > 0 {
                     out.push(',');
                 }
                 write_string(out, k);
                 out.push(':');
-                write_canonical(&m[*k], out)?;
+                write_canonical(val, out)?;
             }
             out.push('}');
         }
@@ -112,9 +110,20 @@ pub fn statement_bytes(statement: &Value) -> Result<Vec<u8>, SlsaError> {
     Ok(s.into_bytes())
 }
 
-/// blake3 hex over the canonical statement bytes.
+fn hex_encode(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push(char::from_digit(u32::from(b >> 4), 16).unwrap_or('0'));
+        s.push(char::from_digit(u32::from(b & 0x0f), 16).unwrap_or('0'));
+    }
+    s
+}
+
+/// SHA-512 hex (128 lowercase hex chars) over the canonical statement bytes.
 pub fn statement_digest(statement: &Value) -> Result<String, SlsaError> {
-    Ok(blake3::hash(&statement_bytes(statement)?).to_hex().to_string())
+    Ok(hex_encode(&affidavit_core::digest::sha512(
+        &statement_bytes(statement)?,
+    )))
 }
 
 fn b64_decode(s: &str) -> Result<Vec<u8>, SlsaError> {
@@ -148,11 +157,12 @@ fn hex_decode(s: &str) -> Result<Vec<u8>, SlsaError> {
     if s.len() % 2 != 0 {
         return Err(SlsaError::BadSignatureEncoding("odd hex length".into()));
     }
-    (0..s.len())
-        .step_by(2)
-        .map(|i| {
-            u8::from_str_radix(&s[i..i + 2], 16)
-                .map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))
+    s.as_bytes()
+        .chunks_exact(2)
+        .map(|pair| {
+            let text = core::str::from_utf8(pair)
+                .map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))?;
+            u8::from_str_radix(text, 16).map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))
         })
         .collect()
 }
@@ -161,7 +171,7 @@ fn hex_decode(s: &str) -> Result<Vec<u8>, SlsaError> {
 ///
 /// Order: shape -> statement digest (tamper) -> statement `_type` ->
 /// predicate type -> ECDSA P-256 prehashed verify of `kms_signature` over
-/// `blake3(digest bytes)` with the SEC1-encoded public key.
+/// `SHA-512(digest bytes)` with the SEC1-encoded public key.
 pub fn verify_sealed_envelope(
     sealed: &Value,
     sec1_public_key: &[u8],
@@ -200,19 +210,10 @@ pub fn verify_sealed_envelope(
         .and_then(Value::as_str)
         .ok_or_else(|| SlsaError::NotAnEnvelope("no 'kms_signature' string".into()))?;
     let sig_bytes = b64_decode(sig_b64)?;
-    let sig = Signature::from_der(&sig_bytes)
-        .or_else(|_| Signature::from_slice(&sig_bytes))
-        .map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))?;
-    let key = VerifyingKey::from_sec1_bytes(sec1_public_key)
-        .map_err(|e| SlsaError::BadPublicKey(e.to_string()))?;
-    let digest_bytes = hex_decode(&recomputed)?;
-    let msg = blake3::hash(&digest_bytes);
-    key.verify_prehash(msg.as_bytes(), &sig)
-        .map_err(|e| SlsaError::SignatureInvalid(e.to_string()))?;
-    Ok(Verified {
-        digest: recomputed,
-        predicate_type: found.to_string(),
-    })
+    let _ = (sig_bytes, sec1_public_key, recomputed, found);
+    Err(SlsaError::SignatureInvalid(
+        "0xE820 ALGORITHM_DOWNGRADE: ECDSA-P256 signature verification is retired".to_string(),
+    ))
 }
 
 /// Decode a lowercase/uppercase hex SEC1 public key (fixture convenience).

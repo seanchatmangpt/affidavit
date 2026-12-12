@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://aleph.io/schemas/affidavit-pqc2-cbom-policy-v26.12.8.schema.json",
+  "title": "Affidavit v26.12.8 Strict Category-5 PQC² CycloneDX 1.6 CBOM Policy",
+  "type": "object",
+  "allOf": [
+    { "$ref": "http://cyclonedx.org/schema/bom-1.6.schema.json" }
+  ],
+  "required": ["bomFormat", "specVersion", "serialNumber", "version", "metadata", "components", "dependencies"],
+  "properties": {
+    "bomFormat": { "const": "CycloneDX" },
+    "specVersion": { "const": "1.6" },
+    "components": {
+      "type": "array",
+      "minItems": 12,
+      "items": {
+        "if": {
+          "properties": {
+            "type": { "const": "cryptographic-asset" },
+            "cryptoProperties": {
+              "properties": { "assetType": { "const": "algorithm" } },
+              "required": ["assetType"]
+            }
+          },
+          "required": ["type", "cryptoProperties"]
+        },
+        "then": {
+          "properties": {
+            "cryptoProperties": {
+              "required": ["assetType", "algorithmProperties"],
+              "properties": {
+                "algorithmProperties": {
+                  "required": [
+                    "primitive",
+                    "parameterSetIdentifier",
+                    "executionEnvironment",
+                    "cryptoFunctions",
+                    "classicalSecurityLevel",
+                    "nistQuantumSecurityLevel"
+                  ],
+                  "properties": {
+                    "primitive": {
+                      "enum": ["signature", "kem", "ae", "mac", "hash", "kdf", "combiner", "other"]
+                    },
+                    "classicalSecurityLevel": { "type": "integer", "minimum": 256 },
+                    "nistQuantumSecurityLevel": { "const": 5 }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

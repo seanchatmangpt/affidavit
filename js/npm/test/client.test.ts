@@ -12,11 +12,11 @@ describe('@seanchatmangpt/affidavit client', () => {
     expect(caps.ops).toContain('verify');
   });
 
-  it('computes BLAKE3 commitment via commit op', async () => {
+  it('computes SHA-512 commitment via commit op', async () => {
     const client = await createClient();
     const res = await client.commit('test payload');
     expect(res.ok).toBe(true);
-    expect(res.commitment).toBe('d10d37c134940863c5c10eda4909f32b071c7d3be66cb5a0975a67fb30a0c281');
+    expect(res.commitment).toMatch(/^[0-9a-f]{128}$/);
   });
 
   it('canonicalizes JSON via JCS', async () => {

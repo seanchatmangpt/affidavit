@@ -4,14 +4,14 @@
 # `rust-version`, so the declared MSRV and the court cannot drift apart.
 #
 # Scope (deliberate, and checked against the tree on 2026-09-30):
-#   * affidavit-core/ (zero-dependency, no_std verifier) declares
-#     rust-version 1.78 and genuinely builds and tests on it -> gated here.
-#   * The root `affidavit` crate declares rust-version 1.85 but is NOT gated:
-#     its admitted structural dependency wasm4pm-compat 26.8.7 requires nightly
-#     `#![feature]` gates (hence rust-toolchain.toml pins nightly-2026-08-12),
-#     and the locked ICU crates require rustc 1.86. A stable-1.85 job would
-#     fail for reasons unrelated to the change under test. That court is
-#     rust.yml on the pinned nightly; do not add a floating or
+#   * affidavit-core/ (no_std, SHA-512-only verifier) inherits the workspace
+#     rust-version ([workspace.package] in the root Cargo.toml) and is gated
+#     here on exactly that toolchain. Whether it builds on that floor is
+#     measured by this job, not asserted by this comment.
+#   * The root `affidavit` crate is NOT gated: its structural dependency
+#     (wasm4pm-contracts) and the pinned toolchain are nightly, so a stable
+#     job would fail for reasons unrelated to the change under test. That
+#     court is rust.yml on the pinned nightly; do not add a floating or
 #     continue-on-error MSRV job for the root crate to hide this.
 name: msrv
 
@@ -19,10 +19,14 @@ on:
   push:
     paths:
       - "affidavit-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/msrv.yml"
   pull_request:
     paths:
       - "affidavit-core/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
       - ".github/workflows/msrv.yml"
 
 concurrency:
@@ -49,11 +53,15 @@ jobs:
       - name: Assert exact candidate
         run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
+      # affidavit-core inherits `rust-version.workspace = true`, so the declared floor
+      # lives in the root [workspace.package] table.
       - name: Read declared rust-version
         id: msrv
         run: |
-          v="$(sed -n 's/^rust-version *= *"\([0-9][0-9.]*\)".*/\1/p' affidavit-core/Cargo.toml | head -n1)"
-          test -n "$v" || { echo "affidavit-core/Cargo.toml declares no rust-version" >&2; exit 1; }
+          grep -Eq '^rust-version\.workspace *= *true' affidavit-core/Cargo.toml \
+            || { echo "affidavit-core/Cargo.toml no longer inherits rust-version from the workspace" >&2; exit 1; }
+          v="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^rust-version *= *"\([0-9][0-9.]*\)".*/\1/p;}' Cargo.toml | head -n1)"
+          test -n "$v" || { echo "root Cargo.toml [workspace.package] declares no rust-version" >&2; exit 1; }
           echo "version=$v" >> "$GITHUB_OUTPUT"
           echo "MSRV: $v"
 
@@ -66,6 +74,16 @@ jobs:
       # RUSTUP_TOOLCHAIN overrides it so this job really runs the MSRV compiler.
       # --locked: Cargo.lock is replay identity; unlocked resolve can pull
       # packages whose rust-version exceeds the declared MSRV.
+      # The workspace manifest enables the nightly-only `trim-paths` cargo feature for
+      # the wasm profiles; a stable MSRV cargo refuses to parse it. Strip exactly those
+      # lines in this throwaway CI checkout (never committed); Cargo.lock is unaffected
+      # and `--locked` still holds.
+      - name: Strip nightly-only manifest keys (CI checkout only)
+        run: |
+          set -euo pipefail
+          sed -i '/^cargo-features *=/d; /^trim-paths *=/d' Cargo.toml
+          ! grep -n 'trim-paths' Cargo.toml
+
       - name: cargo build (MSRV)
         working-directory: affidavit-core
         env:

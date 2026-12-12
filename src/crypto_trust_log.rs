@@ -6,7 +6,7 @@
 //!
 //! BINDING LAW: every [`crate::crypto_trust_verify::CryptoStandingReceipt`] the
 //! plane mints is recorded here exactly once, and the same act appends exactly
-//! one Merkle leaf equal to BLAKE3 over the receipt's `envelope_commitment`
+//! one Merkle leaf equal to SHA-512 over the receipt's `envelope_commitment`
 //! hex. The commitment check ([`LogOpsError::CommitmentMismatch`], refused
 //! BEFORE any state changes) is the tooth that binds log leaf i to journal
 //! entry i: an audit re-derives the entire leaf set from the journal entries
@@ -33,7 +33,8 @@
 //! variant; nothing panics, coerces, or fakes. A refused [`TrustLogOps::record`]
 //! leaves no partial state behind.
 
-use crate::crypto_trust_canonical::digest;
+use affidavit_core::digest::{sha512, sha512_domain};
+
 use crate::crypto_trust_es256::{verify_es256, Es256SigningKey};
 use crate::crypto_trust_journal::{record_receipt, JournalEntry, JournalError, StandingJournal};
 use crate::crypto_trust_transparency::{InclusionProof, TransparencyError, TransparencyLog};
@@ -65,10 +66,10 @@ pub type LeafIndex = u64;
 /// variant names the exact law that broke.
 #[derive(Debug, thiserror::Error)]
 pub enum LogOpsError {
-    /// The caller's commitment is not BLAKE3 over the receipt's
+    /// The caller's commitment is not SHA-512 over the receipt's
     /// `envelope_commitment` hex: the leaf would not bind the receipt to the
     /// log. Refused before any state changes.
-    #[error("commitment mismatch: leaf must be blake3 of the receipt envelope_commitment hex")]
+    #[error("commitment mismatch: leaf must be sha512 of the receipt envelope_commitment hex")]
     CommitmentMismatch,
     /// The standing journal refused or failed verification (chain broken,
     /// sequence gap, serialization); the message carries the underlying
@@ -133,51 +134,56 @@ pub struct SignedTreeHead {
 /// `digest(HEAD_SIGNING_DOMAIN, [kid, tree_size-le, head])`. The little-endian
 /// size and the length-prefixed parts of [`digest`] keep pre-images
 /// unambiguous under concatenation.
-fn head_preimage(kid: &str, tree_size: u64, head: &[u8; 32]) -> [u8; 32] {
-    digest(
-        HEAD_SIGNING_DOMAIN,
+fn head_preimage(kid: &str, tree_size: u64, head: &[u8; 64]) -> [u8; 64] {
+    sha512_domain(
+        HEAD_SIGNING_DOMAIN.as_bytes(),
         &[kid.as_bytes(), &tree_size.to_le_bytes(), head],
     )
 }
 
-/// Lowercase-hex rendering (the wire form of every 32-byte field here).
+/// Lowercase-hex rendering (the wire form of every 64-byte field here).
 fn hex_encode(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut s = String::with_capacity(bytes.len() * 2);
     for b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
+        s.push(char::from(
+            HEX.get(usize::from(b >> 4)).copied().unwrap_or(b'0'),
+        ));
+        s.push(char::from(
+            HEX.get(usize::from(b & 0x0f)).copied().unwrap_or(b'0'),
+        ));
     }
     s
 }
 
-/// Decodes exactly 64 hex characters into a 32-byte digest; anything else is a
+/// Decodes exactly 128 hex characters into a 64-byte digest; anything else is a
 /// typed [`LogOpsError::Serialization`] — never a coercion.
-fn hex_decode_32(s: &str) -> Result<[u8; 32], LogOpsError> {
+fn hex_decode_64(s: &str) -> Result<[u8; 64], LogOpsError> {
     let bytes = s.as_bytes();
-    if bytes.len() != 64 {
+    if bytes.len() != 128 {
         return Err(LogOpsError::Serialization(format!(
-            "digest hex must be 64 characters, got {}",
+            "digest hex must be 128 characters, got {}",
             bytes.len()
         )));
     }
-    let mut out = [0u8; 32];
-    for (i, pair) in bytes.chunks_exact(2).enumerate() {
-        let hi = (pair[0] as char)
-            .to_digit(16)
-            .ok_or_else(|| LogOpsError::Serialization(format!("invalid hex digit in {s:?}")))?;
-        let lo = (pair[1] as char)
-            .to_digit(16)
-            .ok_or_else(|| LogOpsError::Serialization(format!("invalid hex digit in {s:?}")))?;
-        out[i] = ((hi << 4) | lo) as u8;
+    let bad = || LogOpsError::Serialization(format!("invalid hex digit in {s:?}"));
+    let mut out = [0u8; 64];
+    for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+        let (hi_c, lo_c) = match pair {
+            [hi, lo] => (*hi, *lo),
+            _ => return Err(bad()),
+        };
+        let hi = (hi_c as char).to_digit(16).ok_or_else(bad)?;
+        let lo = (lo_c as char).to_digit(16).ok_or_else(bad)?;
+        *slot = ((hi << 4) | lo) as u8;
     }
     Ok(out)
 }
 
-/// The lawful log leaf for an envelope commitment: BLAKE3 over the commitment
+/// The lawful log leaf for an envelope commitment: SHA-512 over the commitment
 /// hex (the binding between a journal entry and its log leaf).
-fn commitment_leaf(envelope_commitment: &str) -> [u8; 32] {
-    blake3::hash(envelope_commitment.as_bytes()).into()
+fn commitment_leaf(envelope_commitment: &str) -> [u8; 64] {
+    sha512(envelope_commitment.as_bytes())
 }
 
 impl SignedTreeHead {
@@ -188,7 +194,7 @@ impl SignedTreeHead {
         signer: &Es256SigningKey,
         kid: &str,
         tree_size: u64,
-        head: &[u8; 32],
+        head: &[u8; 64],
         now: u64,
     ) -> Self {
         let preimage = head_preimage(kid, tree_size, head);
@@ -208,7 +214,7 @@ impl SignedTreeHead {
 /// well-formed head that does not verify (wrong key, tampered field);
 /// malformed key, signature, or head-hex bytes are typed refusals.
 pub fn verify_head(head: &SignedTreeHead, public_key_sec1: &[u8]) -> Result<bool, LogOpsError> {
-    let head_bytes = hex_decode_32(&head.head_hex)?;
+    let head_bytes = hex_decode_64(&head.head_hex)?;
     let preimage = head_preimage(&head.kid, head.tree_size, &head_bytes);
     verify_es256(public_key_sec1, &preimage, &head.signature)
         .map_err(|err| LogOpsError::Signing(err.to_string()))
@@ -243,7 +249,7 @@ impl OpsWireRecord {
         Ok(serde_json::to_string(&line)?)
     }
 
-    fn leaf_line(leaf: &[u8; 32]) -> Result<String, LogOpsError> {
+    fn leaf_line(leaf: &[u8; 64]) -> Result<String, LogOpsError> {
         let line = OpsWireRecord {
             format: OPS_FORMAT.to_string(),
             kind: "leaf".to_string(),
@@ -319,13 +325,13 @@ impl TrustLogOps {
     }
 
     /// The log leaf at `index`, when it exists.
-    pub fn leaf(&self, index: u64) -> Option<&[u8; 32]> {
+    pub fn leaf(&self, index: u64) -> Option<&[u8; 64]> {
         self.log.leaf(index)
     }
 
     /// THE LAW — record one minted receipt in one transition:
     ///
-    /// 0. the caller's `commitment` MUST equal BLAKE3 over the receipt's
+    /// 0. the caller's `commitment` MUST equal SHA-512 over the receipt's
     ///    `envelope_commitment` hex — otherwise
     ///    [`LogOpsError::CommitmentMismatch`] and NO state changes;
     /// 1. the receipt is journaled via
@@ -343,7 +349,7 @@ impl TrustLogOps {
     pub fn record(
         &mut self,
         receipt: &CryptoStandingReceipt,
-        commitment: [u8; 32],
+        commitment: [u8; 64],
         signer: &Es256SigningKey,
         signer_kid: &str,
         now: u64,
@@ -379,7 +385,7 @@ impl TrustLogOps {
     /// RFC 9162 inclusion proof for leaf `leaf` against the current tree,
     /// paired with the current head bytes it must be verified against. An
     /// out-of-range index is a typed [`LogOpsError::Transparency`].
-    pub fn prove_inclusion(&self, leaf: u64) -> Result<(InclusionProof, [u8; 32]), LogOpsError> {
+    pub fn prove_inclusion(&self, leaf: u64) -> Result<(InclusionProof, [u8; 64]), LogOpsError> {
         let proof = self.log.inclusion_proof(leaf)?;
         Ok((proof, self.log.head()))
     }
@@ -466,7 +472,7 @@ impl TrustLogOps {
     /// trusted. Empty (or whitespace-only) input loads the empty state.
     pub fn from_jsonl(s: &str) -> Result<Self, LogOpsError> {
         let mut entries: Vec<JournalEntry> = Vec::new();
-        let mut leaves: Vec<[u8; 32]> = Vec::new();
+        let mut leaves: Vec<[u8; 64]> = Vec::new();
         let mut heads: Vec<SignedTreeHead> = Vec::new();
         for line in s.lines() {
             if line.trim().is_empty() {
@@ -487,7 +493,7 @@ impl TrustLogOps {
                     let leaf_hex = wire.leaf_hex.ok_or_else(|| {
                         LogOpsError::Serialization("leaf line without leaf_hex".to_string())
                     })?;
-                    leaves.push(hex_decode_32(&leaf_hex)?);
+                    leaves.push(hex_decode_64(&leaf_hex)?);
                 }
                 "head" => heads.push(wire.head.ok_or_else(|| {
                     LogOpsError::Serialization("head line without head".to_string())
@@ -538,15 +544,18 @@ mod tests {
     /// The transparency-log signer's key id.
     const SIGNER_KID: &str = "afk1_transparency-log-ops";
 
-    /// Builds a real ES256 signing key and its registry record (mirrors the
-    /// rendered crypto_trust_verify court fixture — real bodies throughout).
-    fn es256_fixture(tag: u8) -> (Es256SigningKey, KeyRecord) {
-        let signing = Es256SigningKey::from_seed(&[tag; 32]).expect("valid scalar seed");
-        let public = PublicKeyMaterial::Es256Sec1(signing.public_key_sec1());
-        let fingerprint = fingerprint_public_key(AlgorithmId::Es256, &public);
+    /// Builds a real ML-DSA-87 signing key, its public key bytes, and its
+    /// registry record (mirrors the rendered crypto_trust_verify court
+    /// fixture — real bodies throughout).
+    fn mldsa87_fixture(tag: u8) -> (affidavit_core::MlDsa87Secret, Vec<u8>, KeyRecord) {
+        let mut seed = [0x5Cu8; 32];
+        seed[0] = tag;
+        let (signing, pk) = affidavit_core::pqc::mldsa87_keygen(&seed);
+        let public = PublicKeyMaterial::MlDsa87(pk.to_vec());
+        let fingerprint = fingerprint_public_key(AlgorithmId::MlDsa87, &public);
         let record = KeyRecord {
             id: KeyId::from_fingerprint(&fingerprint),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             fingerprint,
             custodian: CustodianIdentity {
                 subject: "subject-a".to_string(),
@@ -557,16 +566,16 @@ mod tests {
             public_key: public,
             created_epoch: NOW - 1_000,
         };
-        (signing, record)
+        (signing, pk.to_vec(), record)
     }
 
     /// A fresh, in-window envelope naming `kid`.
     fn envelope(kid: &KeyId, nonce: [u8; 16]) -> SignatureEnvelope {
         SignatureEnvelope {
             version: ENVELOPE_VERSION.to_string(),
-            algorithm: AlgorithmId::Es256,
+            algorithm: AlgorithmId::MlDsa87,
             key_id: kid.clone(),
-            profile: CryptoProfile::Classical,
+            profile: CryptoProfile::Pqc,
             policy_epoch: 1,
             revocation_epoch: 0,
             generation: 1,
@@ -578,7 +587,8 @@ mod tests {
             subject_digest: crate::crypto_trust_canonical::digest(
                 crate::crypto_trust_canonical::DOMAIN_TAG,
                 &[b"subject-a"],
-            ),
+            )
+            .to_vec(),
             audience: "affidavit.seal".to_string(), // policy allowlist (see certify_signed)
         }
     }
@@ -597,11 +607,18 @@ mod tests {
 
     /// Mints a REAL valid receipt through the real verification engine.
     fn mint(tag: u8) -> CryptoStandingReceipt {
-        let (signing, record) = es256_fixture(tag);
+        let (signing, pk, record) = mldsa87_fixture(tag);
         let env = envelope(&record.id, [tag; 16]);
-        let signature = signing.sign(&env.signing_input_checked().expect("canonical pre-image"));
+        let input = env.signing_input_checked().expect("canonical pre-image");
+        let signature = affidavit_core::pqc::mldsa87_sign(
+            &signing,
+            &input,
+            crate::crypto_trust_verify::ENVELOPE_SIGN_CTX,
+            affidavit_core::pqc::SignMode::Deterministic,
+        )
+        .expect("fixture signature");
         engine_with(&record)
-            .certify_signed(&env, &signature, "subject-a", &signing)
+            .certify_signed(&env, &signature, "subject-a", &signing, &pk)
             .expect("VALID verdict mints a receipt")
     }
 
@@ -616,8 +633,8 @@ mod tests {
 
     /// The lawful leaf commitment for a receipt (the tooth's own law,
     /// recomputed independently in the court).
-    fn leaf_commitment(receipt: &CryptoStandingReceipt) -> [u8; 32] {
-        blake3::hash(receipt.envelope_commitment.as_bytes()).into()
+    fn leaf_commitment(receipt: &CryptoStandingReceipt) -> [u8; 64] {
+        affidavit_core::digest::sha512(receipt.envelope_commitment.as_bytes())
     }
 
     /// Records real receipts for `tags` into a fresh ops surface.
@@ -673,12 +690,14 @@ mod tests {
         );
         ops.journal().verify_chain().expect("chain verifies");
 
-        // Binding law: leaf i is BLAKE3 of journal entry i's envelope
+        // Binding law: leaf i is SHA-512 of journal entry i's envelope
         // commitment hex, and the journaled identity is the receipt's verbatim.
         for (i, entry) in ops.journal().entries().iter().enumerate() {
             assert_eq!(
                 ops.leaf(i as u64),
-                Some(&blake3::hash(entry.envelope_commitment.as_bytes()).into()),
+                Some(&affidavit_core::digest::sha512(
+                    entry.envelope_commitment.as_bytes()
+                )),
                 "leaf {i} must bind journal entry {i}"
             );
             assert_eq!(entry.standing, "VALID");
@@ -874,7 +893,7 @@ mod tests {
         assert!(matches!(verify_head(&tampered, &signer_pk()), Ok(false)));
         // Tampered head hex: decodes, commits a different tree.
         let mut tampered = head.clone();
-        tampered.head_hex = hex_encode(&[0u8; 32]);
+        tampered.head_hex = hex_encode(&[0u8; 64]);
         assert!(matches!(verify_head(&tampered, &signer_pk()), Ok(false)));
         // Tampered kid: the signer identity is bound into the pre-image.
         let mut tampered = head.clone();
@@ -889,7 +908,7 @@ mod tests {
         ));
         // Non-hex head hex: the typed Serialization refusal.
         let mut broken_hex = head.clone();
-        broken_hex.head_hex = "zz".repeat(32);
+        broken_hex.head_hex = "zz".repeat(64);
         assert!(matches!(
             verify_head(&broken_hex, &signer_pk()),
             Err(LogOpsError::Serialization(_))
@@ -1061,7 +1080,7 @@ mod tests {
     fn error_display_strings_are_wire_stable() {
         assert_eq!(
             LogOpsError::CommitmentMismatch.to_string(),
-            "commitment mismatch: leaf must be blake3 of the receipt envelope_commitment hex"
+            "commitment mismatch: leaf must be sha512 of the receipt envelope_commitment hex"
         );
         assert_eq!(
             LogOpsError::Journal("chain".to_string()).to_string(),

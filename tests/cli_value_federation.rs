@@ -69,59 +69,46 @@ fn admitted_source(dir: &TempDir) -> String {
     "source.json".to_string()
 }
 
-const ALIVE_OBSERVATION: &str = r#"{
-  "subject": {
-    "subject": "seanchatmangpt/affidavit",
-    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "candidate": "cccccccccccccccccccccccccccccccccccccccc"
-  },
-  "observation_commitment": "0000000000000000000000000000000000000000000000000000000000000000",
-  "standing": "ALIVE",
-  "execution": {
-    "command": "cargo test --all-targets",
-    "exit_code": 0,
-    "result_commitment": "1111111111111111111111111111111111111111111111111111111111111111"
-  },
-  "verification": {
-    "command": "cargo clippy --all-targets -- -D warnings",
-    "exit_code": 0,
-    "report_commitment": "2222222222222222222222222222222222222222222222222222222222222222"
-  },
-  "replay": {
-    "command": "just validate",
-    "environment_commitment": "3333333333333333333333333333333333333333333333333333333333333333"
-  },
-  "previous_receipt": null
-}"#;
+/// A SHA-512 commitment (128 lowercase hex chars) filled with one nibble.
+fn digest(nibble: char) -> String {
+    nibble.to_string().repeat(128)
+}
 
-/// Standing observation differing only in one digest field — same shape, so
-/// the sealed standing receipts must differ.
-const ALIVE_OBSERVATION_B: &str = r#"{
-  "subject": {
-    "subject": "seanchatmangpt/affidavit",
-    "base": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-    "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "candidate": "dddddddddddddddddddddddddddddddddddddddd"
-  },
-  "observation_commitment": "0000000000000000000000000000000000000000000000000000000000000000",
-  "standing": "ALIVE",
-  "execution": {
-    "command": "cargo test --all-targets",
-    "exit_code": 0,
-    "result_commitment": "1111111111111111111111111111111111111111111111111111111111111111"
-  },
-  "verification": {
-    "command": "cargo clippy --all-targets -- -D warnings",
-    "exit_code": 0,
-    "report_commitment": "2222222222222222222222222222222222222222222222222222222222222222"
-  },
-  "replay": {
-    "command": "just validate",
-    "environment_commitment": "3333333333333333333333333333333333333333333333333333333333333333"
-  },
-  "previous_receipt": null
-}"#;
+/// Standing observation whose subject candidate is `candidate_nibble` x40.
+/// Varying only that nibble yields same-shape observations, so the sealed
+/// standing receipts must differ.
+fn alive_observation_candidate(candidate_nibble: char) -> String {
+    let value = serde_json::json!({
+        "subject": {
+            "subject": "seanchatmangpt/affidavit",
+            "base": "a".repeat(40),
+            "tree": "b".repeat(40),
+            "candidate": candidate_nibble.to_string().repeat(40),
+        },
+        "observation_commitment": digest('0'),
+        "standing": "ALIVE",
+        "execution": {
+            "command": "cargo test --all-targets",
+            "exit_code": 0,
+            "result_commitment": digest('1'),
+        },
+        "verification": {
+            "command": "cargo clippy --all-targets -- -D warnings",
+            "exit_code": 0,
+            "report_commitment": digest('2'),
+        },
+        "replay": {
+            "command": "just validate",
+            "environment_commitment": digest('3'),
+        },
+        "previous_receipt": null,
+    });
+    serde_json::to_string_pretty(&value).expect("serializes")
+}
+
+fn alive_observation_text() -> String {
+    alive_observation_candidate('c')
+}
 
 fn errc_observation(commitment: &str) -> serde_json::Value {
     serde_json::json!({
@@ -142,16 +129,16 @@ fn errc_observation(commitment: &str) -> serde_json::Value {
                 "baseline": 4,
                 "candidate": 0,
             },
-            "evidence_commitment": "6".repeat(64),
+            "evidence_commitment": digest('6'),
         }],
         "preserved_invariants": [{
             "id": "certify-not-decide",
             "statement": "The CLI reaches the kernel's laws; it never adds one.",
-            "evidence_commitment": "7".repeat(64),
+            "evidence_commitment": digest('7'),
         }],
         "replay": {
             "command": "cargo test --test cli_value_federation",
-            "environment_commitment": "8".repeat(64),
+            "environment_commitment": digest('8'),
         },
         "previous_receipt": null,
     })
@@ -208,7 +195,7 @@ fn seal_errc(dir: &TempDir, source: &str, observation: &str) -> String {
 fn v1_standing_certify_full_accept_roundtrip() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(&dir);
-    let observation = write(&dir, "obs.json", ALIVE_OBSERVATION);
+    let observation = write(&dir, "obs.json", &alive_observation_text());
 
     seal_standing(&dir, &source, &observation, "standing.json");
 
@@ -226,7 +213,7 @@ fn v1_standing_certify_full_accept_roundtrip() {
 fn v2_standing_verify_accepts_the_sealed_receipt() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(&dir);
-    let observation = write(&dir, "obs.json", ALIVE_OBSERVATION);
+    let observation = write(&dir, "obs.json", &alive_observation_text());
     seal_standing(&dir, &source, &observation, "standing.json");
 
     affi(&dir)
@@ -294,11 +281,7 @@ fn v4_plain_text_observation_is_typed_usage_error_column_precise() {
 fn v5_errc_certify_seals_and_errc_verify_reverifies() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(&dir);
-    let observation = write(
-        &dir,
-        "errc-obs.json",
-        &errc_observation_json(&"5".repeat(64)),
-    );
+    let observation = write(&dir, "errc-obs.json", &errc_observation_json(&digest('5')));
 
     let sealed_path = seal_errc(&dir, &source, &observation);
 
@@ -319,11 +302,7 @@ fn v5_errc_certify_seals_and_errc_verify_reverifies() {
 fn v6_errc_assure_names_each_missing_witness_field() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(&dir);
-    let observation = write(
-        &dir,
-        "errc-obs.json",
-        &errc_observation_json(&"5".repeat(64)),
-    );
+    let observation = write(&dir, "errc-obs.json", &errc_observation_json(&digest('5')));
     let parent = seal_errc(&dir, &source, &observation);
 
     // One witness struct whose only field is claim_id — every other mandatory
@@ -360,7 +339,7 @@ fn v7_errc_verify_assurance_rejects_wrong_profile_input() {
     let source = admitted_source(&dir);
 
     // A valid sealed *standing* receipt is still the wrong profile here.
-    let obs = write(&dir, "obs.json", ALIVE_OBSERVATION);
+    let obs = write(&dir, "obs.json", &alive_observation_text());
     seal_standing(&dir, &source, &obs, "standing.json");
 
     affi(&dir)
@@ -403,7 +382,7 @@ fn v8_ecosystem_typed_escalations_are_column_precise() {
 
     // A sealed standing receipt fed to `ecosystem verify` is the wrong profile:
     // typed REJECT, never a silent reinterpretation.
-    let obs = write(&dir, "obs.json", ALIVE_OBSERVATION);
+    let obs = write(&dir, "obs.json", &alive_observation_text());
     seal_standing(&dir, &source, &obs, "standing.json");
     affi(&dir)
         .args(["ecosystem", "verify", "--receipt", "standing.json"])
@@ -424,11 +403,11 @@ fn v9_sealed_outputs_differ_per_input() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(&dir);
 
-    let obs_a = write(&dir, "obs-a.json", ALIVE_OBSERVATION);
+    let obs_a = write(&dir, "obs-a.json", &alive_observation_text());
     seal_standing(&dir, &source, &obs_a, "standing-a.json");
     let sealed_a = fs::read_to_string(dir.path().join("standing-a.json")).expect("read");
 
-    let obs_b = write(&dir, "obs-b.json", ALIVE_OBSERVATION_B);
+    let obs_b = write(&dir, "obs-b.json", &alive_observation_candidate('d'));
     seal_standing(&dir, &source, &obs_b, "standing-b.json");
     let sealed_b = fs::read_to_string(dir.path().join("standing-b.json")).expect("read");
 
@@ -452,14 +431,10 @@ fn v10_verify_refuses_foreign_profiles() {
     let dir = TempDir::new().expect("tempdir");
     let source = admitted_source(&dir);
 
-    let obs = write(&dir, "obs.json", ALIVE_OBSERVATION);
+    let obs = write(&dir, "obs.json", &alive_observation_text());
     seal_standing(&dir, &source, &obs, "standing.json");
 
-    let errc_obs = write(
-        &dir,
-        "errc-obs.json",
-        &errc_observation_json(&"5".repeat(64)),
-    );
+    let errc_obs = write(&dir, "errc-obs.json", &errc_observation_json(&digest('5')));
     let errc_sealed = seal_errc(&dir, &source, &errc_obs);
 
     affi(&dir)

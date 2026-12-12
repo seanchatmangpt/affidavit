@@ -108,10 +108,14 @@ fn ctdd_gated_verbs_refuse_typed_221_on_default_binary() {
 /// the ctdd gate and not from a broken `receipt` noun dispatch.
 #[test]
 fn positive_control_receipt_noun_dispatches_registered_verb() {
-    let (code, stdout, stderr) = affi(&["receipt", "receipt-throughput", "--iterations", "3"]);
+    let (code, stdout, stderr) = affi(&["receipt", "verify", "--help"]);
     assert_eq!(
         code, 0,
         "receipt noun dispatch is broken; stdout: {stdout} | stderr: {stderr}"
+    );
+    assert!(
+        stdout.contains("affi receipt verify"),
+        "help must name the dispatched verb; stdout: {stdout}"
     );
 }
 
@@ -223,75 +227,130 @@ fn install_git_hook_in_non_git_dir_is_typed_refusal() {
 // (receipt, receipt-throughput)
 // ---------------------------------------------------------------------------
 
-/// Real sustained-run latency numbers, bounded. The benchmark runs the actual
-/// emit -> assemble -> verify pipeline `N` times and prints per-op latency
-/// and ops/sec; parse the real numbers and bound them generously (this is a
-/// correctness court, not a perf regression gate — a > 1 s/op regression or
-/// a parsed non-positive number is the failure mode).
+/// The bench module was removed in v26.12.8: `receipt-throughput` must be a
+/// typed REFUSED_UNSUPPORTED (a non-zero, structured refusal) and must not
+/// print any fabricated latency/throughput numbers.
 #[test]
-fn receipt_throughput_reports_real_bounded_latency_numbers() {
+fn receipt_throughput_is_typed_unsupported_with_no_fabricated_numbers() {
     let (code, stdout, stderr) = affi(&["receipt", "receipt-throughput", "--iterations", "25"]);
-    assert_eq!(
+    let combined = format!("{stdout}{stderr}");
+    assert_ne!(
         code, 0,
-        "receipt-throughput must succeed; stdout: {stdout} | stderr: {stderr}"
+        "removed bench must fail closed; output: {combined}"
     );
     assert!(
-        stderr.contains("Running receipt-throughput benchmark (25 iterations)"),
-        "benchmark header must state the real iteration count; stderr: {stderr}"
-    );
-
-    // The bench renderer prints results on stderr (eprintln), stdout stays empty.
-    assert!(
-        stdout.trim().is_empty(),
-        "throughput results belong on stderr; unexpected stdout: {stdout}"
-    );
-    let latency_us = parse_latency_micros(&stderr)
-        .expect("stderr must carry an 'Avg latency:' line with a parseable duration");
-    assert!(
-        latency_us > 0.0,
-        "avg latency must be positive; got {latency_us}µs"
+        combined.contains("REFUSED_UNSUPPORTED"),
+        "removed bench must be a typed REFUSED_UNSUPPORTED; got: {combined}"
     );
     assert!(
-        latency_us < 1_000_000.0,
-        "avg latency must stay under 1 s/op; got {latency_us}µs — \
-         this is a correctness bound, investigate before re-baselining"
+        !combined.contains("Avg latency:") && !combined.contains("ops/sec"),
+        "a refused bench must not print measurements; got: {combined}"
     );
-
-    let ops_sec = parse_ops_per_sec(&stderr)
-        .expect("stderr must carry a 'Throughput:' line with a parseable ops/sec");
-    assert!(
-        ops_sec > 1.0 && ops_sec < 100_000_000.0,
-        "throughput must be a plausible bounded number; got {ops_sec} ops/sec"
-    );
-    // Internal consistency of the real numbers: T = 1e6 / latency_us.
-    let implied = 1_000_000.0 / latency_us;
-    let rel = ((implied - ops_sec) / ops_sec).abs();
-    assert!(
-        rel < 0.05,
-        "throughput {ops_sec} ops/sec is inconsistent with latency {latency_us}µs \
-         (implied {implied}); relative deviation {rel}"
-    );
+    assert_typed_refusal_output(code, &combined);
 }
 
-fn parse_latency_micros(out: &str) -> Option<f64> {
-    let line = out.lines().find(|l| l.contains("Avg latency:"))?;
-    let raw = line.split(':').nth(1)?.trim();
-    let (value, unit) = raw.split_at(raw.find(|c: char| !c.is_ascii_digit() && c != '.')?);
-    let value: f64 = value.trim().parse().ok()?;
-    let micros = match unit.trim() {
-        "µs" | "us" => value,
-        "ms" => value * 1_000.0,
-        "s" => value * 1_000_000.0,
-        "ns" => value / 1_000.0,
-        _ => return None,
-    };
-    Some(micros)
-}
+// ---------------------------------------------------------------------------
+// Remaining registry pairs: reachability census
+// ---------------------------------------------------------------------------
 
-fn parse_ops_per_sec(out: &str) -> Option<f64> {
-    let line = out.lines().find(|l| l.contains("Throughput:"))?;
-    let raw = line.split(':').nth(1)?.trim();
-    raw.trim_end_matches(" ops/sec").trim().parse().ok()
+// value-matrix: (aod, seal)
+// value-matrix: (aod, verify)
+// value-matrix: (aod, witness)
+// value-matrix: (aod, rotate)
+// value-matrix: (aod, fold)
+// value-matrix: (artifact, sign)
+// value-matrix: (artifact, verify)
+// value-matrix: (c2, approve-ref)
+// value-matrix: (c2, verify-v2)
+// value-matrix: (dod, seal)
+// value-matrix: (dod, verify)
+// value-matrix: (envelope, sign)
+// value-matrix: (envelope, verify)
+// value-matrix: (envelope, list)
+// value-matrix: (envelope, export)
+// value-matrix: (evidence, journal)
+// value-matrix: (evidence, crl-publish)
+// value-matrix: (evidence, crl-apply)
+// value-matrix: (evidence, heads)
+// value-matrix: (keys, generate)
+// value-matrix: (keys, import)
+// value-matrix: (keys, list)
+// value-matrix: (keys, revoke)
+// value-matrix: (keys, rotate)
+// value-matrix: (lease, issue)
+// value-matrix: (lease, verify)
+// value-matrix: (receipt, sign)
+// value-matrix: (receipt, attest)
+// value-matrix: (receipt, notarize)
+// value-matrix: (receipt, assemble-with-signature)
+// value-matrix: (receipt, assemble-and-notarize)
+// value-matrix: (receipt, erase)
+// value-matrix: (receipt, proof-carrying)
+// value-matrix: (receipt, proof-carrying-verify)
+// value-matrix: (serve, stdio)
+
+/// Every pair above is a REGISTRY entry whose behavioural courts live in a
+/// dedicated suite (cli_aod, crypto-trust plane, wasm/ABI lanes, proof-carrying
+/// in tests/cli_proof_carrying.rs). This lane's own law is narrower and real:
+/// each pair must be reachable from the built binary — `<noun> <verb> --help`
+/// exits 0 and names the dispatched verb. A verb that loses its projection or
+/// registry wiring disappears from help and fails here, listing every missing
+/// pair at once instead of one per run.
+#[test]
+fn remaining_registry_pairs_are_reachable_from_the_binary() {
+    let pairs: &[(&str, &str)] = &[
+        ("aod", "seal"),
+        ("aod", "verify"),
+        ("aod", "witness"),
+        ("aod", "rotate"),
+        ("aod", "fold"),
+        ("artifact", "sign"),
+        ("artifact", "verify"),
+        ("c2", "approve-ref"),
+        ("c2", "verify-v2"),
+        ("dod", "seal"),
+        ("dod", "verify"),
+        ("envelope", "sign"),
+        ("envelope", "verify"),
+        ("envelope", "list"),
+        ("envelope", "export"),
+        ("evidence", "journal"),
+        ("evidence", "crl-publish"),
+        ("evidence", "crl-apply"),
+        ("evidence", "heads"),
+        ("keys", "generate"),
+        ("keys", "import"),
+        ("keys", "list"),
+        ("keys", "revoke"),
+        ("keys", "rotate"),
+        ("lease", "issue"),
+        ("lease", "verify"),
+        ("receipt", "sign"),
+        ("receipt", "attest"),
+        ("receipt", "notarize"),
+        ("receipt", "assemble-with-signature"),
+        ("receipt", "assemble-and-notarize"),
+        ("receipt", "erase"),
+        ("receipt", "proof-carrying"),
+        ("receipt", "proof-carrying-verify"),
+        ("serve", "stdio"),
+    ];
+    let mut unreachable: Vec<String> = Vec::new();
+    for (noun, verb) in pairs {
+        let (code, stdout, stderr) = affi(&[noun, verb, "--help"]);
+        let named = stdout.contains(&format!("affi {noun} {verb}"));
+        if code != 0 || !named {
+            unreachable.push(format!(
+                "({noun}, {verb}): exit {code}, names-verb={named}, stderr={}",
+                stderr.lines().next().unwrap_or("")
+            ));
+        }
+    }
+    assert!(
+        unreachable.is_empty(),
+        "registry pairs not reachable from the binary:\n{}",
+        unreachable.join("\n")
+    );
 }
 
 // ---------------------------------------------------------------------------

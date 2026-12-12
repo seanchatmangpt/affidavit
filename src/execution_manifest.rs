@@ -84,7 +84,9 @@ impl ExecutionManifest {
         self.validate()?;
         let bytes =
             serde_json::to_vec(self).map_err(|_| ManifestRefusal::InvalidManifest("serialize"))?;
-        Ok(blake3::hash(&bytes).to_hex().to_string())
+        Ok(crate::types::hex_lower(&affidavit_core::digest::sha512(
+            &bytes,
+        )))
     }
 
     /// Produce the compact receipt binding for this exact manifest.

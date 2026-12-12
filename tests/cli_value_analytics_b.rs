@@ -551,8 +551,11 @@ fn trend_analysis_incident_metric_counts_real_incidents() {
 // variance — real measurements
 // ============================================================================
 
+// The bench module was removed in v26.12.8: `variance` is a typed
+// REFUSED_UNSUPPORTED on every input shape — never a fabricated measurement.
+
 #[test]
-fn variance_measures_a_real_receipt_with_real_iterations() {
+fn variance_on_a_real_receipt_is_typed_unsupported_with_no_measurement() {
     let w = World::new();
     make_receipt(
         &w.dir("receipts"),
@@ -561,68 +564,51 @@ fn variance_measures_a_real_receipt_with_real_iterations() {
         &[("test", "art1:artifact"), ("deploy", "art1:artifact")],
     );
     let receipt = w.dir("receipts").join("a.json");
-    let raw = affi(w.root())
-        .args([
-            "receipt",
+    let combined = refusal(
+        w.root(),
+        &[
             "variance",
             "--receipt",
             receipt.to_str().unwrap(),
             "--iterations",
             "7",
-        ])
-        .output()
-        .expect("affi runs");
-    assert!(
-        raw.status.success(),
-        "variance on a real receipt must exit 0: {}",
-        String::from_utf8_lossy(&raw.stderr)
-    );
-    let stderr = String::from_utf8_lossy(&raw.stderr).to_string();
-    assert!(
-        stderr.contains("Iterations: 7"),
-        "measurement must carry the real iteration count: {stderr}"
+        ],
     );
     assert!(
-        stderr.contains("Avg time:"),
-        "measurement must carry a real timing: {stderr}"
+        combined.contains("REFUSED_UNSUPPORTED"),
+        "typed refusal required: {combined}"
+    );
+    assert!(
+        !combined.contains("Avg time:") && !combined.contains("Iterations: 7"),
+        "a refused verb must not print a fabricated measurement: {combined}"
     );
 }
 
 #[test]
-fn variance_suite_mode_reports_the_suite() {
+fn variance_suite_mode_is_typed_unsupported() {
     let w = World::new();
-    let stderr = affi(w.root())
-        .args(["receipt", "variance"])
-        .output()
-        .expect("affi runs");
+    let combined = refusal(w.root(), &["variance"]);
     assert!(
-        stderr.status.success(),
-        "suite mode must exit 0: {}",
-        String::from_utf8_lossy(&stderr.stderr)
+        combined.contains("REFUSED_UNSUPPORTED"),
+        "typed refusal required: {combined}"
     );
-    let err = String::from_utf8_lossy(&stderr.stderr).to_string();
     assert!(
-        err.contains("standard variance suite"),
-        "suite mode must report itself: {err}"
+        !combined.contains("standard variance suite"),
+        "a refused verb must not report a suite run: {combined}"
     );
 }
 
 #[test]
-fn variance_refuses_a_missing_receipt() {
+fn variance_on_a_missing_receipt_still_fails_closed() {
     let w = World::new();
     let missing = w.root().join("no-such-receipt.json");
-    let raw = affi(w.root())
-        .args([
-            "receipt",
-            "variance",
-            "--receipt",
-            missing.to_str().unwrap(),
-        ])
-        .output()
-        .expect("affi runs");
+    let combined = refusal(
+        w.root(),
+        &["variance", "--receipt", missing.to_str().unwrap()],
+    );
     assert!(
-        !raw.status.success(),
-        "variance on a missing receipt must fail, not silently measure nothing"
+        combined.contains("REFUSED_"),
+        "variance on a missing receipt must be a typed refusal: {combined}"
     );
 }
 

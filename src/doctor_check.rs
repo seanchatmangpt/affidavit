@@ -1,6 +1,4 @@
 //! `DoctorCheck` framework — linkme-based registry of environment health checks.
-// linkme uses #[link_section] internally (required for distributed_slice).
-#![allow(unsafe_code)]
 //!
 //! Each check is a zero-size type implementing [`DoctorCheck`] that is registered
 //! into the [`DOCTOR_CHECKS`] distributed slice at link time.  The `affi doctor`
@@ -9,8 +7,7 @@
 //! # Adding a check
 //!
 //! ```rust,ignore
-//! use linkme::distributed_slice;
-//! use affidavit::doctor_check::{DoctorCheck, Finding, FindingStatus, DOCTOR_CHECKS};
+//! use affidavit::doctor_check::{DoctorCheck, Finding, FindingStatus};
 //!
 //! struct MyCheck;
 //! impl DoctorCheck for MyCheck {
@@ -19,12 +16,8 @@
 //!         vec![Finding::ok("my-check", "all good")]
 //!     }
 //! }
-//!
-//! #[distributed_slice(DOCTOR_CHECKS)]
-//! static MY_CHECK: &dyn DoctorCheck = &MyCheck;
+//! // then add `&MyCheck` to the DOCTOR_CHECKS static array in this module.
 //! ```
-
-use linkme::distributed_slice;
 
 // ---------------------------------------------------------------------------
 // Finding
@@ -164,26 +157,14 @@ pub trait DoctorCheck: Send + Sync + 'static {
 /// let ctx = DoctorContext::default();
 /// let findings: Vec<_> = DOCTOR_CHECKS.iter().flat_map(|c| c.run(&ctx)).collect();
 /// ```
-/// All registered [`DoctorCheck`] implementations, collected at link time
-/// (host). On wasm32 the registry degrades to an empty slice and `run_all()`
-/// returns no findings — see the wasm32 fallback below for the proven cause.
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice]
-pub static DOCTOR_CHECKS: [&'static dyn DoctorCheck];
-
-/// wasm32 fallback — WHY registrations are compiled out (register row 58,
-/// corrected by the probe court `affidavit-wasm/tests/linkme_premise_probe.rs`):
-/// the blocker is linkme's own platform allow-list, NOT a wasm-ld limitation.
-/// `linkme-impl-0.3.36/src/declaration.rs` gates linker-section support on
-/// `target_os` (linux/macos/android/fios/illumos/freebsd/netbsd) and emits a
-/// `compile_error!` for every other target — wasm32-unknown-unknown simply is
-/// not in the list, so the distributed-slice macro refuses to compile there.
-/// Raw `#[link_section]` statics DO work under wasm-ld, so re-implementing the
-/// section-collection mechanism directly (bypassing linkme) is mechanically
-/// viable if the wasm32 doctor ever needs real registrations. Until then the
-/// honest degradation is an empty registry, never a fake pass.
-#[cfg(target_arch = "wasm32")]
-pub const DOCTOR_CHECKS: &[&'static dyn DoctorCheck] = &[];
+/// All registered [`DoctorCheck`] implementations: a plain static array
+/// (no linker-section collection, so the crate stays `forbid(unsafe_code)`).
+pub static DOCTOR_CHECKS: &[&'static dyn DoctorCheck] = &[
+    &GenesisVersionCheck,
+    &AfffiDirCheck,
+    &CompletionsCheck,
+    &ReceiptStoreCheck,
+];
 
 // ---------------------------------------------------------------------------
 // Built-in checks
@@ -202,10 +183,6 @@ impl DoctorCheck for GenesisVersionCheck {
         )]
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice(DOCTOR_CHECKS)]
-static _GENESIS_CHECK: &dyn DoctorCheck = &GenesisVersionCheck;
 
 struct AfffiDirCheck;
 impl DoctorCheck for AfffiDirCheck {
@@ -241,10 +218,6 @@ fn affi_dir_finding() -> Finding {
         )
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice(DOCTOR_CHECKS)]
-static _AFFI_DIR_CHECK: &dyn DoctorCheck = &AfffiDirCheck;
 
 struct CompletionsCheck;
 impl DoctorCheck for CompletionsCheck {
@@ -282,10 +255,6 @@ fn completions_finding() -> Finding {
         )
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice(DOCTOR_CHECKS)]
-static _COMPLETIONS_CHECK: &dyn DoctorCheck = &CompletionsCheck;
 
 struct ReceiptStoreCheck;
 /// Finding ids emitted by [`ReceiptStoreCheck`] (stable — `--fix` matches on
@@ -363,10 +332,6 @@ impl DoctorCheck for ReceiptStoreCheck {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-#[distributed_slice(DOCTOR_CHECKS)]
-static _RECEIPT_STORE_CHECK: &dyn DoctorCheck = &ReceiptStoreCheck;
-
 // ---------------------------------------------------------------------------
 // Public helpers
 // ---------------------------------------------------------------------------
@@ -382,23 +347,9 @@ pub const WASM_UNSUPPORTED_ID: &str = "unsupported-registration";
 /// rather than returning a silent zero-findings-ok, a typed
 /// `unsupported-registration` finding is emitted so the doctor output is loud.
 pub fn run_all(ctx: &DoctorContext) -> Vec<Finding> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = ctx;
-        let mut unsupported = Finding::warn(
-            WASM_UNSUPPORTED_ID,
-            "wasm32 target: linkme distributed_slice registrations are unavailable — doctor registry is empty",
-            "Run the doctor on the host target where checks are link-registered",
-        );
-        unsupported.auto_fixable = false;
-        vec![unsupported]
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let mut findings: Vec<Finding> = DOCTOR_CHECKS.iter().flat_map(|c| c.run(ctx)).collect();
-        findings.sort_by(|a, b| a.id.cmp(b.id));
-        findings
-    }
+    let mut findings: Vec<Finding> = DOCTOR_CHECKS.iter().flat_map(|c| c.run(ctx)).collect();
+    findings.sort_by(|a, b| a.id.cmp(b.id));
+    findings
 }
 
 // ---------------------------------------------------------------------------

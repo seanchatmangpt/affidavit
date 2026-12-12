@@ -9,15 +9,15 @@ use super::refuse::AodRefusal;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WitnessAttestation {
     /// Ontology hash recorded in the header (identity only — not matched live).
-    pub ontology_hash: [u8; 32],
-    /// Payload BLAKE3 from the shadow (Regions 1–3).
-    pub payload_digest: [u8; 32],
+    pub ontology_hash: [u8; 64],
+    /// Payload SHA-512 Merkle root from the shadow (Regions 1–3).
+    pub payload_digest: [u8; 64],
     /// Lease epoch observed (not burned).
     pub lease_epoch: u64,
     /// Lease nullifier observed (not burned).
-    pub lease_nullifier: [u8; 32],
+    pub lease_nullifier: [u8; 64],
     /// Folded receipt tip.
-    pub folded_receipt: [u8; 32],
+    pub folded_receipt: [u8; 64],
     /// Row count from the header.
     pub row_count: u64,
     /// Buffer count from the header.
@@ -27,7 +27,7 @@ pub struct WitnessAttestation {
 impl WitnessAttestation {
     /// Borrow the shadow fields used to mint this attestation.
     pub fn from_shadow(
-        ontology_hash: [u8; 32],
+        ontology_hash: [u8; 64],
         row_count: u64,
         buffer_count: u32,
         shadow: &AodShadow,
@@ -46,6 +46,9 @@ impl WitnessAttestation {
 
 /// Historical witness: shared envelope only. Does **not** require a compiled
 /// ontology, does **not** burn the lease, and returns no Region 3 pointers.
+///
+/// Layout canonicality (contiguity, `page_digest_lo`, zero padding) is **not**
+/// witnessed here; use [`super::validate_layout`] or `map_live` for that.
 pub fn verify_witness(raw: &[u8]) -> Result<WitnessAttestation, AodRefusal> {
     let ok = shared_envelope_check(raw)?;
     Ok(WitnessAttestation::from_shadow(
@@ -60,7 +63,8 @@ pub fn verify_witness(raw: &[u8]) -> Result<WitnessAttestation, AodRefusal> {
 mod tests {
     use super::*;
     use crate::aod::layout::{
-        blake3_of, compute_seal_commitment, AodHeader, AodShadow, AOD_HEADER_LEN, AOD_MIN_FILE_LEN,
+        compute_seal_commitment, payload_merkle_root, AodHeader, AodShadow, AOD_HEADER_LEN,
+        AOD_MIN_FILE_LEN,
     };
 
     #[test]
@@ -70,16 +74,16 @@ mod tests {
             flags: 0,
             row_count: 0,
             buffer_count: 0,
-            ontology_hash: [0x44; 32],
+            ontology_hash: [0x44; 64],
             trailer_offset: AOD_HEADER_LEN as u64,
         };
         raw[..AOD_HEADER_LEN].copy_from_slice(&header.encode());
-        let payload_digest = blake3_of(&raw[..AOD_HEADER_LEN]);
+        let payload_digest = payload_merkle_root(&raw[..AOD_HEADER_LEN]);
         let mut shadow = AodShadow {
-            payload_digest: payload_digest.0,
+            payload_digest,
             lease_epoch: 9,
-            lease_nullifier: [0x55; 32],
-            folded_receipt: [0x66; 32],
+            lease_nullifier: [0x55; 64],
+            folded_receipt: [0x66; 64],
             pqc_seal: [0u8; crate::aod::layout::AOD_PQC_SEAL_LEN],
         };
         shadow.pqc_seal = compute_seal_commitment(
@@ -91,14 +95,14 @@ mod tests {
         raw[AOD_HEADER_LEN..].copy_from_slice(&shadow.encode());
 
         let att = verify_witness(&raw).expect("witness");
-        assert_eq!(att.ontology_hash, [0x44; 32]);
+        assert_eq!(att.ontology_hash, [0x44; 64]);
         assert_eq!(att.lease_epoch, 9);
         // Auditor isolation: attestation carries no Region 3 pointer /
         // slice into the data pages (only owned digests + counts).
         let _size = core::mem::size_of_val(&att);
         assert_eq!(
             core::mem::size_of::<WitnessAttestation>(),
-            32 * 4 + 8 + 8 + 4 + 4
+            64 * 4 + 8 + 8 + 4 + 4
         );
         let _ = att;
     }

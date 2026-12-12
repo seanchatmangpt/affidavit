@@ -1,23 +1,29 @@
+# crypto-trust.yml — strict CNSA 2.0 PQC^2 trust plane (affidavit-core) and its
+# supply-chain fence.
+#
+# v26.12.8: the old `pqc` / `crypto-trust` cargo features and the ML-DSA-65
+# `crypto_trust` module are gone. Crypto is unconditional (ML-DSA-87, ML-KEM-1024,
+# SHA-512, AES-256-GCM GMAC, LMS verify, strict low-s ES256 presence); the workspace
+# has no cargo features. This lane tests the crypto crate on its own and runs the
+# cargo-deny bans (zero-BLAKE3, no C crypto backends, no weak digests).
 name: crypto-trust
 
 on:
   push:
     paths:
+      - "affidavit-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
-      - "src/lib.rs"
-      - "src/crypto_trust.rs"
-      - "src/1000x_post_quantum_sealing.rs"
-      - "docs/CRYPTO_TRUST_PLANE.md"
+      - "deny.toml"
+      - "rust-toolchain.toml"
       - ".github/workflows/crypto-trust.yml"
   pull_request:
     paths:
+      - "affidavit-core/**"
       - "Cargo.toml"
       - "Cargo.lock"
-      - "src/lib.rs"
-      - "src/crypto_trust.rs"
-      - "src/1000x_post_quantum_sealing.rs"
-      - "docs/CRYPTO_TRUST_PLANE.md"
+      - "deny.toml"
+      - "rust-toolchain.toml"
       - ".github/workflows/crypto-trust.yml"
 
 permissions:
@@ -33,12 +39,12 @@ env:
 
 jobs:
   pqc:
-    name: crypto trust (ML-DSA-65)
+    name: crypto trust (ML-DSA-87 / ML-KEM-1024 / SHA-512)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - name: Checkout exact candidate
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.CANDIDATE_SHA }}
 
@@ -54,8 +60,8 @@ jobs:
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
 
-      - name: Resolve and compile PQC trust plane
-        run: cargo check --lib --features pqc
+      - name: Resolve and compile the crypto crate
+        run: cargo check -p affidavit-core --lib --locked
 
       - name: Preserve resolver-produced Cargo.lock
         if: always()
@@ -69,14 +75,42 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
-      - name: Unit and negative courts
-        run: cargo test --lib --features pqc crypto_trust
+      - name: Unit, KAT and negative courts (affidavit-core)
+        run: cargo test -p affidavit-core --locked
 
-      - name: Full library tests with PQC enabled
-        run: cargo test --lib --features pqc
-
-      - name: Clippy
-        run: cargo clippy --lib --features pqc -- -D warnings
+      - name: Clippy (default features, and no-default-features)
+        run: |
+          cargo clippy -p affidavit-core --locked --all-targets -- -D warnings
+          cargo clippy -p affidavit-core --locked --no-default-features -- -D warnings
 
       - name: Doctests
-        run: cargo test --doc --features pqc
+        run: cargo test -p affidavit-core --locked --doc
+
+      - name: Zero-BLAKE3 resolver court (no blake3 anywhere in the lock)
+        run: |
+          set -euo pipefail
+          if grep -Eq '^name = "blake3"$' Cargo.lock; then
+            echo "REFUSED: blake3 present in Cargo.lock" >&2
+            exit 1
+          fi
+
+  deny-bans:
+    name: cargo-deny bans (zero-BLAKE3, no C crypto, no weak digests)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+
+      - name: Install pinned nightly
+        uses: dtolnay/rust-toolchain@7c8d7d138f5c09cef361f8214cf96882cd029cdb
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Install cargo-deny
+        run: cargo install cargo-deny --locked
+
+      - name: cargo deny check bans
+        run: cargo deny check bans

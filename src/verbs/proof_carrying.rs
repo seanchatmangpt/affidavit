@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //
 //! `receipt proof-carrying` verb — mint a seal/v2 subject from grounded
-//! OCEL DFG conformance (admit_flat → fitness/precision → BLAKE3 digest).
+//! OCEL DFG conformance (admit_flat → fitness/precision → SHA-512 digest).
 
 use clap_noun_verb::Result;
 use clap_noun_verb_macros::verb;

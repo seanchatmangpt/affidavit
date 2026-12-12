@@ -1,13 +1,13 @@
 //! Deterministic content-addressing (NFR-1): a Receipt's canonical bytes are a
-//! pure function of its logical value, and BLAKE3 hex round-trips losslessly.
+//! pure function of its logical value, and SHA-512 hex round-trips losslessly.
 //!
-//! Demonstrates the contract of `canonical_bytes`, `Blake3Hash`, and `ProfileId::as_str`.
-//! See the docs on `canonical_bytes`, `Blake3Hash`, and `ProfileId` in src/types.rs.
+//! Demonstrates the contract of `canonical_bytes`, `Sha512Hash`, and `ProfileId::as_str`.
+//! See the docs on `canonical_bytes`, `Sha512Hash`, and `ProfileId` in src/types.rs.
 //! Run: `cargo run --example receipt_determinism`
 
 use affidavit::chain::ChainAssembler;
 use affidavit::ocel::{build_event, object_ref, SeqCounter};
-use affidavit::types::{canonical_bytes, Blake3Hash, ProfileId};
+use affidavit::types::{canonical_bytes, ProfileId, Sha512Hash};
 
 fn make_receipt(event_type: &str, payload: &[u8]) -> affidavit::types::Receipt {
     let mut asm = ChainAssembler::new();
@@ -33,19 +33,20 @@ fn main() {
         "canonical_bytes must be deterministic: two computations of the same receipt diverged"
     );
 
-    // --- BLAKE3 hex round-trip: as_hex() -> from_hex() preserves the digest ---
-    let hash = Blake3Hash::from_bytes(&bytes_a);
+    // --- SHA-512 hex round-trip: as_hex() -> from_hex() preserves the digest ---
+    let hash = Sha512Hash::from_bytes(&bytes_a);
     let hex = hash.as_hex();
-    let rehydrated = Blake3Hash::from_hex(hex);
+    assert_eq!(hex.len(), 128, "SHA-512 hex digest is 128 lowercase hex chars");
+    let rehydrated = Sha512Hash::from_hex(hex);
     assert_eq!(
         hash, rehydrated,
-        "Blake3Hash hex must round-trip: from_hex(as_hex(h)) != h"
+        "Sha512Hash hex must round-trip: from_hex(as_hex(h)) != h"
     );
     // from_bytes is itself deterministic over identical input bytes.
     assert_eq!(
         hash,
-        Blake3Hash::from_bytes(&bytes_b),
-        "Blake3Hash::from_bytes must be deterministic over identical bytes"
+        Sha512Hash::from_bytes(&bytes_b),
+        "Sha512Hash::from_bytes must be deterministic over identical bytes"
     );
 
     // --- NEGATIVE: a DIFFERENT receipt yields DIFFERENT canonical bytes (and hash) ---
@@ -56,8 +57,8 @@ fn main() {
         "distinct receipts must produce distinct canonical bytes — content-addressing collision"
     );
     assert_ne!(
-        Blake3Hash::from_bytes(&bytes_a),
-        Blake3Hash::from_bytes(&other_bytes),
+        Sha512Hash::from_bytes(&bytes_a),
+        Sha512Hash::from_bytes(&other_bytes),
         "distinct receipts must produce distinct content addresses"
     );
 

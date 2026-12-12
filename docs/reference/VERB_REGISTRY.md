@@ -37,4 +37,4 @@ The 100 canonical verbs are organized into the following functional groupings:
 ### `affi certificate fre-902`
 - **Syntax:** `affi certificate fre-902`
 - **Description:** Emits a self-authenticating digital evidence affidavit under Federal Rule of Evidence 902(14).
-- **Output:** Certified only over verifiable chains: recomputes each chain's BLAKE3 integrity before certifying (typed refusals on empty/tampered input); output references the actual chain hashes + event counts.
+- **Output:** Certified only over verifiable chains: recomputes each chain's SHA-512 integrity before certifying (typed refusals on empty/tampered input); output references the actual chain hashes + event counts.

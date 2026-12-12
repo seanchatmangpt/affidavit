@@ -15,7 +15,7 @@
 use crate::errc::{
     ErrcReceipt, ErrcRefusal, ErrcSource, ERRC_SOURCE_COMMIT, ERRC_SOURCE_REPOSITORY,
 };
-use crate::types::Blake3Hash;
+use crate::types::Sha512Hash;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeSet;
 
@@ -38,8 +38,8 @@ pub struct ErrcClaimWitness {
     pub evidence_locator: String,
     /// Observed verifier result. This is evidence, not an inferred conclusion.
     pub observed_result: String,
-    /// BLAKE3 commitment to the evidence bytes/result carrier.
-    pub evidence_commitment: Blake3Hash,
+    /// SHA-512 commitment to the evidence bytes/result carrier.
+    pub evidence_commitment: Sha512Hash,
     /// Explicit statements of what this evidence does not establish.
     pub exclusions: Vec<String>,
 }
@@ -54,14 +54,14 @@ pub struct ErrcClaimAssuranceReceipt {
     pub source: ErrcSource,
     /// Fixed semantic claim ceiling.
     pub claim_ceiling: String,
-    /// Exact BLAKE3 identity of the parent ERRC receipt.
-    pub errc_receipt_hash: Blake3Hash,
+    /// Exact SHA-512 identity of the parent ERRC receipt.
+    pub errc_receipt_hash: Sha512Hash,
     /// Canonical claim-id set copied from the verified parent.
     pub claim_ids: Vec<String>,
     /// Canonically ordered, exactly-one-per-claim evidence witnesses.
     pub witnesses: Vec<ErrcClaimWitness>,
     /// Canonical content hash of this assurance receipt.
-    pub receipt_hash: Blake3Hash,
+    pub receipt_hash: Sha512Hash,
     #[serde(skip)]
     _seal: (),
 }
@@ -78,7 +78,7 @@ pub enum ErrcClaimAssuranceRefusal {
         /// Field name.
         field: &'static str,
     },
-    /// Evidence commitment is not a canonical BLAKE3 hex digest.
+    /// Evidence commitment is not a canonical SHA-512 hex digest.
     MalformedEvidenceCommitment(String),
     /// A claim has no explicit exclusions.
     NoExclusions(String),
@@ -166,7 +166,7 @@ struct AssuranceMaterial<'a> {
     profile: &'a str,
     source: &'a ErrcSource,
     claim_ceiling: &'a str,
-    errc_receipt_hash: &'a Blake3Hash,
+    errc_receipt_hash: &'a Sha512Hash,
     claim_ids: &'a [String],
     witnesses: &'a [ErrcClaimWitness],
 }
@@ -178,7 +178,7 @@ impl ErrcClaimAssuranceReceipt {
     /// additionally proves parent identity and exact claim-set correspondence.
     pub fn verify(&self) -> Result<(), ErrcClaimAssuranceRefusal> {
         validate_fixed_fields(&self.profile, &self.source, &self.claim_ceiling)?;
-        require_blake3(&self.errc_receipt_hash, "parent")?;
+        require_sha512(&self.errc_receipt_hash, "parent")?;
         validate_bijection(&self.claim_ids, &self.witnesses, true)?;
         let expected = compute_receipt_hash(
             &self.profile,
@@ -312,7 +312,7 @@ fn validate_bijection(
         require_witness_text(witness, "verifier", &witness.verifier)?;
         require_witness_text(witness, "evidence_locator", &witness.evidence_locator)?;
         require_witness_text(witness, "observed_result", &witness.observed_result)?;
-        require_blake3(&witness.evidence_commitment, &witness.claim_id)?;
+        require_sha512(&witness.evidence_commitment, &witness.claim_id)?;
 
         if !observed.insert(witness.claim_id.as_str()) {
             return Err(ErrcClaimAssuranceRefusal::DuplicateWitness(
@@ -373,14 +373,14 @@ fn require_witness_text(
     }
 }
 
-fn require_blake3(hash: &Blake3Hash, coordinate: &str) -> Result<(), ErrcClaimAssuranceRefusal> {
+fn require_sha512(hash: &Sha512Hash, coordinate: &str) -> Result<(), ErrcClaimAssuranceRefusal> {
     let hex = hash.as_hex();
     // Lowercase only. `is_ascii_hexdigit` also accepts A-F, which would let
     // the same digest appear as two distinct strings and therefore hash to
     // two distinct receipt identities — a canonicalisation hole under ADR-5.
-    // Every digest this crate produces is lowercase (`blake3::Hash::to_hex`),
+    // Every digest this crate produces is lowercase (`Sha512Hash::from_bytes`),
     // so this narrows admission to what is already canonical.
-    if hex.len() == 64
+    if hex.len() == 128
         && hex
             .bytes()
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -397,10 +397,10 @@ fn compute_receipt_hash(
     profile: &str,
     source: &ErrcSource,
     claim_ceiling: &str,
-    errc_receipt_hash: &Blake3Hash,
+    errc_receipt_hash: &Sha512Hash,
     claim_ids: &[String],
     witnesses: &[ErrcClaimWitness],
-) -> Result<Blake3Hash, ErrcClaimAssuranceRefusal> {
+) -> Result<Sha512Hash, ErrcClaimAssuranceRefusal> {
     let material = AssuranceMaterial {
         profile,
         source,
@@ -415,7 +415,7 @@ fn compute_receipt_hash(
     bytes.extend_from_slice(profile.as_bytes());
     bytes.push(0);
     bytes.extend_from_slice(&canonical);
-    Ok(Blake3Hash::from_bytes(&bytes))
+    Ok(Sha512Hash::from_bytes(&bytes))
 }
 
 impl<'de> Deserialize<'de> for ErrcClaimAssuranceReceipt {
@@ -430,10 +430,10 @@ impl<'de> Deserialize<'de> for ErrcClaimAssuranceReceipt {
             profile: String,
             source: ErrcSource,
             claim_ceiling: String,
-            errc_receipt_hash: Blake3Hash,
+            errc_receipt_hash: Sha512Hash,
             claim_ids: Vec<String>,
             witnesses: Vec<ErrcClaimWitness>,
-            receipt_hash: Blake3Hash,
+            receipt_hash: Sha512Hash,
         }
 
         let raw = Raw::deserialize(deserializer)?;
@@ -485,7 +485,7 @@ mod tests {
                     baseline: 1,
                     candidate: 0,
                 },
-                evidence_commitment: Blake3Hash::from_bytes(b"stub-evidence"),
+                evidence_commitment: Sha512Hash::from_bytes(b"stub-evidence"),
             },
             ErrcClaim {
                 id: "raise-replay".to_string(),
@@ -497,7 +497,7 @@ mod tests {
                     baseline: 1,
                     candidate: 4,
                 },
-                evidence_commitment: Blake3Hash::from_bytes(b"replay-evidence"),
+                evidence_commitment: Sha512Hash::from_bytes(b"replay-evidence"),
             },
         ];
 
@@ -510,16 +510,16 @@ mod tests {
                     tree: "tree-sha".to_string(),
                     candidate: candidate.to_string(),
                 },
-                observation_commitment: Blake3Hash::from_bytes(candidate.as_bytes()),
+                observation_commitment: Sha512Hash::from_bytes(candidate.as_bytes()),
                 claims,
                 preserved_invariants: vec![PreservedInvariant {
                     id: "certify-dont-decide".to_string(),
                     statement: "No evidence object gains ambient decision authority.".to_string(),
-                    evidence_commitment: Blake3Hash::from_bytes(b"fence"),
+                    evidence_commitment: Sha512Hash::from_bytes(b"fence"),
                 }],
                 replay: ReplayEvidence {
                     command: "cargo test errc_claim_assurance --lib".to_string(),
-                    environment_commitment: Blake3Hash::from_bytes(b"toolchain"),
+                    environment_commitment: Sha512Hash::from_bytes(b"toolchain"),
                 },
                 previous_receipt: None,
             },
@@ -533,7 +533,7 @@ mod tests {
             verifier: format!("verifier:{claim_id}"),
             evidence_locator: format!("evidence/{claim_id}.json"),
             observed_result: "exit=0; relation=observed".to_string(),
-            evidence_commitment: Blake3Hash::from_bytes(claim_id.as_bytes()),
+            evidence_commitment: Sha512Hash::from_bytes(claim_id.as_bytes()),
             exclusions: vec![
                 "does not establish causality".to_string(),
                 "does not establish production readiness".to_string(),

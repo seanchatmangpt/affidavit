@@ -1,47 +1,53 @@
-//! Post-quantum verification ops over the `affidavit_core::pqc` seam.
+//! ML-DSA-87 (FIPS 204) verification ops over the `affidavit_core::pqc` seam.
 //!
-//! The court, the FIPS 204 (ML-DSA-65) and FIPS 205 (SLH-DSA-SHA2-128s)
-//! contracts and the external `ml-dsa` and `slh-dsa` adapters all live in
-//! `affidavit-core`; this module is the WASM JSON-ABI projection of that
-//! seam. No arithmetic on lattice or hash internals happens here - bytes are
-//! routed to the core court and its verdict is reported verbatim.
+//! No lattice arithmetic happens here: bytes are routed to
+//! `affidavit_core::pqc::mldsa87_verify` and its verdict is reported verbatim.
 //!
 //! Ops:
 //!
-//! * `pqc_verify` - verify ML-DSA-65 and/or SLH-DSA-SHA2-128s signatures over
-//!   a message and report the verdict JSON. A failed verification is a
-//!   verdict, not an ABI error: like `verify`, a verifier answers "no"
-//!   rather than throwing.
-//! * `pqc_assemble` - the admit-and-seal extension: seals an event chain via
-//!   the same deterministic seal path as `assemble`, then binds the PQC
-//!   verdict into the seal. The signed message is the compact JSON
-//!   serialization of the request's `events` array (`serde_json::to_vec`),
-//!   so a caller can compute and sign it without knowing the sealing
-//!   internals. Profile-gated: when the declared profile demands an
-//!   algorithm and its verification fails, the seal is refused with a typed
-//!   `pqc_refused` error - never a receipt without its signature check.
+//! * `pqc_verify` - verify an ML-DSA-87 signature over a message and report
+//!   the verdict JSON. A failed verification is a verdict, not an ABI error.
+//! * `pqc_assemble` - seals an event chain via the same deterministic path as
+//!   `assemble`, then binds the ML-DSA-87 verdict into the result. The signed
+//!   message is the compact JSON serialization of the request's `events`
+//!   array. Profile `classical` needs no signature; `pqc` (default) refuses
+//!   with a typed `pqc_refused` error when verification fails.
 //!
-//! Doctrine, preserved: *certify, don't decide.* The court certifies what
-//! the external FIPS 204/205 verifiers said; nothing here judges honesty.
+//! Doctrine, preserved: *certify, don't decide.*
 
-use affidavit_core::pqc::{
-    ExternalMlDsa65, ExternalSlhDsa128s, PqcCourt, PqcProfile, PqcRefusal, PqcVerdict, Suite,
-};
+use affidavit_core::digest::sha512;
+use affidavit_core::pqc::mldsa87_verify;
+use affidavit_core::refuse::Refusal;
 use serde_json::{json, Map, Value};
 
-use crate::abi::{err, field, hex_decode, obj, AbiError, Res};
-use crate::receipt;
+use crate::abi::{err, field, hex_decode, hex_encode, obj, AbiError, Res};
 
-/// The empty input for a suite whose keys the request does not carry.
-#[cfg(test)]
-const EMPTY: &[u8] = &[];
+/// Algorithm name reported in responses.
+const ALGORITHM: &str = "ML-DSA-87";
 
-/// The full court: both external verifiers registered, so any profile that
-/// demands an algorithm always reaches its verifier.
-fn court() -> PqcCourt {
-    PqcCourt::new()
-        .with_ml_dsa(&ExternalMlDsa65)
-        .with_slh_dsa(&ExternalSlhDsa128s)
+/// Declared verification profile.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Profile {
+    /// No signature is demanded.
+    Classical,
+    /// ML-DSA-87 is demanded.
+    Pqc,
+}
+
+impl Profile {
+    fn name(self) -> &'static str {
+        match self {
+            Profile::Classical => "classical",
+            Profile::Pqc => "pqc",
+        }
+    }
+
+    fn algorithm(self) -> &'static str {
+        match self {
+            Profile::Classical => "none",
+            Profile::Pqc => ALGORITHM,
+        }
+    }
 }
 
 /// Decode a hex field, typed error on malformed input.
@@ -50,14 +56,6 @@ fn hex_field(req: &Value, name: &str) -> Res<Vec<u8>> {
         .as_str()
         .ok_or_else(|| err("bad_field", format!("`{name}` must be a hex string")))?;
     hex_decode(s).ok_or_else(|| err("bad_field", format!("`{name}` is not valid hex")))
-}
-
-/// Optional hex field: empty when the field is absent or null.
-fn hex_optional(req: &Value, name: &str) -> Res<Vec<u8>> {
-    match req.get(name) {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(_) => hex_field(req, name),
-    }
 }
 
 /// Message bytes from `msg` (UTF-8 text) or `msg_hex`.
@@ -71,32 +69,22 @@ fn msg_bytes(req: &Value) -> Res<Vec<u8>> {
     hex_field(req, "msg_hex")
 }
 
-/// Parse the declared profile from the given string value.
-///
-/// Grammar: `classical` | `hybrid` | `pqc` | `pqc(slh-dsa-sha2-128s)` |
-/// `pqc(dual)`. The bare `pqc` names the default ML-DSA-65 suite; the
-/// parenthesized forms name the others (matching `PqcProfile`'s `Display`).
-fn parse_profile(s: &str, key: &str) -> Res<PqcProfile> {
+/// Parse the declared profile: `classical` | `pqc`.
+fn parse_profile(s: &str, key: &str) -> Res<Profile> {
     match s {
-        "classical" => Ok(PqcProfile::Classical),
-        "hybrid" => Ok(PqcProfile::Hybrid),
-        "pqc" => Ok(PqcProfile::Pqc(Suite::MlDsa65)),
-        "pqc(slh-dsa-sha2-128s)" => Ok(PqcProfile::Pqc(Suite::SlhDsa128s)),
-        "pqc(dual)" => Ok(PqcProfile::Pqc(Suite::Dual)),
+        "classical" => Ok(Profile::Classical),
+        "pqc" => Ok(Profile::Pqc),
         other => Err(err(
             "bad_field",
-            format!(
-                "`{key}` must be one of `classical`, `hybrid`, `pqc`, \
-                 `pqc(slh-dsa-sha2-128s)`, `pqc(dual)`; got `{other}`"
-            ),
+            format!("`{key}` must be one of `classical`, `pqc`; got `{other}`"),
         )),
     }
 }
 
-/// Profile from the request's optional profile field.
-fn profile_field(req: &Value, key: &str) -> Res<PqcProfile> {
+/// Profile from the request's optional profile field (default `pqc`).
+fn profile_field(req: &Value, key: &str) -> Res<Profile> {
     match req.get(key) {
-        None | Some(Value::Null) => Ok(PqcProfile::Pqc(Suite::MlDsa65)),
+        None | Some(Value::Null) => Ok(Profile::Pqc),
         Some(v) => {
             let s = v
                 .as_str()
@@ -107,44 +95,11 @@ fn profile_field(req: &Value, key: &str) -> Res<PqcProfile> {
 }
 
 /// Typed refusal code for the response `refusal` field.
-fn refusal_code(r: &PqcRefusal) -> &'static str {
-    match r {
-        PqcRefusal::MissingMlDsa65Verifier => "missing_ml_dsa65_verifier",
-        PqcRefusal::MlDsa65Rejected => "ml_dsa65_rejected",
-        PqcRefusal::MissingSlhDsaVerifier => "missing_slh_dsa_verifier",
-        PqcRefusal::SlhDsaRejected => "slh_dsa_rejected",
-    }
-}
-
-/// The suite's algorithm name for the response `algorithm` field.
-fn suite_name(profile: &PqcProfile) -> &'static str {
-    match profile {
-        PqcProfile::Classical => "none",
-        PqcProfile::Hybrid | PqcProfile::Pqc(Suite::MlDsa65) => "ML-DSA-65",
-        PqcProfile::Pqc(Suite::SlhDsa128s) => "SLH-DSA-SHA2-128s",
-        PqcProfile::Pqc(Suite::Dual) => "ML-DSA-65 + SLH-DSA-SHA2-128s",
-    }
-}
-
-/// Render a `PqcVerdict` as response fields (verdict JSON, never an error).
-fn verdict_fields(profile: &PqcProfile, verdict: &PqcVerdict) -> Map<String, Value> {
-    let (accepted, verdict_refusal) = match verdict {
-        PqcVerdict::Accept => (true, None),
-        PqcVerdict::Refuse(r) => (false, Some(refusal_code(r))),
-    };
-    let mut out = obj(json!({
-        "profile": profile.to_string(),
-        "algorithm": suite_name(profile),
-        "accepted": accepted,
-    }));
-    if let Some(code) = verdict_refusal {
-        out.insert("refusal".into(), json!(code));
-    }
-    out
+fn refusal_code(r: Refusal) -> &'static str {
+    r.name()
 }
 
 /// Optional FIPS 204 context bytes from `ctx` (UTF-8) or `ctx_hex`.
-/// Absent/null → empty context (the historical default).
 fn ctx_bytes(req: &Value) -> Res<Vec<u8>> {
     if let Some(c) = req.get("ctx") {
         if c.is_null() {
@@ -161,101 +116,80 @@ fn ctx_bytes(req: &Value) -> Res<Vec<u8>> {
     }
 }
 
+/// Judge a profile: `Ok(())` accepted, `Err(refusal)` refused.
+fn judge(profile: Profile, msg: &[u8], ctx: &[u8], sig: &[u8], pk: &[u8]) -> Result<(), Refusal> {
+    match profile {
+        Profile::Classical => Ok(()),
+        Profile::Pqc => mldsa87_verify(pk, msg, ctx, sig),
+    }
+}
+
+/// Render a verdict as response fields (verdict JSON, never an error).
+fn verdict_fields(profile: Profile, verdict: Result<(), Refusal>) -> Map<String, Value> {
+    let mut out = obj(json!({
+        "profile": profile.name(),
+        "algorithm": profile.algorithm(),
+        "accepted": verdict.is_ok(),
+        // `accepted` under `classical` checks nothing; a consumer must read this flag.
+        "pq_checked": profile == Profile::Pqc,
+    }));
+    if let Err(r) = verdict {
+        out.insert("refusal".into(), json!(refusal_code(r)));
+    }
+    out
+}
+
 /// `pqc_verify` op: `{"op":"pqc_verify","msg"|"msg_hex","sig_hex","pk_hex",
-/// "slh_dsa_sig_hex"?,"slh_dsa_pk_hex"?,"profile"?,"ctx"|"ctx_hex"?}` ->
-/// verdict JSON.
-///
-/// `sig_hex`/`pk_hex` carry the ML-DSA-65 pair; `slh_dsa_sig_hex`/
-/// `slh_dsa_pk_hex` carry the SLH-DSA pair (both required for `pqc(dual)`,
-/// which judges ML-DSA-65 first, then SLH-DSA). Optional `ctx`/`ctx_hex`
-/// is the FIPS 204 context string for the ML-DSA-65 half (empty default).
+/// "profile"?,"ctx"|"ctx_hex"?}` -> verdict JSON.
 pub fn op_pqc_verify(req: &Value) -> Res<Map<String, Value>> {
     let profile = profile_field(req, "profile")?;
     let msg = msg_bytes(req)?;
     let ctx = ctx_bytes(req)?;
-    let ml_sig = hex_field(req, "sig_hex")?;
-    let ml_pk = hex_field(req, "pk_hex")?;
-    let slh_sig = hex_optional(req, "slh_dsa_sig_hex")?;
-    let slh_pk = hex_optional(req, "slh_dsa_pk_hex")?;
-    // Context binds only the ML-DSA-65 half; SLH stays on its empty-ctx path.
-    // Non-empty ctx with a dual/ML profile routes through the context court;
-    // empty ctx preserves the historical judge() path byte-identically.
-    let verdict = if ctx.is_empty() {
-        court().judge(profile, &msg, (&ml_sig, &ml_pk), (&slh_sig, &slh_pk))
-    } else {
-        match profile {
-            PqcProfile::Classical => PqcVerdict::Accept,
-            PqcProfile::Hybrid | PqcProfile::Pqc(Suite::MlDsa65) => {
-                court().judge_mldsa_with_context(&msg, &ctx, (&ml_sig, &ml_pk))
-            }
-            PqcProfile::Pqc(Suite::SlhDsa128s) => {
-                // Context is an ML-DSA parameter; SLH-only profiles ignore it
-                // and judge under the historical empty-context SLH path.
-                court().judge(profile, &msg, (&ml_sig, &ml_pk), (&slh_sig, &slh_pk))
-            }
-            PqcProfile::Pqc(Suite::Dual) => {
-                match court().judge_mldsa_with_context(&msg, &ctx, (&ml_sig, &ml_pk)) {
-                    refuse @ PqcVerdict::Refuse(_) => refuse,
-                    // ML half already certified under ctx — only the SLH half
-                    // remains. Re-running full judge() would re-check ML under
-                    // empty ctx and falsely refuse.
-                    PqcVerdict::Accept => court().judge(
-                        PqcProfile::Pqc(Suite::SlhDsa128s),
-                        &msg,
-                        (&ml_sig, &ml_pk),
-                        (&slh_sig, &slh_pk),
-                    ),
-                }
-            }
-        }
-    };
-    Ok(verdict_fields(&profile, &verdict))
+    let sig = hex_field(req, "sig_hex")?;
+    let pk = hex_field(req, "pk_hex")?;
+    Ok(verdict_fields(
+        profile,
+        judge(profile, &msg, &ctx, &sig, &pk),
+    ))
 }
 
-/// `pqc_assemble` op: seal `events` and bind the PQC verdict into the seal.
+/// `pqc_assemble` op: seal `events` and bind the ML-DSA-87 verdict.
 /// Request: `{"op":"pqc_assemble","events":[...],"ml_dsa_sig_hex",
-/// "ml_dsa_pk_hex",("slh_dsa_sig_hex"/"slh_dsa_pk_hex")?,"pqc_profile"?}`.
-/// The signed message is the compact JSON serialization of the `events`
-/// array. Profile-gated seal: a profile whose demanded algorithm fails is a
-/// typed `pqc_refused` error; `classical` needs no signature bytes.
+/// "ml_dsa_pk_hex","pqc_profile"?}`. The signed message is the compact JSON
+/// serialization of the `events` array (empty context).
 pub fn op_pqc_assemble(req: &Value) -> Res<Map<String, Value>> {
     let profile = profile_field(req, "pqc_profile")?;
     let events = field(req, "events")?
         .as_array()
         .ok_or_else(|| err("bad_field", "`events` must be an array"))?;
-    let ml_sig = hex_field(req, "ml_dsa_sig_hex")?;
-    let ml_pk = hex_field(req, "ml_dsa_pk_hex")?;
-    let slh_sig = hex_optional(req, "slh_dsa_sig_hex")?;
-    let slh_pk = hex_optional(req, "slh_dsa_pk_hex")?;
+    let sig = hex_field(req, "ml_dsa_sig_hex")?;
+    let pk = hex_field(req, "ml_dsa_pk_hex")?;
 
-    // The caller-signable message: compact JSON of the events array.
     let bound = serde_json::to_vec(events).map_err(|e| err("internal", e.to_string()))?;
-
-    // Same deterministic seal path as the `assemble` op.
     let sealed = crate::abi::assemble(req)?;
-    let verdict = court().judge(profile, &bound, (&ml_sig, &ml_pk), (&slh_sig, &slh_pk));
-    match verdict {
-        PqcVerdict::Accept => {
+    match judge(profile, &bound, &[], &sig, &pk) {
+        Ok(()) => {
             let mut out = sealed;
             out.insert(
                 "pqc".into(),
                 json!({
-                    "profile": profile.to_string(),
-                    "algorithm": suite_name(&profile),
+                    "profile": profile.name(),
+                    "algorithm": profile.algorithm(),
                     "accepted": true,
-                    "msg_commitment": receipt::blake3_hex(&bound),
-                    "pk_commitment": receipt::blake3_hex(&ml_pk),
+                    "pq_checked": profile == Profile::Pqc,
+                    "msg_commitment": hex_encode(&sha512(&bound)),
+                    "pk_commitment": hex_encode(&sha512(&pk)),
                 }),
             );
             Ok(out)
         }
-        PqcVerdict::Refuse(r) => Err(AbiError {
+        Err(r) => Err(AbiError {
             code: "pqc_refused",
-            message: format!("pqc_assemble refused: {r}"),
+            message: format!("pqc_assemble refused: {}", refusal_code(r)),
             details: Some(json!({
-                "profile": profile.to_string(),
-                "algorithm": suite_name(&profile),
-                "refusal": refusal_code(&r),
+                "profile": profile.name(),
+                "algorithm": profile.algorithm(),
+                "refusal": refusal_code(r),
             })),
         }),
     }
@@ -264,45 +198,63 @@ pub fn op_pqc_assemble(req: &Value) -> Res<Map<String, Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use affidavit_core::pqc::{mldsa87_keygen, mldsa87_sign, SignMode};
+
+    fn signed(msg: &[u8], ctx: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let (sk, pk) = mldsa87_keygen(&[5u8; 32]);
+        let sig = mldsa87_sign(&sk, msg, ctx, SignMode::Deterministic).unwrap();
+        (sig, pk.to_vec())
+    }
 
     #[test]
     fn classical_profile_never_consults_the_verifier() {
-        let v = court().judge(PqcProfile::Classical, b"m", (b"s", b"k"), (EMPTY, EMPTY));
-        assert_eq!(v, PqcVerdict::Accept);
+        let r = op_pqc_verify(&json!({
+            "msg": "m", "sig_hex": "00", "pk_hex": "00", "profile": "classical"
+        }))
+        .unwrap();
+        assert_eq!(r.get("accepted"), Some(&json!(true)));
+        assert_eq!(r.get("pq_checked"), Some(&json!(false)));
+    }
+
+    #[test]
+    fn real_signature_verifies_and_drift_is_refused() {
+        let (sig, pk) = signed(b"hello", b"ctx");
+        let ok = op_pqc_verify(&json!({
+            "msg": "hello", "ctx": "ctx",
+            "sig_hex": hex_encode(&sig), "pk_hex": hex_encode(&pk),
+        }))
+        .unwrap();
+        assert_eq!(ok.get("accepted"), Some(&json!(true)));
+        assert_eq!(ok.get("algorithm"), Some(&json!("ML-DSA-87")));
+        assert_eq!(ok.get("pq_checked"), Some(&json!(true)));
+        let bad = op_pqc_verify(&json!({
+            "msg": "hellp", "ctx": "ctx",
+            "sig_hex": hex_encode(&sig), "pk_hex": hex_encode(&pk),
+        }))
+        .unwrap();
+        assert_eq!(bad.get("accepted"), Some(&json!(false)));
+        assert!(bad.get("refusal").is_some());
+        let wrong_ctx = op_pqc_verify(&json!({
+            "msg": "hello",
+            "sig_hex": hex_encode(&sig), "pk_hex": hex_encode(&pk),
+        }))
+        .unwrap();
+        assert_eq!(wrong_ctx.get("accepted"), Some(&json!(false)));
     }
 
     #[test]
     fn ctx_bytes_defaults_empty_and_accepts_utf8_or_hex() {
         assert_eq!(ctx_bytes(&json!({})).unwrap(), b"");
         assert_eq!(ctx_bytes(&json!({"ctx": null})).unwrap(), b"");
-        assert_eq!(
-            ctx_bytes(&json!({"ctx": "affidavit-core/seal/v2"})).unwrap(),
-            b"affidavit-core/seal/v2"
-        );
+        assert_eq!(ctx_bytes(&json!({"ctx": "abc"})).unwrap(), b"abc");
         assert_eq!(ctx_bytes(&json!({"ctx_hex": "6162"})).unwrap(), b"ab");
     }
 
     #[test]
-    fn profile_grammar_covers_every_suite_and_refuses_unknown_values() {
-        assert_eq!(
-            parse_profile("classical", "p").unwrap(),
-            PqcProfile::Classical
-        );
-        assert_eq!(parse_profile("hybrid", "p").unwrap(), PqcProfile::Hybrid);
-        assert_eq!(
-            parse_profile("pqc", "p").unwrap(),
-            PqcProfile::Pqc(Suite::MlDsa65)
-        );
-        assert_eq!(
-            parse_profile("pqc(slh-dsa-sha2-128s)", "p").unwrap(),
-            PqcProfile::Pqc(Suite::SlhDsa128s)
-        );
-        assert_eq!(
-            parse_profile("pqc(dual)", "p").unwrap(),
-            PqcProfile::Pqc(Suite::Dual)
-        );
-        assert!(parse_profile("pqc(lattice-max)", "p").is_err());
-        // Display names round-trip for the pqc profiles.
-        assert_eq!(PqcProfile::Pqc(Suite::Dual).to_string(), "pqc(dual)");
+    fn profile_grammar_refuses_unknown_values() {
+        assert_eq!(parse_profile("classical", "p").unwrap(), Profile::Classical);
+        assert_eq!(parse_profile("pqc", "p").unwrap(), Profile::Pqc);
+        assert!(parse_profile("pqc(dual)", "p").is_err());
+        assert!(parse_profile("hybrid", "p").is_err());
     }
 }

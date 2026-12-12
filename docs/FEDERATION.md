@@ -115,11 +115,11 @@ replay recipe are all present.
     "tree": "<source tree id>",
     "candidate": "<exact head sha that was executed>"
   },
-  "observation_commitment": "<blake3 hex of the admitted observation set>",
+  "observation_commitment": "<sha512 hex of the admitted observation set>",
   "standing": "ALIVE",
-  "execution":    { "command": "cargo test --all-targets",              "exit_code": 0, "result_commitment": "<blake3 hex>" },
-  "verification": { "command": "cargo clippy --all-targets -- -D warnings", "exit_code": 0, "report_commitment": "<blake3 hex>" },
-  "replay":       { "command": "just validate",                          "environment_commitment": "<blake3 hex>" },
+  "execution":    { "command": "cargo test --all-targets",              "exit_code": 0, "result_commitment": "<sha512 hex>" },
+  "verification": { "command": "cargo clippy --all-targets -- -D warnings", "exit_code": 0, "report_commitment": "<sha512 hex>" },
+  "replay":       { "command": "just validate",                          "environment_commitment": "<sha512 hex>" },
   "previous_receipt": null
 }
 ```
@@ -156,7 +156,7 @@ unverifiable members.
 ```json
 {
   "subject": { "subject": "chatman/ecosystem", "base": "...", "tree": "...", "candidate": "..." },
-  "observation_commitment": "<blake3 hex>",
+  "observation_commitment": "<sha512 hex>",
   "requirements": [{ "role": "RUNTIME_EXECUTION", "minimum_alive": 1 }],
   "members": [{ "role": "RUNTIME_EXECUTION", "standing_receipt": { "...": "contents of standing.json" } }],
   "previous_receipt": null
@@ -196,20 +196,20 @@ summed, and two claims may not share one factor coordinate.
 ```json
 {
   "subject": { "subject": "seanchatmangpt/affidavit", "base": "...", "tree": "...", "candidate": "..." },
-  "observation_commitment": "<blake3 hex>",
+  "observation_commitment": "<sha512 hex>",
   "claims": [{
     "id": "eliminate-unreachable-kernel",
     "target": "affi CLI surface over the federation kernel",
     "quadrant": "ELIMINATE",
     "measure": { "metric": "kernel_certifiers_without_cli_surface", "unit": "certifiers", "baseline": 4, "candidate": 0 },
-    "evidence_commitment": "<blake3 hex>"
+    "evidence_commitment": "<sha512 hex>"
   }],
   "preserved_invariants": [{
     "id": "certify-not-decide",
     "statement": "The CLI reaches the kernel's laws; it never adds one.",
-    "evidence_commitment": "<blake3 hex>"
+    "evidence_commitment": "<sha512 hex>"
   }],
-  "replay": { "command": "cargo test --test federation_cli", "environment_commitment": "<blake3 hex>" },
+  "replay": { "command": "cargo test --test federation_cli", "environment_commitment": "<sha512 hex>" },
   "previous_receipt": null
 }
 ```
@@ -235,7 +235,7 @@ refused, and so is a ledger that misses one.
   "verifier": "cargo test --test federation_cli",
   "evidence_locator": "tests/federation_cli.rs",
   "observed_result": "8 federation verbs reachable from the affi binary",
-  "evidence_commitment": "<blake3 hex>",
+  "evidence_commitment": "<sha512 hex>",
   "exclusions": ["Does not establish operational utility."]
 }]
 ```

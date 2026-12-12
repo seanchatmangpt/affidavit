@@ -1,9 +1,9 @@
-//! Causal DAG certification (petgraph): cycle refusal + topological order.
+//! Causal DAG certification (std-only): cycle refusal + topological order.
 //!
 //! Cross-repo work-order graphs must be strict DAGs before execution can be
-//! scheduled. This module certifies acyclicity with Tarjan's SCC algorithm
-//! (naming the offending component) and emits a topological execution order
-//! for admissible graphs.
+//! scheduled. This module certifies acyclicity with an iterative DFS
+//! (naming a node on the offending cycle) and emits a topological execution
+//! order for admissible graphs.
 //!
 //! ## Doctrine: Certify, Don't Decide
 //!
@@ -11,8 +11,7 @@
 //! declared dependency order; it never decides whether the dependencies are
 //! *sensible*.
 
-use petgraph::algo::{tarjan_scc, toposort};
-use petgraph::graphmap::DiGraphMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Display;
 use std::hash::Hash;
 use thiserror::Error;
@@ -35,7 +34,7 @@ pub struct CausalGraph<K>
 where
     K: Copy + Eq + Ord + Hash + Display,
 {
-    graph: DiGraphMap<K, ()>,
+    edges: BTreeMap<K, BTreeSet<K>>,
 }
 
 impl<K> Default for CausalGraph<K>
@@ -44,7 +43,7 @@ where
 {
     fn default() -> Self {
         Self {
-            graph: DiGraphMap::new(),
+            edges: BTreeMap::new(),
         }
     }
 }
@@ -61,19 +60,20 @@ where
 
     /// Register a causal dependency: `from` must precede `to`.
     pub fn add_dependency(&mut self, from: K, to: K) {
-        self.graph.add_edge(from, to, ());
+        self.edges.entry(from).or_default().insert(to);
+        self.edges.entry(to).or_default();
     }
 
     /// Whether the node is present in the graph.
     #[must_use]
     pub fn contains(&self, node: K) -> bool {
-        self.graph.contains_node(node)
+        self.edges.contains_key(&node)
     }
 
     /// Number of registered dependencies.
     #[must_use]
     pub fn edge_count(&self) -> usize {
-        self.graph.edge_count()
+        self.edges.values().map(BTreeSet::len).sum()
     }
 
     /// Certify the graph is a strict DAG.
@@ -83,17 +83,7 @@ where
     /// Returns [`CausalError::CycleDetected`] naming one node of the first
     /// strongly-connected component of size > 1 (or a self-loop).
     pub fn verify_acyclic(&self) -> Result<(), CausalError> {
-        for component in tarjan_scc(&self.graph) {
-            let is_cycle = component.len() > 1
-                || self
-                    .graph
-                    .neighbors_directed(component[0], petgraph::Direction::Outgoing)
-                    .any(|neighbor| neighbor == component[0]);
-            if is_cycle {
-                return Err(CausalError::CycleDetected(component[0].to_string()));
-            }
-        }
-        Ok(())
+        self.postorder().map(|_| ())
     }
 
     /// Certify acyclicity and emit a topological execution order.
@@ -102,10 +92,62 @@ where
     ///
     /// Returns [`CausalError::CycleDetected`] on any cycle.
     pub fn topological_order(&self) -> Result<Vec<K>, CausalError> {
-        self.verify_acyclic()?;
-        toposort(&self.graph, None)
-            .map_err(|cycle| CausalError::CycleDetected(cycle.node_id().to_string()))
+        let mut order = self.postorder()?;
+        order.reverse();
+        Ok(order)
     }
+
+    /// Iterative three-colour DFS in deterministic (`Ord`) node order.
+    /// Returns the DFS post-order, or names the target of the first back edge
+    /// (a node that lies on a cycle).
+    fn postorder(&self) -> Result<Vec<K>, CausalError> {
+        let mut state: BTreeMap<K, Visit> = BTreeMap::new();
+        let mut out: Vec<K> = Vec::with_capacity(self.edges.len());
+        for &root in self.edges.keys() {
+            if state.contains_key(&root) {
+                continue;
+            }
+            state.insert(root, Visit::Active);
+            let mut stack: Vec<(K, std::vec::IntoIter<K>)> = vec![(root, self.successors(root))];
+            while let Some((node, children)) = stack.last_mut() {
+                let node = *node;
+                match children.next() {
+                    Some(child) => match state.get(&child) {
+                        Some(Visit::Active) => {
+                            return Err(CausalError::CycleDetected(child.to_string()));
+                        }
+                        Some(Visit::Done) => {}
+                        None => {
+                            state.insert(child, Visit::Active);
+                            let next = self.successors(child);
+                            stack.push((child, next));
+                        }
+                    },
+                    None => {
+                        state.insert(node, Visit::Done);
+                        out.push(node);
+                        stack.pop();
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn successors(&self, node: K) -> std::vec::IntoIter<K> {
+        self.edges
+            .get(&node)
+            .map(|set| set.iter().copied().collect::<Vec<K>>())
+            .unwrap_or_default()
+            .into_iter()
+    }
+}
+
+/// DFS node colour.
+#[derive(Clone, Copy)]
+enum Visit {
+    Active,
+    Done,
 }
 
 #[cfg(test)]

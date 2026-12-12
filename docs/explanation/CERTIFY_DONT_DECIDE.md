@@ -22,7 +22,7 @@ The verifier does not evaluate intent or ethics. It tests a candidate witness (t
 
 1. **Decode:** Check structural presence, endianness, and magic bytes (`CTRT`).
 2. **Format Check:** Verify alignment against schema specifications.
-3. **Chain Integrity:** Re-compute rolling BLAKE3 hashes to prove zero byte alteration.
+3. **Chain Integrity:** Re-compute rolling SHA-512 hashes to prove zero byte alteration.
 4. **Continuity:** Verify monotonically increasing sequence numbers and parent hashes.
 5. **Commitment Verify:** Check cryptographic signatures and Merkle roots.
 6. **Profile Evaluation:** Evaluate deontic modalities, revenue ceilings, and authorized expunction seals.

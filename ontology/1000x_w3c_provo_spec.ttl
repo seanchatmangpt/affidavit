@@ -52,7 +52,7 @@ upo:hasChainHash a owl:DatatypeProperty ;
     rdfs:label "Chain Hash"@en ;
     rdfs:domain affi:Receipt ;
     rdfs:range xsd:string ;
-    rdfs:comment "The rolling BLAKE3 digest that seals the receipt chain."@en .
+    rdfs:comment "The rolling SHA-512 digest that seals the receipt chain."@en .
 
 upo:hasSequence a owl:DatatypeProperty ;
     rdfs:label "Sequence Number"@en ;
@@ -64,7 +64,7 @@ upo:hasPayloadCommitment a owl:DatatypeProperty ;
     rdfs:label "Payload Commitment"@en ;
     rdfs:domain affi:OperationEvent ;
     rdfs:range xsd:string ;
-    rdfs:comment "BLAKE3 hash of the payload bytes associated with the event."@en .
+    rdfs:comment "SHA-512 hash of the payload bytes associated with the event."@en .
 
 upo:hasEventType a owl:DatatypeProperty ;
     rdfs:label "Event Type"@en ;
