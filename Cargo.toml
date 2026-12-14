@@ -198,6 +198,7 @@ wasm4pm-compat = { package = "wasm4pm-contracts", path = "../wasm4pm-contracts",
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 clap-noun-verb = "26.6"
 clap-noun-verb-macros = "26.6"
+libc = "0.2"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }

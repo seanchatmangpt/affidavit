@@ -46,6 +46,9 @@
 #![deny(clippy::print_stdout)]
 #![deny(unsafe_code)]
 
+// no_std-compatible house style: genesis modules use `alloc` only.
+extern crate alloc;
+
 // Internal `outln!` / `out!` macros (route stdout through `output.rs`). Declared
 // with `#[macro_use]` before the modules below so they are in scope crate-wide.
 #[cfg(not(target_arch = "wasm32"))]
@@ -59,6 +62,8 @@ pub mod brce;
 pub mod c2_cli;
 pub mod catalog;
 pub mod chain;
+/// CVE -> requirement lifter (RFC-CVE2REQ-0001 §9 canonical band).
+pub mod cve2req;
 pub mod cli;
 pub mod dfcm;
 pub mod discovery;
@@ -66,10 +71,18 @@ pub mod ecosystem;
 pub mod errc;
 pub mod errc_claim_assurance;
 pub mod error;
+/// Arena Control Header (RFC-L1BB-0003 §6, `L1B3` 128 B, align(64)).
+pub mod arena_header;
 pub mod event_builder;
 pub mod execution_manifest;
 pub mod federation;
 pub mod fixture_db;
+/// Genesis Anchor Record (RFC-L1BB-0000 §7.2, 128 B, align(64)).
+pub mod genesis_anchor;
+/// Deterministic canonical-Turtle SBOM/CBOM emitters (RFC-L1BB-0004).
+pub mod genesis_sbom;
+/// 280-byte sealed FMUM witness (KD-05): meter record + 24 B seal envelope.
+pub mod fmum_witness;
 /// GALL-007 evidence-only twelve-gate Chicago crown certification.
 pub mod gall;
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,3 +215,7 @@ pub use types::{
     canonical_bytes, CheckOutcome, ObjectRef, OperationEvent, ProfileId, Receipt, Sha512Hash,
     Verdict,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub mod configsec_mu_mem;
+pub mod genesis_l1bb3;
+pub mod cacp_receipt;
