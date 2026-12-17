@@ -38,6 +38,7 @@ pub mod aod;
 pub mod aoq1_plugin_abi;
 pub mod aoq1_v4;
 pub mod aoq1_v4_rfc;
+pub mod black_card_perimeter;
 pub mod chronon;
 pub mod ctrt_v2;
 pub mod digest;
