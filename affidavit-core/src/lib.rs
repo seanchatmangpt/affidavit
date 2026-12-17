@@ -36,6 +36,7 @@ pub mod profile;
 pub mod alg;
 pub mod aod;
 pub mod aoq1_v4;
+pub mod aoq1_v4_rfc;
 pub mod chronon;
 pub mod ctrt_v2;
 pub mod digest;
