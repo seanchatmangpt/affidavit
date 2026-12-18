@@ -1,0 +1,15 @@
+[package]
+name = "affidavit-lifecycle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Key lifecycle FSM (generate, rotate, overlap, ERL revoke, M-of-N escrow, archive re-sign, ZeroizeOnDrop destruction receipts)."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }
+zeroize = { version = "1", default-features = false, features = ["derive"] }

@@ -1,0 +1,14 @@
+[package]
+name = "affidavit-cbom"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Deterministic, secret-free CycloneDX 1.7 (+ 1.6 compat) CBOM and EU CRA 10-year technical-file exporter (0xEB06)."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }

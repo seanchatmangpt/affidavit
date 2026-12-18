@@ -1,0 +1,36 @@
+# Read-only projection (chmod 0444) generated via ggen 26.11.5 template.
+# Do not edit manually. Any byte drift triggers 0xE811.
+[projection_seal]
+source_graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
+source_graph_sha512 = "{{ source_graph_sha512 }}"
+dcat_enabled = false
+blank_nodes = 0
+private_http_iris = 0
+crypto_mode = "SHA-512-CHAIN-PHASE0"
+drift_refusal = "0xE811"
+ifr_refusal = "0xE812"
+
+[affidavit_v26_12_18]
+release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
+foss_steward_exemption_claimed = false
+active_profile_oid = "urn:oid:1.3.6.1.4.1.0.20.2"
+key_custody_tier = "PHASE0_WORKSTATION"
+fips_207_finalized = false
+backup_kem_active = "FRODOKEM_1344_AES"
+legacy_ctrt_352b_mode = "READ_ONLY_LEGACY"
+blackboard_alignment_bytes = 64
+wasm_max_bytes = 524288
+wasm_max_traps = 64
+edge_tls_min_openssl = "3.5.6"
+edge_tls_reject_branches = ["3.6"]
+cbom_schema_version = "1.7"
+consumer_direct_crypto_deps_allowed = 0
+paper_export_allow_code = false
+
+[verification_standing]
+ga_eligible = false
+earl_passed = {{ earl_passed }}
+earl_failed = {{ earl_failed }}
+earl_untested = {{ earl_untested }}
+cross_engine_ifr_parity = "UNVERIFIED"
+graphlaw_cli = "MISSING_LOCAL"

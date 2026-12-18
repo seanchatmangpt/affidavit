@@ -1,0 +1,17 @@
+[package]
+name = "affidavit-crypto-agility"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Algorithm agility slots, regulatory sunset table (2027-2035), HQC-256 Approved Mode gate (0xEB01), and SP 800-56C hybrid IKM combiner (0xEB02)."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }
+hkdf = { workspace = true, default-features = false }
+sha2 = { workspace = true, default-features = false }
+zeroize = { version = "1", default-features = false }

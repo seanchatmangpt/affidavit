@@ -1,0 +1,32 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix qudt: <http://qudt.org/schema/qudt/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+
+<urn:uuid:0193c8a0-af18-7000-8000-000000001001>
+    a prov:Entity ;
+    rdfs:label "PQC-CLM-RFC-0001 Public Envelope Schema" ;
+    dcterms:identifier "pqc-clm-rfc-0001" ;
+    dcterms:description "Public, blank-node-free Turtle schema defining canonical wire sizes and alignment bounds without disclosing private implementation source." .
+
+<urn:uuid:0193c8a0-af18-7000-8000-000000001002>
+    a rdfs:Class ;
+    rdfs:label "AoQ1V4Header" ;
+    qudt:numericValue "192"^^xsd:integer .
+
+<urn:uuid:0193c8a0-af18-7000-8000-000000001003>
+    a rdfs:Class ;
+    rdfs:label "PccfV2Envelope" ;
+    qudt:numericValue "768"^^xsd:integer .
+
+<urn:uuid:0193c8a0-af18-7000-8000-000000001004>
+    a rdfs:Class ;
+    rdfs:label "Aod2Footer" ;
+    qudt:numericValue "4800"^^xsd:integer .
+
+<urn:uuid:0193c8a0-af18-7000-8000-000000001005>
+    a rdfs:Class ;
+    rdfs:label "ArrowBlackboardAlignmentBytes" ;
+    qudt:numericValue "64"^^xsd:integer .

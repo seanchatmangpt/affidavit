@@ -80,6 +80,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "affidavit-cbom"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+]
+
+[[package]]
+name = "affidavit-cli"
+version = "26.12.8"
+dependencies = [
+ "affidavit-cbom",
+ "affidavit-crypto-agility",
+ "affidavit-ffi-wasm",
+ "affidavit-fips-selftest",
+ "affidavit-git",
+ "affidavit-hsm-pkcs11",
+ "affidavit-ring0",
+ "affidavit-transport-gate",
+ "affidavit-wire",
+]
+
+[[package]]
 name = "affidavit-core"
 version = "26.12.8"
 dependencies = [
@@ -96,11 +118,100 @@ dependencies = [
 ]
 
 [[package]]
+name = "affidavit-courts"
+version = "26.12.8"
+dependencies = [
+ "affidavit-cbom",
+ "affidavit-cli",
+ "affidavit-crypto-agility",
+ "affidavit-crypto-core",
+ "affidavit-ffi-wasm",
+ "affidavit-fips-selftest",
+ "affidavit-git",
+ "affidavit-hsm-pkcs11",
+ "affidavit-lifecycle",
+ "affidavit-ring0",
+ "affidavit-transport-gate",
+ "affidavit-wire",
+ "tempfile",
+]
+
+[[package]]
+name = "affidavit-crypto-agility"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+ "hkdf",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "affidavit-crypto-core"
+version = "26.12.8"
+dependencies = [
+ "affidavit-core",
+ "affidavit-ring0",
+]
+
+[[package]]
+name = "affidavit-ffi-wasm"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+ "affidavit-wire",
+]
+
+[[package]]
+name = "affidavit-fips-selftest"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+]
+
+[[package]]
 name = "affidavit-gatekeeper-wasm"
 version = "26.12.8"
 dependencies = [
  "affidavit-core",
  "sha2",
+]
+
+[[package]]
+name = "affidavit-git"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+]
+
+[[package]]
+name = "affidavit-hsm-pkcs11"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+]
+
+[[package]]
+name = "affidavit-lifecycle"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
+ "zeroize",
+]
+
+[[package]]
+name = "affidavit-ring0"
+version = "26.12.8"
+dependencies = [
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
+name = "affidavit-transport-gate"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
 ]
 
 [[package]]
@@ -114,6 +225,13 @@ dependencies = [
  "wasmi",
  "wasmi_wasi",
  "zeroize",
+]
+
+[[package]]
+name = "affidavit-wire"
+version = "26.12.8"
+dependencies = [
+ "affidavit-ring0",
 ]
 
 [[package]]

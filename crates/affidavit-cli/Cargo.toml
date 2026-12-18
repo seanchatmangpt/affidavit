@@ -1,0 +1,26 @@
+[package]
+name = "affidavit-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Single unification operator CLI and gate library for affidavit v26.12.18 (absorbs retired ctdd_ledger and cq verbs)."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "affi-v26-12-18"
+path = "src/main.rs"
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }
+affidavit-wire = { path = "../affidavit-wire" }
+affidavit-crypto-agility = { path = "../affidavit-crypto-agility" }
+affidavit-git = { path = "../affidavit-git" }
+affidavit-cbom = { path = "../affidavit-cbom" }
+affidavit-fips-selftest = { path = "../affidavit-fips-selftest" }
+affidavit-hsm-pkcs11 = { path = "../affidavit-hsm-pkcs11" }
+affidavit-transport-gate = { path = "../affidavit-transport-gate" }
+affidavit-ffi-wasm = { path = "../affidavit-ffi-wasm" }

@@ -1,0 +1,24 @@
+[package]
+name = "affidavit-crypto-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Single Ring 0 cryptographic core facade unifying SHA-512, HKDF-SHA-512, AES-256-GCM/GMAC, ML-KEM-1024, and ML-DSA-87 over affidavit-ring0 and affidavit-core."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[features]
+default = ["profile-cnsa2-nss"]
+profile-cnsa2-nss = ["affidavit-core/profile-cnsa2-nss"]
+profile-eu-nato-hybrid = ["affidavit-core/profile-eu-nato-hybrid"]
+slh-dsa = ["affidavit-core/slh-dsa"]
+hss = ["affidavit-core/hss"]
+lms-software-sign = ["affidavit-core/lms-software-sign"]
+standalone-lattice = ["affidavit-core/standalone-lattice"]
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }
+affidavit-core = { path = "../../affidavit-core", default-features = false }

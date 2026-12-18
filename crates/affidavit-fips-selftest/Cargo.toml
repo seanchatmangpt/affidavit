@@ -1,0 +1,14 @@
+[package]
+name = "affidavit-fips-selftest"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "IG 10.2.A power-up CAST, IG 10.3.A PCT, and SP 800-90B continuous entropy health tests (absorbed from spar-profile). Emits 0xEB07 on failure."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }

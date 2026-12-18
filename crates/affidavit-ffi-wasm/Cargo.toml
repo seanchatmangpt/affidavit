@@ -1,0 +1,15 @@
+[package]
+name = "affidavit-ffi-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Single C-ABI & wasm32-wasip1 facade with Arrow C Data Interface descriptor and WASM size/trap/secret-leak gates."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }
+affidavit-wire = { path = "../affidavit-wire" }

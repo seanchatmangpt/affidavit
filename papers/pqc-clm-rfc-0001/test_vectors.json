@@ -1,0 +1,41 @@
+{
+  "schema": "pqc-clm-rfc-0001.test-vectors/1",
+  "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+  "ga_eligible": false,
+  "source_code_included": false,
+  "vectors": [
+    {
+      "id": "TV-SHA512-ABC",
+      "input_utf8": "abc",
+      "expected_sha512_hex": "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f",
+      "expected_ni_sha512": "ni:///sha-512;3a81oZNherrMQXNJriBBMRLm-k6JqX6iCp7u5ktV05ohkpkqJ0_BqDa6PCOj_uu9RU1EI2Q86A4qmslPpUyknw",
+      "expected_ni_len": 100
+    },
+    {
+      "id": "TV-SHA512-PHASE0-TAG",
+      "input_utf8": "affidavit-v26.12.18",
+      "expected_sha512_hex": "7c95b7d955f30617843d2d97e2cc1c3ae497ae4212b251d3025842f4767812d43462503ff3851d798b69af8c894f7f0fd5f3bcdc517940fb903bdaaa3fc0e15c",
+      "expected_ni_sha512": "ni:///sha-512;fJW32VXzBheEPS2X4swcOuSXrkISslHTAlhC9HZ4EtQ0YlA_84UdeYtpr4yJT38P1fO83FF5QPuQO9qqP8DhXA",
+      "expected_ni_len": 100
+    },
+    {
+      "id": "TV-WIRE-GEOMETRY",
+      "aoq1_v4_header_bytes": 192,
+      "aoq1_v4_max_payload_bytes": 65536,
+      "pccf_v2_bytes": 768,
+      "aod2_footer_bytes": 4800,
+      "blackboard_alignment_bytes": 64
+    },
+    {
+      "id": "TV-REFUSALS",
+      "hqc_approved_before_fips207": "0xEB01",
+      "hybrid_ikm_reversed": "0xEB02",
+      "cold_mount_iv_reuse": "0xEB03",
+      "revoked_key_sign": "0xEB04",
+      "legacy_duplicate_active": "0xEB0D",
+      "fenced_code_in_ring0": "0xEB0E",
+      "paper_redaction_violation": "0xEB0F",
+      "blackboard_unaligned_slab": "0xEB10"
+    }
+  ]
+}

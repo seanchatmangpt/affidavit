@@ -1,0 +1,15 @@
+[package]
+name = "affidavit-ring0"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Private Ring 0 constant-time kernel (#![no_std], #![forbid(unsafe_code)], zero heap, zero SIMD). Absorbs safe CT kernels from spar-primitives and bcinr-logic."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+sha2 = { workspace = true, default-features = false }
+zeroize = { version = "1", default-features = false, features = ["derive"] }

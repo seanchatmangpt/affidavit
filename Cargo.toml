@@ -4,7 +4,24 @@
 cargo-features = ["trim-paths"]
 
 [workspace]
-members = ["affidavit-core", "affidavit-wasm", "affidavit-gatekeeper-wasm"]
+members = [
+    "affidavit-core",
+    "affidavit-wasm",
+    "affidavit-gatekeeper-wasm",
+    "crates/affidavit-ring0",
+    "crates/affidavit-crypto-core",
+    "crates/affidavit-crypto-agility",
+    "crates/affidavit-wire",
+    "crates/affidavit-git",
+    "crates/affidavit-lifecycle",
+    "crates/affidavit-cbom",
+    "crates/affidavit-fips-selftest",
+    "crates/affidavit-hsm-pkcs11",
+    "crates/affidavit-transport-gate",
+    "crates/affidavit-ffi-wasm",
+    "crates/affidavit-cli",
+    "courts/affidavit-courts",
+]
 
 [workspace.package]
 version = "26.12.8"

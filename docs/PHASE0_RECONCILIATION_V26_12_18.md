@@ -1,0 +1,53 @@
+# Phase 0 Reconciliation Report — `affidavit v26.12.18`
+
+**Timestamp:** `2026-12-18T11:25 PST` (before Saturday `2026-12-19T00:00:00-08:00` blackout, `0xE550`).
+**Standing:** `PARTIAL_ALIVE` (`ga_eligible = false`).
+**Release Face:** `PAPER_FIRST_PRIVATE_IMPL` (`foss_steward_exemption_claimed = false`).
+
+## Read-Only Sibling Repository Audit
+
+Executed directly on local disk (`git rev-parse` + `git status -s`):
+
+| Repo | Branch / HEAD | Dirty Entries | Disposition |
+| --- | --- | --- | --- |
+| `~/affidavit` | `main` `13a2f01` | 51 (8 M, 43 `??`) | Reconciled; new `crates/` & `courts/` added cleanly |
+| `~/spar` | `main` `8580df0` | 13 | Safe CT kernels absorbed into `crates/affidavit-ring0`; FIPS hooks into `affidavit-fips-selftest` |
+| `~/bcinr` | `bench/rdtsc-tick-tables` `66e437ef` | 158 | Safe CT mask/bounded/clview/zeroize subset absorbed into `crates/affidavit-ring0` |
+| `~/chicago-tdd-tools` | `main` `d13e8cd` | 0 | Clean; contains `src/ledger/` (retirement routed in `affi-v26-12-18 ledger-compat`) |
+| `~/strata` | `fix/kg-42-status-code` `40b5905` | 1 (`Cargo.lock`) | Deferred `v26.12.21` CTRT migration |
+| `~/temprun` | `MISSING` | — | Not present on local disk |
+| `~/avec-git` | `MISSING` | — | Not present on local disk |
+| `~/cgap` | `main` `f8ac7adc` | 6 | Fenced out (`frozen-duckdb`) |
+| `~/stardf` | `main` `b04921a` | 0 | Deferred `v26.12.21` thin consumer |
+| `~/loupe` | `main` `0c19a12` | 32 | Fenced out (`DIV-LOUPE-04`) |
+| `~/planlaw` | `main` `4dc4de8` | 1 | Deferred `v26.12.21` thin consumer |
+| `~/smalt` | `main` `7a9f7387` | 0 | Deferred `v26.12.21` thin consumer |
+| `~/ash_pplan` | `main` `6ba2787` | 6 | Deferred `v26.12.21` thin consumer |
+| `~/fmam` | `main` `fbebe59` | 3 (`Cargo.lock`) | Fenced out (`N09`) |
+| `~/ggen` | `main` `64349b43a` | 2 | Local CLI at `/Users/sac/.local/bin/ggen` (`26.11.5`) |
+
+## Toolchain & Honest Gaps
+
+- `rustc 1.99.0-nightly`, `cargo 1.99.0-nightly`, targets `aarch64-apple-darwin` & `wasm32-wasip1`
+- `ggen 26.11.5` at `/Users/sac/.local/bin/ggen` (Homebrew `26.9.28` NOT used)
+- `OpenSSL 3.5.9` at `/opt/homebrew/opt/openssl@3.5/bin/openssl` (and `4.1.0` at `/opt/homebrew/opt/openssl@4/bin/openssl`)
+- `EYE v11.23.1` at `/Users/sac/.local/bin/eye`
+- `rapper` at `/opt/homebrew/bin/rapper`
+- `sqlite3 3.54.0`
+- `graphlaw` CLI: **`MISSING_LOCAL` (`GAP-APPL-12`)**; cross-engine IFR parity stays **`UNVERIFIED`**
+- `~/spar` Git Merkle crate: no separate Rust Git Merkle crate exists in `~/spar` (only `canon/spec/merkle.comp.toml`); `crates/affidavit-git` implements SHA-512 Merkle + real `git` repo attestation directly
+- `crontab -l`: empty (no 20-lane cron loop active); `~/Library/LaunchAgents/com.sac.autoloop.plist` does not target `affidavit`
+
+## Existing Dirty Tree Disposition (`~/affidavit`)
+
+Preserved without destructive deletion (`git reset --hard`, `rm -rf`, `git worktree` forbidden):
+- `affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm` (47,919 B <= 256,000 B) + registry pins
+- `affidavit-wasm/registry/{ARTIFACTS.sha256,artifact-pin.json}` (329,857 B <= 524,288 B)
+- `src/verbs/dossier_inspect.rs` (docstring ML-DSA-65 -> ML-DSA-87)
+- `tests/court_3_wycheproof_dual_oracle.rs`, `tests/slsa_provenance_offline.rs` (P-256 -> `0xE820` refusal)
+- `src/cacp_receipt.rs`, `src/fmum_witness.rs` (already declared in `src/lib.rs` lines 85 & 221) and their `tests/*_ext_court.rs` suites
+
+## Standing Ceiling & Push Gate
+
+- `ga_eligible = false`
+- Stop at `SAC_MANUAL_PUSH_ACK=1` (`0xE541`) — no push performed.

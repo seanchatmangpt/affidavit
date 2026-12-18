@@ -1,0 +1,28 @@
+[package]
+name = "affidavit-courts"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "External verification layer (never linked into production WASM). Runs all 40 Red Witness vectors (RW-AFF-01..24, RW-UNI-01..10, RW-PUB-01..06)."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../../crates/affidavit-ring0" }
+affidavit-crypto-core = { path = "../../crates/affidavit-crypto-core", default-features = false, features = ["profile-eu-nato-hybrid"] }
+affidavit-crypto-agility = { path = "../../crates/affidavit-crypto-agility" }
+affidavit-wire = { path = "../../crates/affidavit-wire" }
+affidavit-git = { path = "../../crates/affidavit-git" }
+affidavit-lifecycle = { path = "../../crates/affidavit-lifecycle" }
+affidavit-cbom = { path = "../../crates/affidavit-cbom" }
+affidavit-fips-selftest = { path = "../../crates/affidavit-fips-selftest" }
+affidavit-hsm-pkcs11 = { path = "../../crates/affidavit-hsm-pkcs11" }
+affidavit-transport-gate = { path = "../../crates/affidavit-transport-gate" }
+affidavit-ffi-wasm = { path = "../../crates/affidavit-ffi-wasm" }
+affidavit-cli = { path = "../../crates/affidavit-cli" }
+
+[dev-dependencies]
+tempfile = "3"

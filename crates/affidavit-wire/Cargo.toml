@@ -1,0 +1,14 @@
+[package]
+name = "affidavit-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Canonical wire framing (192B AoQ1 v4, 768B PccfV2, 4800B AOD2), 64B Arrow Blackboard slab gate (0xEB10), IV_96 rekey (0xEB03), legacy CTRT guard (0xEB08), and 100-char ni:///sha-512; validation (0xE882)."
+license = "LicenseRef-ChatmanGPT-Commercial"
+
+[lints]
+workspace = true
+
+[dependencies]
+affidavit-ring0 = { path = "../affidavit-ring0" }

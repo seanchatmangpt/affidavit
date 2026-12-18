@@ -1,0 +1,48 @@
+% Stratified Datalog (Strata 0-3) IFR rules for affidavit v26.12.18.
+% NOTE: Local `graphlaw` main CLI is MISSING_LOCAL (GAP-APPL-12) and
+% `dl_dualroute.rs:404` reports `"stratified": false`. Cross-engine parity
+% remains [UNVERIFIED]; ga_eligible = false.
+
+% Stratum 0: base facts
+% dep(From, To).
+% retired_artifact(Name).
+% active_artifact(Name).
+% fenced_out(Name).
+% in_ring0_or_prod_wasm(Name).
+% revoked_key(KeyId).
+% sign_call(KeyId, ReqId).
+% consumer_direct_crypto_dep(Consumer, Dep).
+
+% Stratum 1: transitive dependency reachability
+reach(A, B) :- dep(A, B).
+reach(A, C) :- dep(A, B), reach(B, C).
+
+% Stratum 2: refusal derivations
+% Zero cycle between affidavit-ring0 and affidavit-courts
+refusal("0xEB0E", "ring0_courts_cycle") :-
+    reach("affidavit-ring0", "affidavit-courts").
+refusal("0xEB0E", "ring0_courts_cycle") :-
+    reach("affidavit-courts", "affidavit-ring0").
+
+% Zero active legacy duplicates (ctdd_ledger, cq, approver_wire_reference.py)
+refusal("0xEB0D", X) :-
+    retired_artifact(X),
+    active_artifact(X).
+
+% Zero fenced-out crates in Ring 0 or production WASM
+refusal("0xEB0E", X) :-
+    fenced_out(X),
+    in_ring0_or_prod_wasm(X).
+
+% Zero revoked-key signing
+refusal("0xEB04", Req) :-
+    sign_call(Key, Req),
+    revoked_key(Key).
+
+% Zero consumer direct crypto deps
+refusal("0xEB09", Consumer) :-
+    consumer_direct_crypto_dep(Consumer, _Dep).
+
+% Stratum 3: admission verdict (negation over Stratum 2)
+admitted_phase0 :-
+    not refusal(_Code, _Subject).
