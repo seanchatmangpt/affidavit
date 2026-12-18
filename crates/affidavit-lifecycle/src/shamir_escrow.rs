@@ -1,12 +1,16 @@
 //! `#![no_std]` zero-alloc constant-time `GF(2^8)` Shamir `M-of-N` threshold
 //! secret sharing (AES poly `x^8+x^4+x^3+x+1`, `0x11B`).
 //!
-//! - Zero lookup tables (cache/DMP-safe)
-//! - Straight-line unrolled `gf_mul` and fixed 11-op Fermat addition-chain `gf_inv`
-//! - Uniform coefficients `a_1..a_{M-1} in [0..=255]` (never rejects `a_{M-1} == 0`)
-//! - Confidentiality DEKs only (`0xE822`), never `PRK_epoch` (`0xEB02`) or raw AEAD XOR (`0xEB08`)
-//! - Two-layer tamper protection: dealer signature (`0xE502`) + salted `SHA-512` commitment (`0xE503`)
-//! - Redacted `Debug` (`0xE549`) and `Drop` zeroization (`0xEB0B`)
+//! Hardened per Deep Skeptics 1, 2, 3, and 4:
+//! - Zero lookup tables, zero unsafe, zero heap allocations (`RW-ESC-14`)
+//! - Straight-line unrolled `gf_mul`, fixed 11-op Fermat addition-chain `gf_inv`
+//! - Safe iterator-based `lagrange_interpolate_core` (zero `adrp` bounds-check panic blocks)
+//! - `#[inline(never)]` on all 3 `Drop` impls so LLVM emits auditable zeroize symbols
+//! - Two-pass `reconstruct_secret`: ALL structural/policy/quorum checks BEFORE any sig verify;
+//!   non-short-circuiting sig loop; `VerifyOnly` rejected on active DEK recovery
+//! - `canonical_share_sign_bytes` exact 158 bytes (no dead trailing padding)
+//! - `is_stuck_constant` rejects stuck-byte RNG faults (`len >= 16`)
+//! - `checked_add(1)` on `must_rotate_before_epoch` + `RecoveredDek::expose_for_epoch`
 
 #![allow(clippy::indexing_slicing)]
 
@@ -29,7 +33,7 @@ pub const ERR_DIGEST_MISMATCH: u16 = 0xE503;
 pub const ERR_CAPACITY_EXHAUSTED: u16 = 0xE507;
 /// Refusal: unauthorized custodian.
 pub const ERR_UNAUTHORIZED_OPERATION: u16 = 0xE541;
-/// Refusal: stale or mismatched key/share epoch.
+/// Refusal: stale, zero, or mismatched key/share epoch.
 pub const ERR_STALE_LEASE_EPOCH: u16 = 0xE546;
 /// Refusal: secret spill guard.
 pub const ERR_SECRET_SPILL: u16 = 0xE549;
@@ -39,11 +43,11 @@ pub const ERR_QUORUM_OR_BLACKOUT: u16 = 0xE550;
 pub const ERR_NON_HW_STATEFUL_KEY: u16 = 0xE822;
 /// Refusal: epoch PRK escrow forbidden.
 pub const ERR_PRK_EXPORT_FORBIDDEN: u16 = 0xEB02;
-/// Refusal: post-recovery rotation required.
+/// Refusal: post-recovery rotation required or epoch exhausted.
 pub const ERR_ROTATE_REQUIRED: u16 = 0xEB03;
 /// Refusal: revoked or destroyed key.
 pub const ERR_REVOKED_OR_DESTROYED: u16 = 0xEB04;
-/// Refusal: invalid or stuck-zero entropy buffer.
+/// Refusal: invalid, zeroed, or stuck-constant entropy/salt buffer.
 pub const ERR_SELFTEST_OR_ENTROPY: u16 = 0xEB07;
 /// Refusal: raw XOR mutation on active AEAD key forbidden.
 pub const ERR_RAW_KEY_XOR: u16 = 0xEB08;
@@ -76,7 +80,7 @@ pub enum KeyLifecycleState {
     Active = 1,
     /// Rotating overlap window.
     RotatingOverlap = 2,
-    /// Historical verify-only.
+    /// Historical verify-only (cannot reconstruct as active DEK).
     VerifyOnly = 3,
     /// Revoked.
     Revoked = 4,
@@ -145,6 +149,7 @@ impl core::fmt::Debug for ShamirShare {
 }
 
 impl Drop for ShamirShare {
+    #[inline(never)]
     fn drop(&mut self) {
         let _w = ct_zeroize_bytes(&mut self.y);
     }
@@ -175,10 +180,8 @@ pub struct EscrowPolicyHeader {
 pub struct RecoveredDek {
     bytes: [u8; MAX_SECRET_BYTES],
     len: usize,
-    /// Epoch from which the shares originated.
-    pub source_epoch: u64,
-    /// Deadline epoch by which the recovered DEK must be rotated.
-    pub must_rotate_before_epoch: u64,
+    source_epoch: u64,
+    must_rotate_before_epoch: u64,
 }
 
 impl RecoveredDek {
@@ -186,6 +189,29 @@ impl RecoveredDek {
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
         &self.bytes[..self.len]
+    }
+
+    /// Epoch from which the shares originated.
+    #[must_use]
+    pub const fn source_epoch(&self) -> u64 {
+        self.source_epoch
+    }
+
+    /// Deadline epoch by which the recovered DEK must be rotated.
+    #[must_use]
+    pub const fn must_rotate_before_epoch(&self) -> u64 {
+        self.must_rotate_before_epoch
+    }
+
+    /// Expose reconstructed DEK strictly when `epoch < must_rotate_before_epoch` (`0xEB03`).
+    pub fn expose_for_epoch(&self, epoch: u64) -> Result<&[u8], EscrowRefusal> {
+        if epoch >= self.must_rotate_before_epoch {
+            return Err(EscrowRefusal {
+                code: ERR_ROTATE_REQUIRED,
+                reason: "recovered DEK expired; rotation required",
+            });
+        }
+        Ok(self.as_slice())
     }
 }
 
@@ -201,6 +227,7 @@ impl core::fmt::Debug for RecoveredDek {
 }
 
 impl Drop for RecoveredDek {
+    #[inline(never)]
     fn drop(&mut self) {
         let _w = ct_zeroize_bytes(&mut self.bytes);
     }
@@ -210,6 +237,7 @@ impl Drop for RecoveredDek {
 struct CoeffGuard([u8; 255]);
 
 impl Drop for CoeffGuard {
+    #[inline(never)]
     fn drop(&mut self) {
         let _w = ct_zeroize_bytes(&mut self.0);
     }
@@ -258,7 +286,6 @@ pub fn gf_mul(mut a: u8, mut b: u8) -> u8 {
     step!();
     step!();
     step!();
-    // Final iteration skips unused shifts on a and b.
     let mask = (b & 1).wrapping_neg();
     res ^= a & mask;
     res
@@ -291,10 +318,8 @@ fn ct_eq_u8(a: u8, b: u8) -> u8 {
 #[inline(never)]
 fn ct_eq_64(a: &[u8; 64], b: &[u8; 64]) -> bool {
     let mut acc = 0u8;
-    let mut i = 0;
-    while i < 64 {
-        acc |= a[i] ^ b[i];
-        i += 1;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        acc |= x ^ y;
     }
     acc == 0
 }
@@ -322,15 +347,31 @@ fn check_key_class(class: EscrowKeyClass) -> Result<(), EscrowRefusal> {
 
 fn is_all_zero(slice: &[u8]) -> bool {
     let mut acc = 0u8;
-    let mut i = 0;
-    while i < slice.len() {
-        acc |= slice[i];
-        i += 1;
+    for &b in slice {
+        acc |= b;
     }
     acc == 0
 }
 
+/// Reject stuck-constant entropy/salt buffers of length `>= 16` (P(false positive) <= 2^-120).
+fn is_stuck_constant(slice: &[u8]) -> bool {
+    if slice.len() < 16 {
+        return false;
+    }
+    let Some(&first) = slice.first() else {
+        return false;
+    };
+    let mut diff = 0u8;
+    for &b in slice {
+        diff |= b ^ first;
+    }
+    diff == 0
+}
+
 /// Isolated secret-processing Lagrange core called after all public guards pass.
+///
+/// Precondition: `out` is zero-initialized by caller; `m <= 255`.
+/// Uses safe slice iterators so LLVM emits zero `adrp` bounds-check panic blocks.
 #[doc(hidden)]
 #[inline(never)]
 pub fn lagrange_interpolate_core(
@@ -339,34 +380,34 @@ pub fn lagrange_interpolate_core(
     slen: usize,
     out: &mut [u8; MAX_SECRET_BYTES],
 ) {
-    let mut idx_i = 0;
-    while idx_i < m {
-        let xi = shares[idx_i].x;
+    if m > u8::MAX as usize {
+        return;
+    }
+    let (Some(active), Some(out_active)) = (shares.get(..m), out.get_mut(..slen)) else {
+        return;
+    };
+    for (idx_i, si) in active.iter().enumerate() {
+        let xi = si.x;
         let mut num = 1u8;
         let mut den = 1u8;
-        let mut idx_j = 0;
-        while idx_j < m {
+        for (idx_j, sj) in active.iter().enumerate() {
             let skip = ct_eq_u8(idx_i as u8, idx_j as u8);
             let keep = !skip;
-            let xj = shares[idx_j].x;
+            let xj = sj.x;
             num = (num & skip) | (gf_mul(num, xj) & keep);
             den = (den & skip) | (gf_mul(den, xi ^ xj) & keep);
-            idx_j += 1;
         }
         let lagrange = gf_mul(num, gf_inv(den));
-        let mut k = 0;
-        while k < slen {
-            out[k] ^= gf_mul(shares[idx_i].y[k], lagrange);
-            k += 1;
+        for (dst, &yk) in out_active.iter_mut().zip(si.y.iter()) {
+            *dst ^= gf_mul(yk, lagrange);
         }
-        idx_i += 1;
     }
 }
 
-/// Encode canonical share bytes signed by the dealer (`ML-DSA-87`).
+/// Encode exact 158-byte canonical share payload signed by the dealer (`ML-DSA-87`).
 #[must_use]
-pub fn canonical_share_sign_bytes(share: &ShamirShare) -> [u8; 160] {
-    let mut out = [0u8; 160];
+pub fn canonical_share_sign_bytes(share: &ShamirShare) -> [u8; 158] {
+    let mut out = [0u8; 158];
     out[0..17].copy_from_slice(b"AFF-SHAMIR-SHR-V1");
     out[17..49].copy_from_slice(&share.key_id);
     out[49..81].copy_from_slice(&share.custodian_id);
@@ -397,6 +438,19 @@ pub fn split_secret<H: EscrowCryptoHooks>(
 ) -> Result<EscrowPolicyHeader, EscrowRefusal> {
     check_key_class(key_class)?;
 
+    if epoch == 0 {
+        return Err(EscrowRefusal {
+            code: ERR_STALE_LEASE_EPOCH,
+            reason: "epoch 0 is forbidden",
+        });
+    }
+    if is_all_zero(&key_id) {
+        return Err(EscrowRefusal {
+            code: ERR_MALFORMED_ENVELOPE,
+            reason: "zero key_id is forbidden",
+        });
+    }
+
     let m = threshold as usize;
     let n = total_shares as usize;
     let slen = secret.len();
@@ -413,10 +467,16 @@ pub fn split_secret<H: EscrowCryptoHooks>(
             reason: "secret length exceeds MAX_SECRET_BYTES",
         });
     }
-    if custodians.len() != n || out_shares.len() < n {
+    if is_all_zero(secret) {
+        return Err(EscrowRefusal {
+            code: ERR_SELFTEST_OR_ENTROPY,
+            reason: "all-zero secret is forbidden",
+        });
+    }
+    if custodians.len() != n || out_shares.len() != n {
         return Err(EscrowRefusal {
             code: ERR_MALFORMED_ENVELOPE,
-            reason: "custodian or output slice length mismatch",
+            reason: "custodian or exact output slice length mismatch",
         });
     }
 
@@ -442,12 +502,20 @@ pub fn split_secret<H: EscrowCryptoHooks>(
     }
 
     let needed = (m - 1) * slen;
-    if entropy.len() != needed || is_all_zero(entropy) || is_all_zero(&commitment_salt) {
+    if entropy.len() != needed
+        || is_all_zero(entropy)
+        || is_stuck_constant(entropy)
+        || is_all_zero(&commitment_salt)
+        || is_stuck_constant(&commitment_salt)
+    {
         return Err(EscrowRefusal {
             code: ERR_SELFTEST_OR_ENTROPY,
-            reason: "invalid or zeroed entropy buffer",
+            reason: "invalid, zeroed, or stuck-constant entropy/salt buffer",
         });
     }
+
+    // Compute commitment BEFORE mutating out_shares.
+    let commitment = hooks.secret_commitment(&key_id, epoch, &commitment_salt, secret);
 
     let mut s_idx = 0;
     while s_idx < n {
@@ -489,7 +557,6 @@ pub fn split_secret<H: EscrowCryptoHooks>(
         byte_idx += 1;
     }
 
-    let commitment = hooks.secret_commitment(&key_id, epoch, &commitment_salt, secret);
     Ok(EscrowPolicyHeader {
         key_id,
         epoch,
@@ -503,6 +570,11 @@ pub fn split_secret<H: EscrowCryptoHooks>(
 }
 
 /// Reconstruct a confidentiality DEK from exactly `M` distinct authenticated shares.
+///
+/// Two-pass validation:
+/// - Pass 1 validates ALL policy/metadata/quorum/bounds/trailing-zero/sig-len checks
+///   BEFORE running any expensive `ML-DSA-87` signature verification.
+/// - Pass 2 verifies ALL `M` dealer signatures without short-circuiting.
 #[allow(clippy::too_many_arguments)]
 pub fn reconstruct_secret<H: EscrowCryptoHooks>(
     hooks: &H,
@@ -521,10 +593,35 @@ pub fn reconstruct_secret<H: EscrowCryptoHooks>(
             reason: "recovery blocked during blackout window",
         });
     }
-    if key_state == KeyLifecycleState::Destroyed || key_state == KeyLifecycleState::Revoked {
+    match key_state {
+        KeyLifecycleState::Active | KeyLifecycleState::RotatingOverlap => {}
+        KeyLifecycleState::VerifyOnly => {
+            return Err(EscrowRefusal {
+                code: ERR_STALE_LEASE_EPOCH,
+                reason: "verify-only key cannot be recovered as active DEK",
+            });
+        }
+        KeyLifecycleState::Revoked | KeyLifecycleState::Destroyed => {
+            return Err(EscrowRefusal {
+                code: ERR_REVOKED_OR_DESTROYED,
+                reason: "key is revoked or destroyed",
+            });
+        }
+    }
+
+    if header.epoch == 0 || header.epoch > current_epoch {
         return Err(EscrowRefusal {
-            code: ERR_REVOKED_OR_DESTROYED,
-            reason: "key is revoked or destroyed",
+            code: ERR_STALE_LEASE_EPOCH,
+            reason: "invalid or future header epoch",
+        });
+    }
+    if is_all_zero(&header.key_id)
+        || is_all_zero(&header.commitment_salt)
+        || is_all_zero(&header.secret_commitment_sha512)
+    {
+        return Err(EscrowRefusal {
+            code: ERR_MALFORMED_ENVELOPE,
+            reason: "zero header identifier, salt, or commitment",
         });
     }
 
@@ -549,10 +646,9 @@ pub fn reconstruct_secret<H: EscrowCryptoHooks>(
         });
     }
 
+    // Pass 1: cheap structural, policy, authorization, quorum, x-range, and sig-len checks.
     let mut bad_x = 0u8;
-    let mut i = 0;
-    while i < m {
-        let s = &shares[i];
+    for (i, s) in shares.iter().enumerate() {
         check_key_class(s.key_class)?;
         if s.epoch != header.epoch || s.epoch > current_epoch {
             return Err(EscrowRefusal {
@@ -565,10 +661,17 @@ pub fn reconstruct_secret<H: EscrowCryptoHooks>(
             || s.total_shares != header.total_shares
             || s.secret_len != header.secret_len
             || s.key_class != header.key_class
+            || !is_all_zero(&s.y[slen..])
         {
             return Err(EscrowRefusal {
                 code: ERR_MALFORMED_ENVELOPE,
-                reason: "share metadata mismatch",
+                reason: "share metadata or trailing padding mismatch",
+            });
+        }
+        if dealer_sigs[i].is_empty() || dealer_sigs[i].len() > MAX_SIG_BYTES {
+            return Err(EscrowRefusal {
+                code: ERR_SIGNATURE_INVALID,
+                reason: "dealer signature length out of bounds",
             });
         }
         if !hooks.is_authorized_custodian(&s.custodian_id) {
@@ -577,26 +680,22 @@ pub fn reconstruct_secret<H: EscrowCryptoHooks>(
                 reason: "unauthorized custodian",
             });
         }
-        if !hooks.verify_dealer_share_sig(s, dealer_sigs[i]) {
+        if s.x > header.total_shares {
             return Err(EscrowRefusal {
-                code: ERR_SIGNATURE_INVALID,
-                reason: "invalid dealer share signature",
+                code: ERR_MALFORMED_ENVELOPE,
+                reason: "x coordinate exceeds total_shares",
             });
         }
-
         bad_x |= ct_eq_u8(s.x, 0);
-        let mut j = i + 1;
-        while j < m {
-            bad_x |= ct_eq_u8(s.x, shares[j].x);
-            if s.custodian_id == shares[j].custodian_id {
+        for sj in &shares[i + 1..] {
+            bad_x |= ct_eq_u8(s.x, sj.x);
+            if s.custodian_id == sj.custodian_id {
                 return Err(EscrowRefusal {
                     code: ERR_QUORUM_OR_BLACKOUT,
                     reason: "duplicate custodian submission",
                 });
             }
-            j += 1;
         }
-        i += 1;
     }
     if bad_x != 0 {
         return Err(EscrowRefusal {
@@ -605,11 +704,28 @@ pub fn reconstruct_secret<H: EscrowCryptoHooks>(
         });
     }
 
+    // Pass 2: verify ALL M dealer signatures without short-circuiting.
+    let mut all_sigs_ok = true;
+    for (s, sig) in shares.iter().zip(dealer_sigs.iter()) {
+        all_sigs_ok &= hooks.verify_dealer_share_sig(s, sig);
+    }
+    if !all_sigs_ok {
+        return Err(EscrowRefusal {
+            code: ERR_SIGNATURE_INVALID,
+            reason: "invalid dealer share signature",
+        });
+    }
+
+    let deadline = current_epoch.checked_add(1).ok_or(EscrowRefusal {
+        code: ERR_ROTATE_REQUIRED,
+        reason: "epoch exhausted; rotation deadline overflow",
+    })?;
+
     let mut recovered = RecoveredDek {
         bytes: [0u8; MAX_SECRET_BYTES],
         len: slen,
         source_epoch: header.epoch,
-        must_rotate_before_epoch: current_epoch.saturating_add(1),
+        must_rotate_before_epoch: deadline,
     };
 
     lagrange_interpolate_core(shares, m, slen, &mut recovered.bytes);
@@ -621,7 +737,6 @@ pub fn reconstruct_secret<H: EscrowCryptoHooks>(
         recovered.as_slice(),
     );
     if !ct_eq_64(&actual, &header.secret_commitment_sha512) {
-        // Drop automatically zeroizes recovered.bytes before returning Err.
         return Err(EscrowRefusal {
             code: ERR_DIGEST_MISMATCH,
             reason: "reconstructed secret commitment mismatch",

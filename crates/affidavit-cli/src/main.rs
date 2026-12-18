@@ -34,9 +34,53 @@ fn probe_local_openssl() -> Result<String, u32> {
     Err(0xEB0Au32)
 }
 
-fn collect_workspace_cbom_assets(repo: &Path) -> Result<(Vec<String>, Vec<CbomAsset>), u32> {
+const EXPECTED_CBOM_COMPONENTS: &[&str] = &[
+    "affidavit",
+    "affidavit-core",
+    "affidavit-wasm",
+    "affidavit-gatekeeper-wasm",
+    "affidavit-ring0",
+    "affidavit-crypto-core",
+    "affidavit-crypto-agility",
+    "affidavit-wire",
+    "affidavit-git",
+    "affidavit-lifecycle",
+    "affidavit-cbom",
+    "affidavit-fips-selftest",
+    "affidavit-hsm-pkcs11",
+    "affidavit-transport-gate",
+    "affidavit-ffi-wasm",
+    "affidavit-cli",
+    "affidavit-courts",
+    "affidavit_gatekeeper_verify_witness.wasm",
+];
+
+fn push_manifest_asset(
+    manifest: &Path,
+    name: &str,
+    assets: &mut Vec<CbomAsset>,
+) -> Result<(), u32> {
+    if !manifest.is_file() {
+        return Err(0xEB06u32);
+    }
+    let bytes = std::fs::read(manifest).map_err(|_| 0xEB06u32)?;
+    let digest = hex128(sha512_digest(&bytes).as_bytes());
+    assets.push(CbomAsset {
+        name: name.to_string(),
+        algorithm: "SHA-512".to_string(),
+        sha512_hex: digest,
+        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
+        has_conflict: false,
+    });
+    Ok(())
+}
+
+fn collect_workspace_cbom_assets(repo: &Path) -> Result<Vec<CbomAsset>, u32> {
     let mut assets = Vec::new();
-    let mut names = Vec::new();
+    push_manifest_asset(&repo.join("Cargo.toml"), "affidavit", &mut assets)?;
+    for pkg in ["affidavit-core", "affidavit-wasm", "affidavit-gatekeeper-wasm"] {
+        push_manifest_asset(&repo.join(pkg).join("Cargo.toml"), pkg, &mut assets)?;
+    }
     for group in ["crates", "courts"] {
         let dir = repo.join(group);
         if !dir.is_dir() {
@@ -52,35 +96,24 @@ fn collect_workspace_cbom_assets(repo: &Path) -> Result<(Vec<String>, Vec<CbomAs
             let name = path
                 .file_name()
                 .and_then(|s| s.to_str())
-                .ok_or(0xEB06u32)?
-                .to_string();
-            let bytes = std::fs::read(&manifest).map_err(|_| 0xEB06u32)?;
-            let digest = hex128(sha512_digest(&bytes).as_bytes());
-            names.push(name.clone());
-            assets.push(CbomAsset {
-                name,
-                algorithm: "SHA-512".to_string(),
-                sha512_hex: digest,
-                profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
-                has_conflict: false,
-            });
+                .ok_or(0xEB06u32)?;
+            push_manifest_asset(&manifest, name, &mut assets)?;
         }
     }
     let gk = repo.join("affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm");
     if gk.is_file() {
         let bytes = std::fs::read(&gk).map_err(|_| 0xEB06u32)?;
         let digest = hex128(sha512_digest(&bytes).as_bytes());
-        let name = "affidavit_gatekeeper_verify_witness.wasm".to_string();
-        names.push(name.clone());
         assets.push(CbomAsset {
-            name,
+            name: "affidavit_gatekeeper_verify_witness.wasm".to_string(),
             algorithm: "ML-DSA-87+SHA-512".to_string(),
             sha512_hex: digest,
             profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
             has_conflict: false,
         });
     }
-    Ok((names, assets))
+    assets.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(assets)
 }
 
 fn run() -> Result<(), u32> {
@@ -103,6 +136,18 @@ fn run() -> Result<(), u32> {
             let ttl_str = std::str::from_utf8(&ttl_bytes).map_err(|_| 0xE501u32)?;
             check_rdf_hygiene(ttl_str).map_err(|r| r.code())?;
             let toml_str = std::fs::read_to_string(toml).map_err(|_| 0xE811u32)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(toml)
+                    .map_err(|_| 0xE811u32)?
+                    .permissions()
+                    .mode()
+                    & 0o777;
+                if mode != 0o444 {
+                    return Err(0xE811u32);
+                }
+            }
             verify_manifest_seal(&ttl_bytes, &toml_str).map_err(|r| r.code())?;
             println!("OK: manifest seal verified");
             Ok(())
@@ -135,9 +180,8 @@ fn run() -> Result<(), u32> {
         }
         "cbom" => {
             let repo = args.get(2).map(String::as_str).unwrap_or(".");
-            let (names, assets) = collect_workspace_cbom_assets(Path::new(repo))?;
-            let expected_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-            let exp = export_cbom("1.7", &expected_refs, &assets).map_err(|r| r.code())?;
+            let assets = collect_workspace_cbom_assets(Path::new(repo))?;
+            let exp = export_cbom("1.7", EXPECTED_CBOM_COMPONENTS, &assets).map_err(|r| r.code())?;
             print!("{}", exp.json);
             Ok(())
         }

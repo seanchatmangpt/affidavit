@@ -2,13 +2,13 @@
 [seal]
 version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
-sealed_at_pst = "2026-12-18T11:52:17-08:00"
+sealed_at_pst = "2026-12-18T12:04:03-08:00"
 blackout_fence_pst = "2026-12-19T00:00:00-08:00"
-base_head = "e0e1064783fce1df914d05dc0dc9532d5b85ebac"
-head_merkle_sha512 = "9dcfc5433d02ed99e2df305833c4a41cdf738fc11a2d90d9d2f0db18bad8a2ba287c4ba39df3378b8a20fc8315da7e2e8f65d6cca6fc7098088abd7fa3da310c"
+base_head = "41dd55f4992e86f32a55645959654f5d98fa865f"
+head_merkle_sha512 = "32f0c6cae616b9d85e3061384a192fa59849aac3874c248e8be150330cb382f2cb1a6ebda20610db6a710ed7e20c46e81c5f557d29a160833026a31add5a6d97"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
-source_graph_sha512 = "ni:///sha-512;OwMbxwnAzXAYOJV3Z5pDv7igKXvp_LJGZuDyxfx8f8qhExXqC4JOgl8-aB0GbmqO4K9THdjJRcPFoz3t2HmFvA"
+source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
 manifest_path = "config/affidavit_v26_12_18_manifest.toml"
 manifest_mode = "0444"
 ggen_version = "ggen 26.11.5"
@@ -20,6 +20,6 @@ cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING"
 ga_eligible = false
 standing = "PARTIAL_ALIVE"
 push_gate = "SAC_MANUAL_PUSH_ACK=1"
-earl_passed = 58
+earl_passed = 64
 earl_failed = 0
 earl_untested = 1

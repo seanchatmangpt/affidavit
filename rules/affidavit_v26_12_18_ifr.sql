@@ -68,7 +68,13 @@ WHERE NOT EXISTS (
       AND CAST(val AS INTEGER) = 0
 );
 
--- Policy booleans & enums
+-- Policy booleans & enums (must exist and have no conflicting duplicate values)
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE812', 'duplicate_or_conflicting_oid_' || oid, CAST(COUNT(DISTINCT val) AS TEXT)
+FROM oid_vals
+GROUP BY oid
+HAVING COUNT(DISTINCT val) != 1;
+
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE548', 'ga_eligible_must_be_false', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7'), 'MISSING')
 WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7' AND val = 'false');
@@ -89,19 +95,19 @@ INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xEB0F', 'paper_export_allow_code', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14'), 'MISSING')
 WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14' AND val = 'false');
 
--- Exact 6 DISTINCT regulatory sunset timestamps, zero stray values
+-- Exact 7 DISTINCT regulatory sunset timestamps (matches SUNSET_TABLE), zero stray values
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE88B', 'sunset_distinct_count', CAST(COUNT(DISTINCT o) AS TEXT)
 FROM rdf_quads
 WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
-  AND o IN ('2027-01-01','2027-03-15','2027-12-11','2028-05-20','2030-12-31','2035-12-31')
-HAVING COUNT(DISTINCT o) != 6;
+  AND o IN ('2027-01-01','2027-03-15','2027-05-20','2027-12-11','2028-05-20','2030-12-31','2035-12-31')
+HAVING COUNT(DISTINCT o) != 7;
 
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE88B', 'unexpected_sunset_date', o
 FROM rdf_quads
 WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
-  AND o NOT IN ('2027-01-01','2027-03-15','2027-12-11','2028-05-20','2030-12-31','2035-12-31');
+  AND o NOT IN ('2027-01-01','2027-03-15','2027-05-20','2027-12-11','2028-05-20','2030-12-31','2035-12-31');
 
 -- Zero blank nodes allowed
 INSERT INTO ifr_violations(code, check_name, observed)

@@ -137,11 +137,14 @@ env -i \
 EARL_PASSED="$(python3 - "$COURT_LOG" <<'PY'
 import re, sys
 txt = open(sys.argv[1]).read()
-p = sum(int(m) for m in re.findall(r'test result: ok\.\s+(\d+)\s+passed', txt))
-f = sum(int(m) for m in re.findall(r'(\d+)\s+failed', txt))
-i = sum(int(m) for m in re.findall(r'(\d+)\s+ignored', txt))
-if f != 0:
-    raise SystemExit(1)
+matches = re.findall(r'^test result: ok\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored;', txt, re.M)
+if not matches:
+    raise SystemExit("no test result lines parsed")
+p = sum(int(m[0]) for m in matches)
+f = sum(int(m[1]) for m in matches)
+i = sum(int(m[2]) for m in matches)
+if p == 0 or f != 0:
+    raise SystemExit(f"invalid court result p={p} f={f}")
 print(f"{p} {f} {i}")
 PY
 )"

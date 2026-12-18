@@ -1,6 +1,9 @@
-//! Real `ML-DSA-87` + `SHA-512` court for `shamir_escrow` (`RW-ESC-01..RW-ESC-14`)
-//! plus exact `GF(2^8)` FIPS 197 & `3-of-5` `DEADBEEF` known-answer vectors.
-//! Zero mocks (`0xE605`).
+//! Real `ML-DSA-87` + `SHA-512` court for `shamir_escrow` (`RW-ESC-01..RW-ESC-13`)
+//! plus exact `GF(2^8)` FIPS 197, `C(5,3)=10` exact match, AND `C(5,2)=10` mismatch KATs.
+//! Note: `RW-ESC-14` (`CountingAlloc` 0 allocs/op) lives in `shamir_no_alloc_court.rs`
+//! so `#[global_allocator]` stays isolated from parallel test threads.
+//! Note: `BypassSigHooks` in `RW-ESC-10` is a defense-in-depth bypass harness to
+//! exercise the second-layer `0xE503` commitment check behind the `0xE502` sig gate.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -9,11 +12,11 @@ use affidavit_crypto_core::{
     MLDSA87_PK_LEN, MLDSA87_SIG_LEN,
 };
 use affidavit_lifecycle::shamir_escrow::{
-    canonical_share_sign_bytes, gf_inv, gf_mul, reconstruct_secret, split_secret,
-    EscrowCryptoHooks, EscrowKeyClass, KeyLifecycleState, ShamirShare, ERR_CAPACITY_EXHAUSTED,
-    ERR_DIGEST_MISMATCH, ERR_MALFORMED_ENVELOPE, ERR_NON_HW_STATEFUL_KEY,
+    canonical_share_sign_bytes, gf_inv, gf_mul, lagrange_interpolate_core, reconstruct_secret,
+    split_secret, EscrowCryptoHooks, EscrowKeyClass, KeyLifecycleState, ShamirShare,
+    ERR_CAPACITY_EXHAUSTED, ERR_DIGEST_MISMATCH, ERR_MALFORMED_ENVELOPE, ERR_NON_HW_STATEFUL_KEY,
     ERR_PRK_EXPORT_FORBIDDEN, ERR_QUORUM_OR_BLACKOUT, ERR_RAW_KEY_XOR, ERR_REVOKED_OR_DESTROYED,
-    ERR_SELFTEST_OR_ENTROPY, ERR_SIGNATURE_INVALID, ERR_STALE_LEASE_EPOCH,
+    ERR_ROTATE_REQUIRED, ERR_SELFTEST_OR_ENTROPY, ERR_SIGNATURE_INVALID, ERR_STALE_LEASE_EPOCH,
     ERR_UNAUTHORIZED_OPERATION, MAX_CUSTODIAN_ID_BYTES,
 };
 
@@ -67,8 +70,16 @@ impl EscrowCryptoHooks for BypassSigHooks {
     }
 }
 
+fn varied_bytes<const N: usize>(seed: u8) -> [u8; N] {
+    let mut out = [0u8; N];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = seed.wrapping_add(i as u8).wrapping_mul(37).wrapping_add(13);
+    }
+    out
+}
+
 fn fixture() -> (RealMlDsaHooks, MlDsa87Secret, [[u8; MAX_CUSTODIAN_ID_BYTES]; 5]) {
-    let seed = [0x42u8; 32];
+    let seed = varied_bytes::<32>(0x42);
     let (sk, pk) = mldsa87_keygen(&seed);
     let mut custs = [[0u8; MAX_CUSTODIAN_ID_BYTES]; 5];
     for (i, c) in custs.iter_mut().enumerate() {
@@ -114,7 +125,7 @@ fn deadbeef_3_of_5_all_c53_and_c52_kat() {
     ];
     let hdr = split_secret(
         &hooks,
-        [0x10u8; 32],
+        varied_bytes::<32>(0x10),
         1,
         EscrowKeyClass::ConfidentialityDek,
         &secret,
@@ -122,7 +133,7 @@ fn deadbeef_3_of_5_all_c53_and_c52_kat() {
         5,
         &custs,
         &entropy,
-        [0x99u8; 32],
+        varied_bytes::<32>(0x99),
         &mut out,
     )
     .unwrap();
@@ -141,7 +152,7 @@ fn deadbeef_3_of_5_all_c53_and_c52_kat() {
     let sigs: Vec<[u8; MLDSA87_SIG_LEN]> = out.iter().map(|s| sign_share(&sk, s)).collect();
 
     // All C(5,3) = 10 combinations reconstruct EXACT DEADBEEF
-    let mut count = 0usize;
+    let mut c53 = 0usize;
     for a in 0..5 {
         for b in (a + 1)..5 {
             for c in (b + 1)..5 {
@@ -157,73 +168,105 @@ fn deadbeef_3_of_5_all_c53_and_c52_kat() {
                     &sig_refs,
                 )
                 .unwrap();
-                assert_eq!(rec.as_slice(), &secret);
-                assert_eq!(rec.must_rotate_before_epoch, 2);
-                count += 1;
+                assert_eq!(rec.expose_for_epoch(1).unwrap(), &secret);
+                assert_eq!(rec.expose_for_epoch(2).unwrap_err().code, ERR_ROTATE_REQUIRED);
+                assert_eq!(rec.must_rotate_before_epoch(), 2);
+                c53 += 1;
             }
         }
     }
-    assert_eq!(count, 10);
+    assert_eq!(c53, 10);
+
+    // All C(5,2) = 10 under-threshold pairs fail to match DEADBEEF and refuse with 0xE550
+    let mut c52 = 0usize;
+    for a in 0..5 {
+        for b in (a + 1)..5 {
+            let pair = [out[a].clone(), out[b].clone()];
+            let mut bad = [0u8; 64];
+            lagrange_interpolate_core(&pair, 2, 4, &mut bad);
+            assert_ne!(&bad[..4], &secret, "C(5,2) pair ({},{}) matched secret", a + 1, b + 1);
+            assert_eq!(
+                reconstruct_secret(
+                    &hooks, &hdr, KeyLifecycleState::Active, 1, false, &pair, &[&sigs[a], &sigs[b]]
+                )
+                .unwrap_err()
+                .code,
+                ERR_QUORUM_OR_BLACKOUT
+            );
+            c52 += 1;
+        }
+    }
+    assert_eq!(c52, 10);
 }
 
 #[test]
 fn rw_esc_01_to_13_all_negative_controls() {
     let (hooks, sk, custs) = fixture();
-    let secret = [0x55u8; 32];
-    let entropy = [0x33u8; 64]; // (3-1) * 32
-    let salt = [0x77u8; 32];
+    let key_id = varied_bytes::<32>(0x01);
+    let secret = varied_bytes::<32>(0x55);
+    let entropy = varied_bytes::<64>(0x33);
+    let salt = varied_bytes::<32>(0x77);
     let mut shares = vec![ShamirShare::default(); 5];
 
     // RW-ESC-01: M=1, M=0, M=4>N=3 -> 0xE501
     for (m, n) in [(1, 3), (0, 3), (4, 3)] {
+        let mut s_exact = vec![ShamirShare::default(); n as usize];
         let e = split_secret(
-            &hooks, [1u8; 32], 1, EscrowKeyClass::ConfidentialityDek,
-            &secret, m, n, &custs[..n as usize], &entropy, salt, &mut shares,
+            &hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek,
+            &secret, m, n, &custs[..n as usize], &entropy, salt, &mut s_exact,
         ).unwrap_err();
         assert_eq!(e.code, ERR_MALFORMED_ENVELOPE);
     }
 
     // RW-ESC-02: secret.len() == 65 or 0 -> 0xE507
     assert_eq!(
-        split_secret(&hooks, [1u8; 32], 1, EscrowKeyClass::ConfidentialityDek, &[1u8; 65], 3, 5, &custs, &[1u8; 130], salt, &mut shares).unwrap_err().code,
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek, &[1u8; 65], 3, 5, &custs, &[1u8; 130], salt, &mut shares).unwrap_err().code,
         ERR_CAPACITY_EXHAUSTED
     );
     assert_eq!(
-        split_secret(&hooks, [1u8; 32], 1, EscrowKeyClass::ConfidentialityDek, &[], 3, 5, &custs, &[], salt, &mut shares).unwrap_err().code,
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek, &[], 3, 5, &custs, &[], salt, &mut shares).unwrap_err().code,
         ERR_CAPACITY_EXHAUSTED
     );
 
-    // RW-ESC-03: signing key escrow forbidden -> 0xE822
-    for cls in [EscrowKeyClass::LmsHbsSigning, EscrowKeyClass::XmssHbsSigning, EscrowKeyClass::MlDsa87Identity] {
+    // RW-ESC-03: signing key escrow forbidden -> 0xE822 (all 4 signing classes)
+    for cls in [
+        EscrowKeyClass::LmsHbsSigning,
+        EscrowKeyClass::XmssHbsSigning,
+        EscrowKeyClass::MlDsa87Identity,
+        EscrowKeyClass::SlhDsaIdentity,
+    ] {
         assert_eq!(
-            split_secret(&hooks, [1u8; 32], 1, cls, &secret, 3, 5, &custs, &entropy, salt, &mut shares).unwrap_err().code,
+            split_secret(&hooks, key_id, 1, cls, &secret, 3, 5, &custs, &entropy, salt, &mut shares).unwrap_err().code,
             ERR_NON_HW_STATEFUL_KEY
         );
     }
 
     // RW-ESC-04: PRK -> 0xEB02, ActiveAeadXorMask -> 0xEB08
     assert_eq!(
-        split_secret(&hooks, [1u8; 32], 1, EscrowKeyClass::EpochPrk, &secret, 3, 5, &custs, &entropy, salt, &mut shares).unwrap_err().code,
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::EpochPrk, &secret, 3, 5, &custs, &entropy, salt, &mut shares).unwrap_err().code,
         ERR_PRK_EXPORT_FORBIDDEN
     );
     assert_eq!(
-        split_secret(&hooks, [1u8; 32], 1, EscrowKeyClass::ActiveAeadXorMask, &secret, 3, 5, &custs, &entropy, salt, &mut shares).unwrap_err().code,
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::ActiveAeadXorMask, &secret, 3, 5, &custs, &entropy, salt, &mut shares).unwrap_err().code,
         ERR_RAW_KEY_XOR
     );
 
-    // RW-ESC-05: all-zero entropy or salt -> 0xEB07
+    // RW-ESC-05: all-zero or stuck-constant entropy/salt -> 0xEB07
     assert_eq!(
-        split_secret(&hooks, [1u8; 32], 1, EscrowKeyClass::ConfidentialityDek, &secret, 3, 5, &custs, &[0u8; 64], salt, &mut shares).unwrap_err().code,
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek, &secret, 3, 5, &custs, &[0u8; 64], salt, &mut shares).unwrap_err().code,
         ERR_SELFTEST_OR_ENTROPY
     );
     assert_eq!(
-        split_secret(&hooks, [1u8; 32], 1, EscrowKeyClass::ConfidentialityDek, &secret, 3, 5, &custs, &entropy, [0u8; 32], &mut shares).unwrap_err().code,
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek, &secret, 3, 5, &custs, &[0xAAu8; 64], salt, &mut shares).unwrap_err().code,
+        ERR_SELFTEST_OR_ENTROPY
+    );
+    assert_eq!(
+        split_secret(&hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek, &secret, 3, 5, &custs, &entropy, [0u8; 32], &mut shares).unwrap_err().code,
         ERR_SELFTEST_OR_ENTROPY
     );
 
-    // Valid split for reconstruct tests
     let hdr = split_secret(
-        &hooks, [1u8; 32], 5, EscrowKeyClass::ConfidentialityDek,
+        &hooks, key_id, 5, EscrowKeyClass::ConfidentialityDek,
         &secret, 3, 5, &custs, &entropy, salt, &mut shares,
     ).unwrap();
     let s0 = sign_share(&sk, &shares[0]);
@@ -236,12 +279,19 @@ fn rw_esc_01_to_13_all_negative_controls() {
         ERR_QUORUM_OR_BLACKOUT
     );
 
-    // RW-ESC-07: duplicate x or x=0 -> 0xE501
+    // RW-ESC-07: duplicate x AND explicit x = 0 -> 0xE501
     let mut bad_x = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
     bad_x[2].x = bad_x[1].x;
     let bx2 = sign_share(&sk, &bad_x[2]);
     assert_eq!(
         reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &bad_x, &[&s0, &s1, &bx2]).unwrap_err().code,
+        ERR_MALFORMED_ENVELOPE
+    );
+    let mut zero_x = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    zero_x[0].x = 0;
+    let zx0 = sign_share(&sk, &zero_x[0]);
+    assert_eq!(
+        reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &zero_x, &[&zx0, &s1, &s2]).unwrap_err().code,
         ERR_MALFORMED_ENVELOPE
     );
 
@@ -261,11 +311,15 @@ fn rw_esc_01_to_13_all_negative_controls() {
         ERR_UNAUTHORIZED_OPERATION
     );
 
-    // RW-ESC-09: flipped signature bit -> 0xE502
+    // RW-ESC-09: flipped signature bit AND wrong signature length -> 0xE502
     let mut bad_sig = s1;
     bad_sig[10] ^= 0x01;
     assert_eq!(
         reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &shares[..3], &[&s0, &bad_sig, &s2]).unwrap_err().code,
+        ERR_SIGNATURE_INVALID
+    );
+    assert_eq!(
+        reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &shares[..3], &[&s0, &s1[..16], &s2]).unwrap_err().code,
         ERR_SIGNATURE_INVALID
     );
 
@@ -278,13 +332,25 @@ fn rw_esc_01_to_13_all_negative_controls() {
         ERR_DIGEST_MISMATCH
     );
 
-    // RW-ESC-11: stale epoch -> 0xE546; destroyed key -> 0xEB04
+    // RW-ESC-11: stale share epoch, future header epoch, VerifyOnly, Revoked, Destroyed
     let mut stale = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
     stale[0].epoch = 4;
     let st0 = sign_share(&sk, &stale[0]);
     assert_eq!(
         reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &stale, &[&st0, &s1, &s2]).unwrap_err().code,
         ERR_STALE_LEASE_EPOCH
+    );
+    assert_eq!(
+        reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 4, false, &shares[..3], &[&s0, &s1, &s2]).unwrap_err().code,
+        ERR_STALE_LEASE_EPOCH
+    );
+    assert_eq!(
+        reconstruct_secret(&hooks, &hdr, KeyLifecycleState::VerifyOnly, 5, false, &shares[..3], &[&s0, &s1, &s2]).unwrap_err().code,
+        ERR_STALE_LEASE_EPOCH
+    );
+    assert_eq!(
+        reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Revoked, 5, false, &shares[..3], &[&s0, &s1, &s2]).unwrap_err().code,
+        ERR_REVOKED_OR_DESTROYED
     );
     assert_eq!(
         reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Destroyed, 5, false, &shares[..3], &[&s0, &s1, &s2]).unwrap_err().code,
@@ -297,11 +363,14 @@ fn rw_esc_01_to_13_all_negative_controls() {
         ERR_QUORUM_OR_BLACKOUT
     );
 
-    // RW-ESC-13: Debug redacts share bytes and recovered DEK bytes
+    // RW-ESC-13: Debug redacts ALL secret/share bytes (both lowercase & uppercase hex)
     let share_dbg = format!("{:?}", shares[0]);
-    assert!(share_dbg.contains("[REDACTED]"));
-    assert!(!share_dbg.contains(&format!("{:02x}", shares[0].y[0])));
+    assert!(share_dbg.contains("y: \"[REDACTED]\""));
     let rec = reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &shares[..3], &[&s0, &s1, &s2]).unwrap();
     let rec_dbg = format!("{rec:?}");
-    assert!(rec_dbg.contains("[REDACTED]"));
+    assert!(rec_dbg.contains("bytes: \"[REDACTED]\""));
+    let secret_hex_lo: String = rec.as_slice().iter().map(|b| format!("{b:02x}")).collect();
+    let secret_hex_hi: String = rec.as_slice().iter().map(|b| format!("{b:02X}")).collect();
+    assert!(!rec_dbg.contains(&secret_hex_lo));
+    assert!(!rec_dbg.contains(&secret_hex_hi));
 }

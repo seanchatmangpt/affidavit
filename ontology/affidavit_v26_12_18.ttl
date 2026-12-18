@@ -26,6 +26,20 @@
 <urn:uuid:0193c8a0-af18-7000-8000-000000000002>
     a pplan:Plan ;
     rdfs:label "affidavit v26.12.18 Unification Seal Plan" ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000101> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000102> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000103> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000104> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000105> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000106> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000107> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000108> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000109> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-00000000010a> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-00000000010b> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-00000000010c> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-00000000010d> ;
+    dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-00000000010e> ;
     dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-00000000010f> ;
     dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000110> ;
     dcterms:hasPart <urn:uuid:0193c8a0-af18-7000-8000-000000000111> ;
@@ -170,6 +184,11 @@
     a time:Instant ;
     rdfs:label "ARCHIVE-RESIGN-HORIZON" ;
     time:inXSDDate "2035-12-31"^^xsd:date .
+
+<urn:uuid:0193c8a0-af18-7000-8000-000000000207>
+    a time:Instant ;
+    rdfs:label "CONTINUOUS-UTC-CUTOFF" ;
+    time:inXSDDate "2027-05-20"^^xsd:date .
 
 # Blackout Fence & SPDX Private Classification
 <urn:uuid:0193c8a0-af18-7000-8000-000000000301>

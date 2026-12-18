@@ -19,8 +19,8 @@ Any figure not yet backed by a sealed benchmark run MUST carry `[TARGET]` and MU
 
 ## Initial Local Reference Measurement (Phase 2)
 
-- **Commit:** `b51f821` (release profile)
-- **Workload:** 1,000-step `AoQ1Header192` encode + decode + `SHA-512` chain replay
+- **Build profile:** Optimized release build (local reference run)
+- **Workload:** 1,000-step 192-byte wire-envelope header encode + decode + `SHA-512` chain replay
 - **Architecture / OS:** `aarch64` / `macos`
 - **Sample count (`n`):** `1000`
 - **Total elapsed:** `351 us`

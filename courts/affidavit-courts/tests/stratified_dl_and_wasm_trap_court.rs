@@ -149,6 +149,8 @@ fn read_uleb128(data: &[u8], pos: &mut usize) -> usize {
     let mut result = 0usize;
     let mut shift = 0u32;
     loop {
+        assert!(*pos < data.len(), "truncated ULEB128");
+        assert!(shift < 64, "ULEB128 overflow");
         let byte = data[*pos];
         *pos += 1;
         result |= usize::from(byte & 0x7F) << shift;

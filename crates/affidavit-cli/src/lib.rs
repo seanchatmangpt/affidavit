@@ -156,30 +156,35 @@ pub fn verify_manifest_seal(
         return Err(RefusalCode::E811ManifestDrift);
     }
 
-    if let Some(foss) = kv.get("affidavit_v26_12_18.foss_steward_exemption_claimed") {
-        if foss != "false" {
-            return Err(RefusalCode::EB0FPaperReleaseViolation);
-        }
+    let foss = kv
+        .get("affidavit_v26_12_18.foss_steward_exemption_claimed")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if foss != "false" {
+        return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
-    if let Some(face) = kv.get("affidavit_v26_12_18.release_face_mode") {
-        if face != "\"PAPER_FIRST_PRIVATE_IMPL\"" {
-            return Err(RefusalCode::EB0FPaperReleaseViolation);
-        }
+    let face = kv
+        .get("affidavit_v26_12_18.release_face_mode")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if face != "\"PAPER_FIRST_PRIVATE_IMPL\"" {
+        return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
-    if let Some(ga) = kv.get("verification_standing.ga_eligible") {
-        if ga != "false" {
-            return Err(RefusalCode::E548CustodyTierForbidden);
-        }
+    let ga = kv
+        .get("verification_standing.ga_eligible")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if ga != "false" {
+        return Err(RefusalCode::E548CustodyTierForbidden);
     }
-    if let Some(dcat) = kv.get("projection_seal.dcat_enabled") {
-        if dcat != "false" {
-            return Err(RefusalCode::E881PrivateIriOrDcat);
-        }
+    let dcat = kv
+        .get("projection_seal.dcat_enabled")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if dcat != "false" {
+        return Err(RefusalCode::E881PrivateIriOrDcat);
     }
-    if let Some(allow_code) = kv.get("affidavit_v26_12_18.paper_export_allow_code") {
-        if allow_code != "false" {
-            return Err(RefusalCode::EB0FPaperReleaseViolation);
-        }
+    let allow_code = kv
+        .get("affidavit_v26_12_18.paper_export_allow_code")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if allow_code != "false" {
+        return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
     Ok(())
 }
@@ -218,14 +223,39 @@ pub fn check_consumer_crypto_deps(deps: &[&str]) -> Result<(), RefusalCode> {
     Ok(())
 }
 
+/// Strip a Turtle `#` comment only outside `<...>` IRIs and `"..."` strings.
+fn strip_turtle_comment(line: &str) -> &str {
+    let mut in_iri = false;
+    let mut in_q = false;
+    let mut esc = false;
+    for (idx, ch) in line.char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if ch == '\\' && in_q {
+            esc = true;
+            continue;
+        }
+        match ch {
+            '"' if !in_iri => in_q = !in_q,
+            '<' if !in_q => in_iri = true,
+            '>' if !in_q => in_iri = false,
+            '#' if !in_q && !in_iri => return line.get(..idx).unwrap_or(""),
+            _ => {}
+        }
+    }
+    line
+}
+
 /// Reject blank nodes (`_:`, `[]`, `[ ... ]`) and private HTTP/HTTPS IRIs / `DCAT` (`0xE880`, `0xE881`).
 pub fn check_rdf_hygiene(turtle: &str) -> Result<(), RefusalCode> {
     for line in turtle.lines() {
-        let code = strip_toml_comment(line).trim();
-        if code.is_empty() || code.starts_with('@') {
+        let code = strip_turtle_comment(line).trim();
+        if code.is_empty() {
             continue;
         }
-        // Strip quoted string literals before blank-node / IRI checks
+        // Strip quoted string literals before blank-node / IRI checks (preserve @prefix IRIs!).
         let mut outside = String::with_capacity(code.len());
         let mut in_q = false;
         let mut esc = false;
@@ -246,7 +276,9 @@ pub fn check_rdf_hygiene(turtle: &str) -> Result<(), RefusalCode> {
                 outside.push(ch);
             }
         }
-        if outside.contains("_:") || outside.contains('[') || outside.contains(']') {
+        if !outside.starts_with('@')
+            && (outside.contains("_:") || outside.contains('[') || outside.contains(']'))
+        {
             return Err(RefusalCode::E880BlankNode);
         }
         let lower = outside.to_ascii_lowercase();
@@ -283,10 +315,13 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
     let lower = text.to_ascii_lowercase();
     let compact: String = lower.split_whitespace().collect::<Vec<&str>>().join(" ");
 
-    // FOSS / CRA steward exemption block (handles whitespace variants)
+    // FOSS / CRA steward exemption block (handles TOML/JSON/YAML whitespace variants)
     for phrase in [
         "foss_steward_exemption_claimed = true",
         "foss_steward_exemption_claimed=true",
+        "foss_steward_exemption_claimed: true",
+        "\"foss_steward_exemption_claimed\": true",
+        "\"foss_steward_exemption_claimed\":true",
         "open-source steward exemption claimed",
         "open source steward exemption claimed",
         "apache-2.0",
@@ -303,44 +338,65 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         }
     }
 
-    // Encryption source code snippet block (15 CFR 742.15(b))
+    // Encryption / implementation source code snippet block (15 CFR 742.15(b))
     for marker in [
         "```rust",
         "```rs",
         "~~~rust",
-        "pub fn mldsa87_sign",
-        "pub fn mlkem1024_encaps",
-        "pub fn gmac_tag",
+        "```c",
+        "```cpp",
+        "```python",
+        "```py",
+        "```go",
+        "```elixir",
+        "```ex",
+        "```zig",
+        "```asm",
+        "```javascript",
+        "```js",
+        "```typescript",
+        "```ts",
+        "pub fn ",
         "fn encrypt(",
         "fn encrypt (",
         "fn decrypt(",
         "fn decrypt (",
         "impl aead",
         "unsafe {",
+        "-----begin private key-----",
+        "-----begin openssh private key-----",
+        "-----begin rsa private key-----",
+        "-----begin ec private key-----",
     ] {
         if compact.contains(marker) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
     }
 
-    // Defense / ITAR / client identifier block (22 CFR 120.34) — word boundaries prevent false positives
-    for word in ["itar", "osiris", "stanag", "noforn"] {
+    // Defense / ITAR / export-control / local-path leaks (22 CFR 120.34, DFARS/SBIR, 15 CFR)
+    for word in ["itar", "osiris", "stanag", "noforn", "dfars", "sbir", "eccn"] {
         if contains_word(&compact, word) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
     }
-    if compact.contains("22 cfr 120") || compact.contains("secret//noforn") {
+    if compact.contains("22 cfr 120")
+        || compact.contains("15 cfr 742")
+        || compact.contains("15 cfr 734")
+        || compact.contains("secret//noforn")
+        || compact.contains("/users/")
+    {
         return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
 
-    // Unsealed [TARGET] claimed as verified fact (0xE605)
-    for line in text.lines() {
-        let ll = line.to_ascii_lowercase();
-        if ll.contains("[target]")
-            && !ll.contains("not yet verified")
-            && !ll.contains("must not")
-            && (ll.contains("verified:") || ll.contains("measured:"))
-        {
+    // Unsealed [TARGET] claimed as verified/measured fact (single-line or multiline) (0xE605)
+    let lines: Vec<String> = text.lines().map(|l| l.to_ascii_lowercase()).collect();
+    for (idx, ll) in lines.iter().enumerate() {
+        if !ll.contains("[target]") || ll.contains("not yet verified") || ll.contains("must not") {
+            continue;
+        }
+        let next = lines.get(idx + 1).map(String::as_str).unwrap_or("");
+        let window = format!("{ll} {next}");
+        if contains_word(&window, "verified") || contains_word(&window, "measured") {
             return Err(RefusalCode::E605MockOrSkip);
         }
     }
@@ -362,7 +418,15 @@ fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
     let hh: i64 = s.get(11..13).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
     let mm: i64 = s.get(14..16).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
     let ss: i64 = s.get(17..19).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
+    let is_leap = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
+    let max_day = match mo {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap => 29,
+        2 => 28,
+        _ => return Err(RefusalCode::E88BInvalidTimestamp),
+    };
+    if !(1..=12).contains(&mo) || !(1..=max_day).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
         return Err(RefusalCode::E88BInvalidTimestamp);
     }
     let tz = s.get(19..).ok_or(RefusalCode::E88BInvalidTimestamp)?;

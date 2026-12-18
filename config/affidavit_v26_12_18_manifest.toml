@@ -2,7 +2,7 @@
 # Do not edit manually. Any byte drift triggers 0xE811.
 [projection_seal]
 source_graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
-source_graph_sha512 = "ni:///sha-512;OwMbxwnAzXAYOJV3Z5pDv7igKXvp_LJGZuDyxfx8f8qhExXqC4JOgl8-aB0GbmqO4K9THdjJRcPFoz3t2HmFvA"
+source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
 dcat_enabled = false
 blank_nodes = 0
 private_http_iris = 0
@@ -29,7 +29,7 @@ paper_export_allow_code = false
 
 [verification_standing]
 ga_eligible = false
-earl_passed = 58
+earl_passed = 64
 earl_failed = 0
 earl_untested = 1
 cross_engine_ifr_parity = "UNVERIFIED"

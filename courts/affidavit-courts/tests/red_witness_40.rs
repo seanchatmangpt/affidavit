@@ -13,7 +13,9 @@ use affidavit_crypto_agility::{
     admit_backup_slot_for_profile, combine_hybrid_ikm, lookup_sunset, AgilityProfile, BackupSlot,
     SecretRole,
 };
-use affidavit_crypto_core::{admit, Profile, ProfileRefusal};
+use affidavit_crypto_core::{
+    admit, mldsa87_keygen, mldsa87_sign, mldsa87_verify, Profile, ProfileRefusal, SignMode,
+};
 use affidavit_ffi_wasm::{check_wasm_limits, refuse_secret_in_wasm, ArrowSlabHeader};
 use affidavit_fips_selftest::{
     adaptive_proportion_test, cast_sha512_against, pct_kem, pct_sign_verify,
@@ -61,32 +63,40 @@ fn rw_aff_01_bad_envelope_0xe501() {
 
 #[test]
 fn rw_aff_02_invalid_signature_pct_0xe502_0xeb07() {
-    let mut sig = [0xAAu8; 32];
+    // Real ML-DSA-87 sign + verify + flipped-bit refusal (0xE502).
+    let (sk, pk) = mldsa87_keygen(&[0x42u8; 32]);
+    let mut sig = mldsa87_sign(&sk, b"good-msg", b"RW-AFF-02", SignMode::Deterministic).unwrap();
+    assert!(mldsa87_verify(&pk, b"good-msg", b"RW-AFF-02", &sig).is_ok());
+    sig[10] ^= 0x01;
+    let err = mldsa87_verify(&pk, b"good-msg", b"RW-AFF-02", &sig).unwrap_err();
+    // Note: affidavit-core emits BadSignature = 0xE517 (mapped to 0xE502 at the v26.12.18 Ring 0 boundary;
+    // tracked for unification in docs/V26_12_21_CONSUMER_CUTOVER_MAP.md).
+    assert_eq!(err.code(), 0xE517, "expected BadSignature (0xE517), got {err:?}");
+
+    // PCT check using real ML-DSA-87 sign/verify (0xEB07 on broken verifier).
+    let mut pct_buf = [0u8; 4627];
     let r = pct_sign_verify(
         |m, out| {
-            let h = sha512_digest(m);
-            out.copy_from_slice(&h.as_bytes()[..32]);
-            Some(32)
+            let s = mldsa87_sign(&sk, m, b"PCT", SignMode::Deterministic).ok()?;
+            out.copy_from_slice(&s);
+            Some(s.len())
         },
-        |m, s| {
-            let h = sha512_digest(m);
-            s == &h.as_bytes()[..32]
-        },
+        |m, s| mldsa87_verify(&pk, m, b"PCT", s).is_ok(),
         b"good-msg",
         b"wrong-msg",
-        &mut sig,
+        &mut pct_buf,
     );
     assert!(r.is_ok());
     // Verifier ignoring wrong_msg must fail closed (0xEB07).
     let r_bad = pct_sign_verify(
         |_m, out| {
-            out.copy_from_slice(&[0xAAu8; 32]);
-            Some(32)
+            out.copy_from_slice(&[0xAAu8; 4627]);
+            Some(4627)
         },
         |_m, s| s[0] == 0xAA,
         b"good-msg",
         b"wrong-msg",
-        &mut sig,
+        &mut pct_buf,
     );
     assert_eq!(r_bad, Err(RefusalCode::EB07SelfTestFailure));
 }
@@ -176,13 +186,21 @@ fn rw_aff_07_manifest_drift_0xe811() {
     let ttl = b"@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n";
     let ni = compute_ni_sha512(ttl);
     assert_eq!(ni.len(), 100);
-    let good = format!("[projection_seal]\nsource_graph_sha512 = \"{ni}\"\n");
+    let good = format!(
+        "[projection_seal]\nsource_graph_sha512 = \"{ni}\"\ndcat_enabled = false\n\
+         [affidavit_v26_12_18]\nrelease_face_mode = \"PAPER_FIRST_PRIVATE_IMPL\"\n\
+         foss_steward_exemption_claimed = false\npaper_export_allow_code = false\n\
+         [verification_standing]\nga_eligible = false\n"
+    );
     assert!(verify_manifest_seal(ttl, &good).is_ok());
+    // Deleting any mandatory policy key must fail closed (0xE811)
+    let missing_ga = good.replace("ga_eligible = false\n", "");
+    assert_eq!(verify_manifest_seal(ttl, &missing_ga), Err(RefusalCode::E811ManifestDrift));
     // Comment spoof must NOT pass
     let spoof = format!("[projection_seal]\n# source_graph_sha512 = \"{ni}\"\n");
     assert_eq!(verify_manifest_seal(ttl, &spoof), Err(RefusalCode::E811ManifestDrift));
     // ga_eligible = true must fail closed
-    let bad_ga = format!("{good}[verification_standing]\nga_eligible = true\n");
+    let bad_ga = good.replace("ga_eligible = false", "ga_eligible = true");
     assert_eq!(verify_manifest_seal(ttl, &bad_ga), Err(RefusalCode::E548CustodyTierForbidden));
     assert_eq!(verify_manifest_seal(b"tampered", &good), Err(RefusalCode::E811ManifestDrift));
 }
