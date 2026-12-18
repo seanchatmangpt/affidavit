@@ -16,3 +16,13 @@ All published benchmark tables MUST report the following fields without omitting
 ## Honesty Rule
 
 Any figure not yet backed by a sealed benchmark run MUST carry `[TARGET]` and MUST NOT be labeled `VERIFIED` or `MEASURED` (`0xE605`).
+
+## Initial Local Reference Measurement (Phase 2)
+
+- **Commit:** `b51f821` (release profile)
+- **Workload:** 1,000-step `AoQ1Header192` encode + decode + `SHA-512` chain replay
+- **Architecture / OS:** `aarch64` / `macos`
+- **Sample count (`n`):** `1000`
+- **Total elapsed:** `351 us`
+- **Latency `p50` / `p99.9`:** `333 ns` / `583 ns`
+- **Note:** This measures the local Phase 2 microbenchmark only. Full annual air-gapped replay (`<= 5.0 s` `[TARGET]`), WASM trap count (`<= 64` `[TARGET]`), and external lab timings remain unmeasured pending follow-on qualification.

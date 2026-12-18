@@ -1,0 +1,33 @@
+# Cumulative 5-Phase Execution Seal — affidavit v26.12.18
+[seal]
+version = "26.12.18"
+sealed_at_pst = "2026-12-18T11:36:17-08:00"
+blackout_fence_pst = "2026-12-19T00:00:00-08:00"
+parent_head = "1fdd94965f98310a16bf0adc766b58fe926930d3"
+phase0_commit = "9f9cc9d"
+phase1_commit = "a8c574f"
+phase2_commit = "b51f821"
+phase3_commit = "d4d5e1b"
+phase4_commit = "1fdd949"
+release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
+foss_steward_exemption_claimed = false
+ga_eligible = false
+standing = "PARTIAL_ALIVE"
+graphlaw_cli = "MISSING_LOCAL"
+cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING"
+push_gate = "SAC_MANUAL_PUSH_ACK=1"
+
+[measured]
+affidavit_courts_passed = 54
+affidavit_courts_failed = 0
+red_witness_vectors = 40
+bench_n = 1000
+bench_total_us = 351
+bench_p50_ns = 333
+bench_p999_ns = 583
+bench_arch = "aarch64"
+bench_os = "macos"
+gatekeeper_wasm_bytes = 47919
+fat_wasm_pin_bytes = 329857
+cbom_components_hashed = 14
+live_git_tracked_files_attested = 1415

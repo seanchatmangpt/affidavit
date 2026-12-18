@@ -1,5 +1,5 @@
 {
-  "schema": "pqc-clm-rfc-0001.test-vectors/1",
+  "schema": "pqc-clm-rfc-0001.test-vectors/2",
   "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
   "ga_eligible": false,
   "source_code_included": false,
@@ -12,11 +12,24 @@
       "expected_ni_len": 100
     },
     {
+      "id": "TV-HMAC-SHA512-RFC4231-CASE1",
+      "key_hex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "data_utf8": "Hi There",
+      "expected_hmac_sha512_hex": "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"
+    },
+    {
       "id": "TV-SHA512-PHASE0-TAG",
       "input_utf8": "affidavit-v26.12.18",
       "expected_sha512_hex": "7c95b7d955f30617843d2d97e2cc1c3ae497ae4212b251d3025842f4767812d43462503ff3851d798b69af8c894f7f0fd5f3bcdc517940fb903bdaaa3fc0e15c",
       "expected_ni_sha512": "ni:///sha-512;fJW32VXzBheEPS2X4swcOuSXrkISslHTAlhC9HZ4EtQ0YlA_84UdeYtpr4yJT38P1fO83FF5QPuQO9qqP8DhXA",
       "expected_ni_len": 100
+    },
+    {
+      "id": "TV-IV96-BIG-ENDIAN",
+      "salt_hex": "deadbeef",
+      "seq": 1099511627783,
+      "slot": 19,
+      "expected_iv96_hex": "deadbeef00002000000000f3"
     },
     {
       "id": "TV-WIRE-GEOMETRY",

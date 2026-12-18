@@ -51,3 +51,14 @@ Preserved without destructive deletion (`git reset --hard`, `rm -rf`, `git workt
 
 - `ga_eligible = false`
 - Stop at `SAC_MANUAL_PUSH_ACK=1` (`0xE541`) — no push performed.
+
+## 5-Phase Execution Log (`main`, Zero Push)
+
+| Phase | Commit | Key Deliverable |
+| --- | --- | --- |
+| Phase 0 Seal | `9f9cc9d` | 13 new workspace crates, `0.20.6.1..18` ontology, `N3`/`DL`/`SQL-RDF`, `0444` manifest, Paper 1 v1, 40 Red Witnesses |
+| Phase 1 | `a8c574f` | `affidavit-core --lib` clippy clean (both profiles), `artifact_and_deny_court` (5/5) |
+| Phase 2 | `b51f821` | `SignedErl` chain, XOR escrow recovery, `Aoq1Header192` binary codec + bitflips, `n=1000` bench (`351 us`, `p50=333 ns`, `p99.9=583 ns`) |
+| Phase 3 | `d4d5e1b` | Live sibling crypto census (`planlaw`: 3, `stardf`: 2, `cgap`: 1, `chicago-tdd-tools`: 8), OpenSSL probes (`3.5.9`, `4.1.0`), live CycloneDX `1.7`/`1.6` CBOM (14 SHA-512 hashed components) |
+| Phase 4 | `1fdd949` | Pure-Rust stratified Datalog evaluator (Strata 0–3, all red-witness flips), live `affidavit-git` attest (`1,415` tracked files), WASM binary header/section audit (`47,919 B`, `10` sections, `42,931` code bytes) |
+| Phase 5 | *(this commit)* | Paper 1 `test_vectors.json` v2 (RFC 4231 + `Iv96`), `COUNSEL_REVIEW_CHECKLIST.md`, real benchmark notes, full 54-test court sweep, cumulative 5-phase seal receipt |

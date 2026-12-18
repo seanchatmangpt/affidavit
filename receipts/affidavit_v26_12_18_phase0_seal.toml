@@ -2,9 +2,9 @@
 [seal]
 version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
-sealed_at_pst = "2026-12-18T11:29:22-08:00"
+sealed_at_pst = "2026-12-18T11:36:15-08:00"
 blackout_fence_pst = "2026-12-19T00:00:00-08:00"
-base_head = "13a2f01fb32178e05a5ea769854766422655ea28"
+base_head = "1fdd94965f98310a16bf0adc766b58fe926930d3"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "ni:///sha-512;OwMbxwnAzXAYOJV3Z5pDv7igKXvp_LJGZuDyxfx8f8qhExXqC4JOgl8-aB0GbmqO4K9THdjJRcPFoz3t2HmFvA"
