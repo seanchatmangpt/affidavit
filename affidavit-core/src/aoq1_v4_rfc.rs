@@ -1248,7 +1248,8 @@ impl Aod2Footer {
             aad.extend_from_slice(prefix_ftr);
         }
         let key = Gmac256Key::from_raw(*gmac_key);
-        let archive_gmac_tag = gmac_tag(&key, &footer_gmac_iv, &aad);
+        let archive_gmac_tag = crate::gmac::compute(&key, &footer_gmac_iv, &aad)
+            .map_err(|_| HexRefusal::DigestOrOidCanon)?;
 
         Ok(Self {
             mldsa87_sig,

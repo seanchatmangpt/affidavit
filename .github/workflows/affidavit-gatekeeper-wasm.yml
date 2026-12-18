@@ -121,12 +121,20 @@ jobs:
           test "$got_sha" = "$pinned_sha"
           test "$got_bytes" = "$pinned_bytes"
           # The regenerated pin must also carry the committed source binding.
-          for k in source_lib_sha512 source_manifest_sha512; do
-            want="$(grep "\"$k\"" "$RUNNER_TEMP/artifact-pin.committed.json")"
-            got="$(grep "\"$k\"" affidavit-gatekeeper-wasm/registry/artifact-pin.json)"
-            test -n "$want"
-            test "$want" = "$got"
-          done
+          python3 - "$RUNNER_TEMP/artifact-pin.committed.json" affidavit-gatekeeper-wasm/registry/artifact-pin.json <<'PY'
+          import json, sys
+          with open(sys.argv[1], "r", encoding="utf-8") as f:
+              want_doc = json.load(f)
+          with open(sys.argv[2], "r", encoding="utf-8") as f:
+              got_doc = json.load(f)
+          for k in ("source_lib_sha512", "source_manifest_sha512"):
+              want = want_doc.get(k)
+              got = got_doc.get(k)
+              if not isinstance(want, str) or not want:
+                  raise SystemExit(f"missing committed {k}")
+              if want != got:
+                  raise SystemExit(f"mismatch for {k}: want={want!r} got={got!r}")
+          PY
           git checkout -- affidavit-gatekeeper-wasm/registry/ARTIFACTS.sha256 \
             affidavit-gatekeeper-wasm/registry/artifact-pin.json
 

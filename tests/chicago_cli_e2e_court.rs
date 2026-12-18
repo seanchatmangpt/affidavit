@@ -1,8 +1,8 @@
 //! Consolidated outer-boundary Chicago E2E court for the `affi` CLI binary.
 //!
-//! Replaces 15 overlapping / vacuous / sub-boundary test files (and mirrors the
-//! two CI-pinned named targets `cli_aod` and `federation_cli` that remain only
-//! for `.github/workflows/rust.yml` and `justfile`).
+//! Replaces 15 overlapping / vacuous / sub-boundary test files and absorbs the
+//! retired `cli_aod` and `federation_cli` targets (now consolidated here and
+//! run by name from `.github/workflows/rust.yml`).
 //!
 //! Laws exercised strictly through `env!("CARGO_BIN_EXE_affi")` over isolated
 //! `TempDir` trees (zero mocks, zero `#[ignore]`, zero `assert!(true)`, zero
@@ -1211,6 +1211,70 @@ fn introspect_and_federation_court() -> CourtResult {
     assert_eq!(st_nr.status.code(), Some(REJECT));
     assert!(String::from_utf8_lossy(&st_nr.stderr).contains("alive_missing_replay"));
     assert!(!nr_out.exists());
+
+    // P1: --format json emits a single parseable REJECT doc on no-replay.
+    let jf_nr = affi(
+        cwd,
+        &[
+            "standing", "certify",
+            "--receipt", path_str(&source)?,
+            "--observation", path_str(&nr_path)?,
+            "--scope", "repo:affidavit",
+            "--format", "json",
+        ],
+    )?;
+    assert_eq!(jf_nr.status.code(), Some(REJECT));
+    let jf_nr_json: serde_json::Value = serde_json::from_slice(&jf_nr.stdout)?;
+    assert_eq!(jf_nr_json.get("accepted").and_then(|v| v.as_bool()), Some(false));
+    assert_eq!(jf_nr_json.get("receipt"), Some(&serde_json::Value::Null));
+    assert!(jf_nr_json
+        .get("reason")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.contains("alive_missing_replay")));
+
+    // P0: unadmissible source receipt (forged chain_hash) is refused before certifying.
+    let unadmissible_json = serde_json::json!({
+        "format_version": "core/v1",
+        "events": [{
+            "id": "evt-0",
+            "seq": 0,
+            "event_type": "build",
+            "objects": [],
+            "payload_commitment": digest_char('9'),
+        }],
+        "chain_hash": digest_char('0'),
+        "profile": "core/v1",
+    });
+    let unadmissible_path = write_file(cwd, "unadmissible.json", &unadmissible_json.to_string())?;
+    let unadmissible_out = cwd.join("unadmissible_nope.json");
+    let st_unadm = affi(
+        cwd,
+        &[
+            "standing", "certify",
+            "--receipt", path_str(&unadmissible_path)?,
+            "--observation", path_str(&obs)?,
+            "--scope", "repo:affidavit",
+            "--out", path_str(&unadmissible_out)?,
+        ],
+    )?;
+    assert_eq!(st_unadm.status.code(), Some(REJECT));
+    assert!(!unadmissible_out.exists());
+
+    // P0: blank/unbounded authority scope is refused before sealing.
+    let unbounded_out = cwd.join("unbounded.json");
+    let st_unbounded = affi(
+        cwd,
+        &[
+            "standing", "certify",
+            "--receipt", path_str(&source)?,
+            "--observation", path_str(&obs)?,
+            "--scope", "   ",
+            "--out", path_str(&unbounded_out)?,
+        ],
+    )?;
+    assert_eq!(st_unbounded.status.code(), Some(REJECT));
+    assert!(String::from_utf8_lossy(&st_unbounded.stderr).contains("authority"));
+    assert!(!unbounded_out.exists());
 
     // Tamper mutant flips subject.candidate -> REJECT.
     let mut bad_st = standing.clone();

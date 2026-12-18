@@ -126,11 +126,11 @@ impl UsageMeterStateV2 {
     }
 
     /// Install the IV and compute the GMAC tag, propagating a tag-computation failure
-    /// (`E50C`) instead of writing an unverifiable sentinel tag.
+    /// (`E50C`) instead of writing an unverifiable sentinel tag. On error, `self` is
+    /// left unmodified and retains its prior IV and tag.
     pub fn try_seal(&mut self, key: &Gmac256Key, iv: &[u8; 12]) -> Result<()> {
-        put(&mut self.raw, OFF_IV, iv);
-        put(&mut self.raw, OFF_TAG, &[0u8; 16]);
         let tag = compute(key, iv, self.aad()).map_err(|_| Refusal::SealFailure)?;
+        put(&mut self.raw, OFF_IV, iv);
         put(&mut self.raw, OFF_TAG, &tag);
         Ok(())
     }
@@ -340,14 +340,17 @@ mod tests {
         let good = key();
         let bad = Gmac256Key::poisoned_for_test();
         let mut m = sample();
+        let prior = m.to_bytes();
         assert!(m.verify(&good).is_ok());
         assert_eq!(m.try_seal(&bad, &[4u8; 12]), Err(Refusal::SealFailure));
-        assert_eq!(m.gmac_tag(), [0u8; 16]);
+        assert_eq!(m.to_bytes(), prior);
+        assert!(m.verify(&good).is_ok());
         assert_eq!(m.verify(&bad), Err(Refusal::MeterTamper));
 
         let mut m2 = sample();
         m2.seal(&bad, &[5u8; 12]);
         assert_eq!(m2.gmac_tag(), [0u8; 16]);
+        assert_eq!(m2.verify(&good), Err(Refusal::MeterTamper));
         assert_eq!(m2.verify(&bad), Err(Refusal::MeterTamper));
     }
 

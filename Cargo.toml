@@ -111,24 +111,6 @@ exclude = [
   "rust-toolchain.toml",
   "fixtures/crypto_trust_wire_corpus.json",
   "tests/crypto_trust_wire_fuzz.rs",
-  # Never-compiled drafts: declared in no `mod`, excluded from the package.
-  "src/1000x_autonomous_governance.rs",
-  "src/1000x_chaos_e2e.rs",
-  "src/1000x_cli_telepathy_qol.rs",
-  "src/1000x_distributed_sharding.rs",
-  "src/1000x_formal_verification_spec.rs",
-  "src/1000x_holographic_lsp_dx.rs",
-  "src/1000x_nlp_query_qol.rs",
-  "src/1000x_otel_hyper_spec.rs",
-  "src/1000x_receipt_to_wasm_qol.rs",
-  "src/1000x_semantic_isomorphism_e2e.rs",
-  "src/1000x_swarm_e2e.rs",
-  "src/1000x_tdd_synthesizer_dx.rs",
-  "src/1000x_time_travel_dx.rs",
-  "src/generation.rs",
-  "src/metrics.rs",
-  "src/mining.rs",
-  "src/mutation.rs",
 ]
 
 [lints]

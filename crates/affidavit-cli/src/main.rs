@@ -116,7 +116,7 @@ fn component_meta(name: &str) -> Result<ComponentMeta, u32> {
             "test-only",
             &["affidavit-ring0", "affidavit-crypto-core", "affidavit-crypto-agility", "affidavit-wire", "affidavit-git", "affidavit-lifecycle", "affidavit-cbom", "affidavit-fips-selftest", "affidavit-hsm-pkcs11", "affidavit-transport-gate", "affidavit-ffi-wasm", "affidavit-cli"][..],
             &[][..],
-            &[("affidavit:active-profile", "urn:oid:1.3.6.1.4.1.0.20.2")][..],
+            &[("affidavit:default-feature-profile", "urn:oid:1.3.6.1.4.1.0.20.1")][..],
         ),
         "affidavit_gatekeeper_verify_witness.wasm" => (
             "file",
@@ -151,9 +151,12 @@ fn push_manifest_asset(
     let m = component_meta(name)?;
     let alg_label = m.alg_ids.first().copied().unwrap_or("none");
     let profile_oid = match name {
-        "affidavit-core" | "affidavit-wasm" | "affidavit-gatekeeper-wasm" | "affidavit-crypto-core" => {
-            "urn:oid:1.3.6.1.4.1.0.20.1"
-        }
+        "affidavit"
+        | "affidavit-core"
+        | "affidavit-wasm"
+        | "affidavit-gatekeeper-wasm"
+        | "affidavit-crypto-core"
+        | "affidavit-courts" => "urn:oid:1.3.6.1.4.1.0.20.1",
         _ => "urn:oid:1.3.6.1.4.1.0.20.2",
     };
     assets.push(CbomComponentSpec {

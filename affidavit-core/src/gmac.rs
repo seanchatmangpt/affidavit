@@ -118,11 +118,14 @@ pub(crate) fn compute(key: &Gmac256Key, iv: &[u8; 12], aad: &[u8]) -> Result<[u8
 }
 
 /// Compute the 16-byte GMAC tag of `aad` under `key` and `iv`.
-/// If `key` was poisoned by a derivation failure or an internal cipher failure occurs
-/// (unreachable for valid 32-byte key, 12-byte nonce, empty plaintext), the returned
-/// sentinel (all `0xFF`, not the all-zero value) is unverifiable: `gmac_verify`
-/// recomputes under the same inputs, hits the same failure, and refuses with E512
-/// regardless of the tag presented (including `[0xFF; 16]`).
+///
+/// Prefer [`compute`] when the caller can propagate errors. On a poisoned key
+/// (`!key.valid`) or internal cipher error (unreachable for a valid 32-byte key,
+/// 12-byte nonce, and empty plaintext), this returns `[0xFF; 16]`. That value is
+/// NOT reserved out-of-band (a genuine AES-256-GMAC tag could equal `[0xFF; 16]`);
+/// it is unverifiable under the same poisoned key because [`gmac_verify`] rejects
+/// all tags when `!key.valid` (or when recomputation fails), refusing with `E512`
+/// regardless of the tag presented.
 pub fn gmac_tag(key: &Gmac256Key, iv: &[u8; 12], aad: &[u8]) -> [u8; 16] {
     compute(key, iv, aad).unwrap_or([0xFFu8; 16])
 }
