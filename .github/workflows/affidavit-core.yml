@@ -64,11 +64,13 @@ jobs:
       - name: cargo clippy (default features)
         run: cargo clippy --locked --all-targets -- -D warnings
 
-      - name: cargo clippy (no-default-features, the no-alloc verify path)
-        run: cargo clippy --locked --no-default-features -- -D warnings
+      # src/profile.rs enforces mutual exclusion: exactly one of profile-cnsa2-nss
+      # or profile-eu-nato-hybrid must be enabled (neither trips 0xE824).
+      - name: cargo clippy (no-default-features + profile-cnsa2-nss, the no-alloc verify path)
+        run: cargo clippy --locked --no-default-features --features profile-cnsa2-nss -- -D warnings
 
-      - name: cargo build (no-default-features, proves verify needs no allocator)
-        run: cargo build --locked --no-default-features
+      - name: cargo build (no-default-features + profile-cnsa2-nss, proves verify needs no allocator)
+        run: cargo build --locked --no-default-features --features profile-cnsa2-nss
 
       - name: cargo fmt --check
         run: cargo fmt -- --check

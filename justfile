@@ -16,7 +16,7 @@ default:
 # --- the verification ladder (AGENTS.md §6) ---------------------------------
 
 # Run the full ladder, cheapest high-information court first. This is the gate.
-validate: errc-court fmt-check build test doctest clippy completions core-validate golden wasm-build wasm-test gatekeeper-wasm-test deny
+validate: errc-court chicago-purity fmt-check build test doctest clippy completions core-validate golden wasm-build wasm-test gatekeeper-wasm-test deny
     @echo "validate: every court passed"
 
 # Supply-chain policy (deny.toml): advisories, licenses, bans (zero-BLAKE3), sources.
@@ -26,6 +26,17 @@ deny:
 # Exact-head ERRC fast court unit tests (cheapest court, no Rust build).
 errc-court:
     python3 -m unittest discover -s scripts/tests -p 'test_ci_errc.py'
+
+# Stage 3 CHICAGO-RATCHET: test-purity verifier (no Rust build).
+chicago-purity:
+    python3 scripts/verify_chicago_test_purity.py --self-test
+    python3 scripts/verify_chicago_test_purity.py --json \
+        --scope courts/affidavit-courts/tests \
+        --scope tests/chicago_cli_value_court.rs \
+        --scope tests/chicago_cli_e2e_court.rs \
+        --scope tests/chicago_adversarial_court.rs \
+        --scope tests/chicago_kernel_witness_court.rs \
+        --scope tests/chicago_crypto_trust_court.rs
 
 # Check Rust formatting without modifying files.
 fmt-check:
@@ -70,9 +81,9 @@ golden-mint:
 check-genesis:
     python3 scripts/golden_receipt.py check-genesis
 
-# Federation courts end-to-end: standing, ecosystem, and ERRC through `affi`.
+# Consolidated CLI E2E court: AOD, lifecycle, leases, standing, ecosystem, and ERRC through `affi`.
 federation:
-    cargo test --test federation_cli
+    cargo test --test chicago_cli_e2e_court
 
 # --- web (self-contained Next.js app, Node 22) -----------------------------
 
@@ -99,13 +110,14 @@ core-test:
 core-validate: core-test core-no-default core-clippy core-fmt-check core-doc
 
 # Prove the verifier builds with default features off (no-allocator verify path).
+# affidavit-core/src/profile.rs requires exactly one profile feature (neither trips 0xE824).
 core-no-default:
-    cd affidavit-core && cargo build --no-default-features
+    cd affidavit-core && cargo build --no-default-features --features profile-cnsa2-nss
 
 # Lint the core crate on its own, with and without default features.
 core-clippy:
     cd affidavit-core && cargo clippy --all-targets -- -D warnings
-    cd affidavit-core && cargo clippy --no-default-features -- -D warnings
+    cd affidavit-core && cargo clippy --no-default-features --features profile-cnsa2-nss -- -D warnings
 
 # Formatting for the core crate on its own.
 core-fmt-check:

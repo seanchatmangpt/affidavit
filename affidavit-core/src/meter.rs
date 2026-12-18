@@ -115,10 +115,14 @@ impl UsageMeterStateV2 {
 
     /// Install the IV and compute the GMAC tag over the AAD region.
     ///
-    /// Infallible-signature wrapper over [`Self::try_seal`]: on the (unreachable) tag
-    /// failure the tag field is left zero, which `verify` refuses with `E518`.
+    /// Prefer [`Self::try_seal`], which returns `Err(Refusal::SealFailure)` (`E50C`).
+    /// This wrapper preserves the infallible `()` signature for existing callers; if
+    /// [`Self::try_seal`] fails (e.g. a poisoned key), the tag slot is guaranteed zeroed,
+    /// which `verify` refuses with `E518` (deterministically for a poisoned key).
     pub fn seal(&mut self, key: &Gmac256Key, iv: &[u8; 12]) {
-        let _ = self.try_seal(key, iv);
+        if self.try_seal(key, iv).is_err() {
+            put(&mut self.raw, OFF_TAG, &[0u8; 16]);
+        }
     }
 
     /// Install the IV and compute the GMAC tag, propagating a tag-computation failure
@@ -329,6 +333,22 @@ mod tests {
         assert_eq!(m, sample());
         assert!(m.verify(&k).is_ok());
         assert_ne!(m.gmac_tag(), [0xFFu8; 16]);
+    }
+
+    #[test]
+    fn poisoned_key_zeroes_tag_and_refuses_verify() {
+        let good = key();
+        let bad = Gmac256Key::poisoned_for_test();
+        let mut m = sample();
+        assert!(m.verify(&good).is_ok());
+        assert_eq!(m.try_seal(&bad, &[4u8; 12]), Err(Refusal::SealFailure));
+        assert_eq!(m.gmac_tag(), [0u8; 16]);
+        assert_eq!(m.verify(&bad), Err(Refusal::MeterTamper));
+
+        let mut m2 = sample();
+        m2.seal(&bad, &[5u8; 12]);
+        assert_eq!(m2.gmac_tag(), [0u8; 16]);
+        assert_eq!(m2.verify(&bad), Err(Refusal::MeterTamper));
     }
 
     #[test]

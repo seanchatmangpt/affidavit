@@ -197,9 +197,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   # The six PQC^2 courts (bit-flip, NIST ACVP/CNSA 2.0, Wycheproof dual oracle, lease
-  # replay race, no-alloc/zero-optionality, tri-runtime parity) plus the LMS and
-  # federation courts, run by name so a renamed or deleted court fails loudly here
-  # instead of silently dropping out of the workspace run.
+  # replay race, no-alloc/zero-optionality, tri-runtime parity), LMS, court-law witness,
+  # and consolidated CLI E2E court (replacing cli_aod + federation_cli), run by name so
+  # a renamed or deleted court fails loudly here instead of silently dropping out of the
+  # workspace run.
   pqc-courts:
     name: pqc-courts
     runs-on: ubuntu-24.04
@@ -242,8 +243,7 @@ jobs:
             --test court_5_no_alloc_zero_optionality \
             --test court_6_tri_runtime_parity \
             --test court_law_witness \
-            --test cli_aod \
-            --test federation_cli
+            --test chicago_cli_e2e_court
 
       - name: Zero-BLAKE3 resolver court (no blake3 anywhere in the lock)
         run: |
@@ -252,6 +252,33 @@ jobs:
             echo "REFUSED: blake3 present in Cargo.lock" >&2
             exit 1
           fi
+
+  # Stage 3 CHICAGO-RATCHET: fast zero-Rust-build test-purity gate over the
+  # Chicago courts (verifies zero NC-01/NC-03/NC-06 violations + self-test).
+  chicago-purity:
+    name: chicago-purity (Stage 3 CHICAGO-RATCHET)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+
+      - name: Assert exact candidate
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Chicago test purity self-test and ratchet
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_chicago_test_purity.py --self-test
+          python3 scripts/verify_chicago_test_purity.py --json \
+            --scope courts/affidavit-courts/tests \
+            --scope tests/chicago_cli_value_court.rs \
+            --scope tests/chicago_cli_e2e_court.rs \
+            --scope tests/chicago_adversarial_court.rs \
+            --scope tests/chicago_kernel_witness_court.rs \
+            --scope tests/chicago_crypto_trust_court.rs
 
   # Retired (v26.12.8): the `crypto-trust` perf-budget job and the `secure-enclave`
   # macOS job. Both selected cargo features that no longer exist (the workspace has

@@ -78,10 +78,11 @@ jobs:
       - name: Unit, KAT and negative courts (affidavit-core)
         run: cargo test -p affidavit-core --locked
 
-      - name: Clippy (default features, and no-default-features)
+      - name: Clippy (default features, and no-default-features + profile-cnsa2-nss)
+        # affidavit-core/src/profile.rs requires exactly one profile feature (neither trips 0xE824).
         run: |
           cargo clippy -p affidavit-core --locked --all-targets -- -D warnings
-          cargo clippy -p affidavit-core --locked --no-default-features -- -D warnings
+          cargo clippy -p affidavit-core --locked --no-default-features --features profile-cnsa2-nss -- -D warnings
 
       - name: Doctests
         run: cargo test -p affidavit-core --locked --doc

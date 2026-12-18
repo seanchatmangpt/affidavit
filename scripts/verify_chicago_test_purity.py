@@ -87,9 +87,21 @@ EMPTY_GO_TEST_RE = re.compile(
 )
 
 
-def strip_comments_preserve_lines(text: str, is_go: bool = False) -> str:
-    """Replace // and /* */ comments with spaces while keeping newlines and strings."""
-    out: List[str] = []
+IMPORT_PATH_RULE_CODES = frozenset({"gomock", "testify_mock"})
+GO_IMPORT_BLOCK_START_RE = re.compile(r"^\s*import\s*\(")
+GO_IMPORT_STMT_RE = re.compile(r"^\s*import\b")
+
+
+def _blank_preserving_newlines(chunk: str) -> str:
+    return "".join("\n" if ch == "\n" else " " for ch in chunk)
+
+
+def strip_comments_and_strings_preserve_lines(
+    text: str, is_go: bool = False
+) -> Tuple[str, str]:
+    """Return (no_comments, no_comments_or_strings), both line-aligned with text."""
+    no_comments: List[str] = []
+    no_strings: List[str] = []
     n = len(text)
     i = 0
     while i < n:
@@ -98,85 +110,131 @@ def strip_comments_preserve_lines(text: str, is_go: bool = False) -> str:
 
         # Line comment
         if ch == "/" and nxt == "/":
+            start = i
             while i < n and text[i] != "\n":
-                out.append(" ")
                 i += 1
+            blank = " " * (i - start)
+            no_comments.append(blank)
+            no_strings.append(blank)
             continue
 
         # Block comment
         if ch == "/" and nxt == "*":
-            out.append("  ")
+            start = i
             i += 2
             while i < n:
                 if text[i] == "*" and i + 1 < n and text[i + 1] == "/":
-                    out.append("  ")
                     i += 2
                     break
-                out.append("\n" if text[i] == "\n" else " ")
                 i += 1
+            blank = _blank_preserving_newlines(text[start:i])
+            no_comments.append(blank)
+            no_strings.append(blank)
             continue
 
         # Go raw backtick string
         if is_go and ch == "`":
-            out.append(ch)
+            start = i
             i += 1
             while i < n:
-                out.append(text[i])
                 if text[i] == "`":
                     i += 1
                     break
                 i += 1
+            chunk = text[start:i]
+            no_comments.append(chunk)
+            no_strings.append(_blank_preserving_newlines(chunk))
             continue
 
         # Rust raw string literal r"..." or r#"..."#
-        if not is_go and ch == "r" and (nxt == '"' or nxt == "#"):
+        prev = text[i - 1] if i > 0 else ""
+        if (
+            not is_go
+            and ch == "r"
+            and (nxt == '"' or nxt == "#")
+            and (not prev or not (prev.isalnum() or prev == "_") or prev == "b")
+        ):
             j = i + 1
             hashes = 0
             while j < n and text[j] == "#":
                 hashes += 1
                 j += 1
             if j < n and text[j] == '"':
-                out.append(text[i : j + 1])
+                start = i
                 i = j + 1
                 end_delim = '"' + ("#" * hashes)
                 end_idx = text.find(end_delim, i)
                 if end_idx == -1:
-                    out.append(text[i:])
+                    chunk = text[start:]
+                    no_comments.append(chunk)
+                    no_strings.append(_blank_preserving_newlines(chunk))
                     break
-                out.append(text[i : end_idx + len(end_delim)])
                 i = end_idx + len(end_delim)
+                chunk = text[start:i]
+                no_comments.append(chunk)
+                no_strings.append(_blank_preserving_newlines(chunk))
                 continue
 
         # Double-quoted string literal
         if ch == '"':
-            out.append(ch)
+            start = i
             i += 1
             while i < n:
                 c = text[i]
-                out.append(c)
                 i += 1
                 if c == "\\" and i < n:
-                    out.append(text[i])
                     i += 1
                 elif c == '"':
                     break
+            chunk = text[start:i]
+            no_comments.append(chunk)
+            no_strings.append(_blank_preserving_newlines(chunk))
             continue
 
         # Simple char literal (avoid confusing Rust lifetimes like 'a)
         if ch == "'" and i + 2 < n:
             if text[i + 1] == "\\" and i + 3 < n and text[i + 3] == "'":
-                out.append(text[i : i + 4])
+                chunk = text[i : i + 4]
+                no_comments.append(chunk)
+                no_strings.append(_blank_preserving_newlines(chunk))
                 i += 4
                 continue
             if text[i + 1] != "\\" and text[i + 2] == "'":
-                out.append(text[i : i + 3])
+                chunk = text[i : i + 3]
+                no_comments.append(chunk)
+                no_strings.append(_blank_preserving_newlines(chunk))
                 i += 3
                 continue
 
-        out.append(ch)
+        no_comments.append(ch)
+        no_strings.append(ch)
         i += 1
 
-    return "".join(out)
+    return "".join(no_comments), "".join(no_strings)
+
+
+def strip_comments_preserve_lines(text: str, is_go: bool = False) -> str:
+    """Replace // and /* */ comments with spaces while keeping newlines and strings."""
+    no_comments, _ = strip_comments_and_strings_preserve_lines(text, is_go=is_go)
+    return no_comments
+
+
+def go_import_line_indices(code_lines: Sequence[str]) -> set[int]:
+    """Return 0-based line indices belonging to real Go import statements/blocks."""
+    indices: set[int] = set()
+    in_block = False
+    for idx, line in enumerate(code_lines):
+        if in_block:
+            indices.add(idx)
+            if ")" in line:
+                in_block = False
+        elif GO_IMPORT_BLOCK_START_RE.match(line):
+            indices.add(idx)
+            if ")" not in line:
+                in_block = True
+        elif GO_IMPORT_STMT_RE.match(line):
+            indices.add(idx)
+    return indices
 
 
 def has_preceding_ignore_reason(raw_lines: Sequence[str], line_idx: int) -> bool:
@@ -207,20 +265,32 @@ def display_path(path: Path, base: Path) -> str:
 def scan_file(path: Path, base: Path) -> Tuple[List[Dict[str, object]], List[Dict[str, object]]]:
     is_go = path.name.endswith("_test.go")
     raw_text = path.read_text(encoding="utf-8", errors="replace")
-    stripped_text = strip_comments_preserve_lines(raw_text, is_go=is_go)
+    no_comments_text, code_text = strip_comments_and_strings_preserve_lines(
+        raw_text, is_go=is_go
+    )
     raw_lines = raw_text.splitlines()
-    stripped_lines = stripped_text.splitlines()
+    no_comments_lines = no_comments_text.splitlines()
+    code_lines = code_text.splitlines()
+    import_lines = go_import_line_indices(code_lines) if is_go else set()
     rel = display_path(path, base)
 
     violations: List[Dict[str, object]] = []
     exempted_ignores: List[Dict[str, object]] = []
 
-    for idx, line in enumerate(stripped_lines):
+    for idx, code_line in enumerate(code_lines):
         lineno = idx + 1
-        raw_excerpt = raw_lines[idx].strip() if idx < len(raw_lines) else line.strip()
+        no_comment_line = (
+            no_comments_lines[idx] if idx < len(no_comments_lines) else code_line
+        )
+        raw_excerpt = raw_lines[idx].strip() if idx < len(raw_lines) else code_line.strip()
 
         for rule, code, pattern in LINE_RULES:
-            if pattern.search(line):
+            target = (
+                no_comment_line
+                if is_go and idx in import_lines and code in IMPORT_PATH_RULE_CODES
+                else code_line
+            )
+            if pattern.search(target):
                 violations.append(
                     {
                         "rule": rule,
@@ -232,7 +302,10 @@ def scan_file(path: Path, base: Path) -> Tuple[List[Dict[str, object]], List[Dic
                 )
 
         if not is_go:
-            for match in RUST_IGNORE_ATTR_RE.finditer(line):
+            for match in RUST_IGNORE_ATTR_RE.finditer(no_comment_line):
+                # Skip #[ignore] occurring inside a string literal fixture.
+                if match.start() >= len(code_line) or code_line[match.start()] != "#":
+                    continue
                 reason = match.group(1)
                 if has_preceding_ignore_reason(raw_lines, idx):
                     exempted_ignores.append(
@@ -265,8 +338,8 @@ def scan_file(path: Path, base: Path) -> Tuple[List[Dict[str, object]], List[Dic
 
     empty_re = EMPTY_GO_TEST_RE if is_go else EMPTY_RUST_TEST_RE
     empty_code = "empty_go_test_fn" if is_go else "empty_rust_test_fn"
-    for match in empty_re.finditer(stripped_text):
-        lineno = stripped_text.count("\n", 0, match.start()) + 1
+    for match in empty_re.finditer(code_text):
+        lineno = code_text.count("\n", 0, match.start()) + 1
         raw_excerpt = raw_lines[lineno - 1].strip() if lineno - 1 < len(raw_lines) else ""
         violations.append(
             {
@@ -372,6 +445,14 @@ def run_self_test() -> Dict[str, object]:
 #[test]
 fn verifies_positive_and_negative_mutant() {
     let ok = 1 + 1;
+    let fixture = "assert!(true);";
+    let ignore_fixture = "#[ignore]\\nfn skipped() {}";
+    let mock_fixture = "use mockall::automock;";
+    let raw_fixture = r#"#[automock] let _m = MockClient::new();"#;
+    assert!(fixture.contains("assert"));
+    assert!(ignore_fixture.contains("ignore"));
+    assert!(mock_fixture.contains("mockall"));
+    assert!(raw_fixture.contains("automock"));
     assert_eq!(ok, 2);
 }
 
@@ -395,6 +476,14 @@ import "testing"
 
 func TestRealBehavior(t *testing.T) {
     // testify/mock is forbidden; this comment must not trigger.
+    const fixture = `use mockall::automock;
+#[automock]
+import (
+    "github.com/stretchr/testify/mock"
+    "github.com/golang/mock/gomock"
+)
+from unittest.mock import Mock`
+    _ = fixture
     got := 2 + 2
     if got != 4 {
         t.Fatalf("got %d", got)
@@ -414,10 +503,22 @@ func TestRealBehavior(t *testing.T) {
         ("nc03_unittest_mock", "mutant.rs", "NC-03", "fn t() { unittest.mock.patch(); }\n"),
         ("nc03_gomock", "mutant_test.go", "NC-03", 'package x\nimport "go.uber.org/mock/gomock"\n'),
         (
+            "nc03_gomock_grouped_import",
+            "mutant_test.go",
+            "NC-03",
+            'package x\nimport (\n\t"testing"\n\t"github.com/golang/mock/gomock"\n)\n',
+        ),
+        (
             "nc03_testify_mock",
             "mutant_test.go",
             "NC-03",
             'package x\nimport "github.com/stretchr/testify/mock"\n',
+        ),
+        (
+            "nc03_testify_mock_grouped_import",
+            "mutant_test.go",
+            "NC-03",
+            'package x\nimport (\n\t"testing"\n\tmock "github.com/stretchr/testify/mock"\n)\n',
         ),
         ("nc06_assert_true", "mutant.rs", "NC-06", "#[test]\nfn a() { assert!(true); }\n"),
         (

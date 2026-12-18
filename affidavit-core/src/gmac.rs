@@ -12,7 +12,11 @@ use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// 256-bit GMAC key. Zeroized on drop; no Clone/Copy/Debug.
 #[derive(ZeroizeOnDrop)]
-pub struct Gmac256Key([u8; 32]);
+pub struct Gmac256Key {
+    bytes: [u8; 32],
+    /// `false` if HKDF derivation ever failed; every `compute` call refuses `E519`.
+    valid: bool,
+}
 
 impl Gmac256Key {
     /// Wrap raw 32-byte key material (for example a key received from an external KDF or a
@@ -23,7 +27,18 @@ impl Gmac256Key {
     /// key ids, and pair every raw key with an [`IvCounter::bound_at`] counter whose start is
     /// durable. Production sealing paths should use [`derive_epoch_key`].
     pub fn from_raw(k: [u8; 32]) -> Self {
-        Gmac256Key(k)
+        Gmac256Key {
+            bytes: k,
+            valid: true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poisoned_for_test() -> Self {
+        Gmac256Key {
+            bytes: [0u8; 32],
+            valid: false,
+        }
     }
 }
 
@@ -63,19 +78,33 @@ pub fn derive_epoch_key(
 
     let hk = Hkdf::<Sha512>::new(Some(&salt), &ikm);
     // Expand straight into the zeroize-on-drop key: no intermediate okm copy remains.
-    let mut key = Gmac256Key([0u8; 32]);
+    // Start poisoned (valid = false); promote only after expand_multi_info succeeds so
+    // an impossible HKDF error can never yield a usable all-zero key.
+    let mut key = Gmac256Key {
+        bytes: [0u8; 32],
+        valid: false,
+    };
     // 32 <= 255 * 64, so expand_multi_info cannot fail; handles arbitrary `info.len()`
     // with zero heap allocation and exact RFC 5869 equivalence to label || info.
-    hk.expand_multi_info(&[GMAC_KDF_LABEL, info], &mut key.0)
-        .expect("32-byte GMAC key <= 255 * 64 HKDF-SHA-512 limit");
+    let expanded = hk
+        .expand_multi_info(&[GMAC_KDF_LABEL, info], &mut key.bytes)
+        .is_ok();
     ikm.zeroize();
     salt.zeroize();
+    if expanded {
+        key.valid = true;
+    } else {
+        key.bytes.zeroize();
+    }
     key
 }
 
-/// Fallible GMAC tag: propagates an internal failure instead of a sentinel tag.
+/// Fallible GMAC tag: propagates an internal failure or poisoned key instead of a sentinel tag.
 pub(crate) fn compute(key: &Gmac256Key, iv: &[u8; 12], aad: &[u8]) -> Result<[u8; 16]> {
-    let cipher = Aes256Gcm::new_from_slice(&key.0).map_err(|_| Refusal::BadKey)?;
+    if !key.valid {
+        return Err(Refusal::BadKey);
+    }
+    let cipher = Aes256Gcm::new_from_slice(&key.bytes).map_err(|_| Refusal::BadKey)?;
     let nonce = Nonce::from_slice(iv);
     let mut empty: [u8; 0] = [];
     let tag = cipher
@@ -89,10 +118,11 @@ pub(crate) fn compute(key: &Gmac256Key, iv: &[u8; 12], aad: &[u8]) -> Result<[u8
 }
 
 /// Compute the 16-byte GMAC tag of `aad` under `key` and `iv`.
-/// The internal failure path is unreachable (32-byte key, 12-byte nonce, empty plaintext).
-/// If it ever occurred, the returned sentinel (all `0xFF`, not the all-zero value) is
-/// unverifiable: `gmac_verify` recomputes under the same inputs, hits the same failure
-/// and refuses with E512 regardless of the tag presented.
+/// If `key` was poisoned by a derivation failure or an internal cipher failure occurs
+/// (unreachable for valid 32-byte key, 12-byte nonce, empty plaintext), the returned
+/// sentinel (all `0xFF`, not the all-zero value) is unverifiable: `gmac_verify`
+/// recomputes under the same inputs, hits the same failure, and refuses with E512
+/// regardless of the tag presented (including `[0xFF; 16]`).
 pub fn gmac_tag(key: &Gmac256Key, iv: &[u8; 12], aad: &[u8]) -> [u8; 16] {
     compute(key, iv, aad).unwrap_or([0xFFu8; 16])
 }
@@ -326,13 +356,26 @@ mod tests {
     #[test]
     fn nist_gmac_vector_zero_key() {
         // AES-256-GCM, key=0^32, iv=0^12, empty AAD, empty PT: tag 530f8afbc74536b9a963b4f1c4cb738b
-        let k = Gmac256Key([0u8; 32]);
+        let k = Gmac256Key::from_raw([0u8; 32]);
         let tag = gmac_tag(&k, &[0u8; 12], b"");
         let want = [
             0x53, 0x0f, 0x8a, 0xfb, 0xc7, 0x45, 0x36, 0xb9, 0xa9, 0x63, 0xb4, 0xf1, 0xc4, 0xcb,
             0x73, 0x8b,
         ];
         assert_eq!(tag, want);
+    }
+
+    #[test]
+    fn poisoned_key_fails_closed() {
+        let bad = Gmac256Key::poisoned_for_test();
+        let iv = [2u8; 12];
+        assert_eq!(compute(&bad, &iv, b"aad"), Err(Refusal::BadKey));
+        let sentinel = gmac_tag(&bad, &iv, b"aad");
+        assert_eq!(sentinel, [0xFFu8; 16]);
+        assert_eq!(
+            gmac_verify(&bad, &iv, b"aad", &sentinel),
+            Err(Refusal::CtrtGmacFail)
+        );
     }
 
     #[test]
@@ -414,9 +457,9 @@ mod tests {
         let b = derive_epoch_key(&[7u8; 32], None, &[1u8; 16], 4, 9, b"info");
         let c = derive_epoch_key(&[7u8; 32], Some(&[5u8; 32]), &[1u8; 16], 3, 9, b"info");
         let d = derive_epoch_key(&[7u8; 32], None, &[1u8; 16], 3, 9, b"info");
-        assert_ne!(a.0, b.0);
-        assert_ne!(a.0, c.0);
-        assert_eq!(a.0, d.0);
+        assert_ne!(a.bytes, b.bytes);
+        assert_ne!(a.bytes, c.bytes);
+        assert_eq!(a.bytes, d.bytes);
     }
 
     #[test]
@@ -498,7 +541,7 @@ mod tests {
     fn hkdf_domain_separates_none_from_zero_orthog() {
         let none = derive_epoch_key(&[7u8; 32], None, &[1u8; 16], 3, 9, b"info");
         let zero = derive_epoch_key(&[7u8; 32], Some(&[0u8; 32]), &[1u8; 16], 3, 9, b"info");
-        assert_ne!(none.0, zero.0);
+        assert_ne!(none.bytes, zero.bytes);
     }
 
     #[test]

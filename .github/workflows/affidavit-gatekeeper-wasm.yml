@@ -69,6 +69,13 @@ jobs:
           wasm-opt --version | tee "$RUNNER_TEMP/wasm-opt.version"
           grep -q "(${BINARYEN_TAG})" "$RUNNER_TEMP/wasm-opt.version"
 
+      - name: Install wabt (wasm-objdump for import + decoded unreachable trap checks)
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wabt
+          wasm-objdump --version
+
       - name: Cache cargo registry and build
         uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
         with:
