@@ -22,12 +22,17 @@ GGEN_BIN="$HOME/.local/bin/ggen"
 EYE_BIN="$HOME/.local/bin/eye"
 RAPPER_BIN="/opt/homebrew/bin/rapper"
 
+NT_TMP=""
+SCHEMA_NT_TMP=""
+MANIFEST_TMP=""
+RECEIPT_TMP=""
+COURT_LOG=""
+trap 'rm -f "${NT_TMP:-}" "${SCHEMA_NT_TMP:-}" "${MANIFEST_TMP:-}" "${RECEIPT_TMP:-}" "${COURT_LOG:-}"' EXIT
 NT_TMP="$(mktemp)"
 SCHEMA_NT_TMP="$(mktemp)"
 MANIFEST_TMP="$(mktemp "$REPO_ROOT/config/.manifest.XXXXXX")"
 RECEIPT_TMP="$(mktemp "$REPO_ROOT/receipts/.receipt.XXXXXX")"
 COURT_LOG="$(mktemp)"
-trap 'rm -f "$NT_TMP" "$SCHEMA_NT_TMP" "$MANIFEST_TMP" "$RECEIPT_TMP" "$COURT_LOG"' EXIT
 
 # 1. Blackout fence check (0xE550) via epoch seconds
 NOW_ISO="$(TZ=America/Los_Angeles date '+%Y-%m-%dT%H:%M:%S%z' | sed 's/\([+-][0-9][0-9]\)\([0-9][0-9]\)$/\1:\2/')"
@@ -151,7 +156,7 @@ PY
 read -r PASSED_N FAILED_N IGNORED_N <<< "$EARL_PASSED"
 echo "[6/7] affidavit-courts OK: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
 
-# 7. Atomically render & install read-only (0444) manifest + receipt with live HEAD Merkle digest
+# 7. Atomically render (python3 template substitution; ggen 26.11.5 version-pinned only) & install 0444 manifest + 0444 receipt
 MANIFEST="config/affidavit_v26_12_18_manifest.toml"
 python3 - "$NI_URI" "$PASSED_N" "$FAILED_N" "$IGNORED_N" "$MANIFEST_TMP" <<'PY'
 import sys
@@ -168,14 +173,15 @@ if "{{" in rendered or "}}" in rendered:
 open(out_path, "w").write(rendered)
 PY
 chmod 0444 "$MANIFEST_TMP"
-if [ -f "$MANIFEST" ]; then
-  chmod u+w "$MANIFEST"
-fi
 mv -f "$MANIFEST_TMP" "$MANIFEST"
 
-HEAD_SHA="$(git rev-parse HEAD)"
-MERKLE_LINE="$(cargo run --quiet --manifest-path "$REPO_ROOT/Cargo.toml" --locked -p affidavit-cli --bin affi-v26-12-18 -- attest-git "$REPO_ROOT")"
-MERKLE_HEX="$(echo "$MERKLE_LINE" | sed -n 's/.*merkle_sha512=\([0-9a-f]*\).*/\1/p')"
+ATTEST_LINE="$(cargo run --quiet --manifest-path "$REPO_ROOT/Cargo.toml" --locked -p affidavit-cli --bin affi-v26-12-18 -- attest-git "$REPO_ROOT")"
+HEAD_SHA="$(echo "$ATTEST_LINE" | sed -n 's/.*commit=\([0-9a-f]*\).*/\1/p')"
+MERKLE_HEX="$(echo "$ATTEST_LINE" | sed -n 's/.*merkle_sha512=\([0-9a-f]*\).*/\1/p')"
+if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$MERKLE_HEX" =~ ^[0-9a-f]{128}$ ]]; then
+  echo "REFUSED_0xE547: invalid attest-git output: $ATTEST_LINE" >&2
+  exit 1
+fi
 cat > "$RECEIPT_TMP" <<EOF
 # Phase 0 Unification Seal Receipt — affidavit v26.12.18
 [seal]
@@ -190,12 +196,14 @@ foss_steward_exemption_claimed = false
 source_graph_sha512 = "${NI_URI}"
 manifest_path = "${MANIFEST}"
 manifest_mode = "0444"
+receipt_mode = "0444"
+manifest_renderer = "python3-placeholder-replace (ggen 26.11.5 version-pinned)"
 ggen_version = "${GGEN_VER}"
 openssl_version = "$("$OPENSSL_BIN" version)"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
 graphlaw_cli = "MISSING_LOCAL"
-cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING"
+cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE"
 ga_eligible = false
 standing = "PARTIAL_ALIVE"
 push_gate = "SAC_MANUAL_PUSH_ACK=1"
@@ -203,5 +211,6 @@ earl_passed = ${PASSED_N}
 earl_failed = ${FAILED_N}
 earl_untested = ${IGNORED_N}
 EOF
+chmod 0444 "$RECEIPT_TMP"
 mv -f "$RECEIPT_TMP" receipts/affidavit_v26_12_18_phase0_seal.toml
-echo "[7/7] Atomic seal complete: manifest 0444 + receipt written (merkle=${MERKLE_HEX:0:16}...)"
+echo "[7/7] Atomic seal complete: manifest 0444 + receipt 0444 written (merkle=${MERKLE_HEX:0:16}...)"

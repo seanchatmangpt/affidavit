@@ -412,12 +412,19 @@ fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
     {
         return Err(RefusalCode::E88BInvalidTimestamp);
     }
-    let y: i64 = s.get(0..4).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let mo: i64 = s.get(5..7).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let d: i64 = s.get(8..10).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let hh: i64 = s.get(11..13).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let mm: i64 = s.get(14..16).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let ss: i64 = s.get(17..19).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let parse_digits_i64 = |part: Option<&str>| -> Result<i64, RefusalCode> {
+        let p = part.ok_or(RefusalCode::E88BInvalidTimestamp)?;
+        if p.is_empty() || !p.bytes().all(|x| x.is_ascii_digit()) {
+            return Err(RefusalCode::E88BInvalidTimestamp);
+        }
+        p.parse::<i64>().map_err(|_| RefusalCode::E88BInvalidTimestamp)
+    };
+    let y = parse_digits_i64(s.get(0..4))?;
+    let mo = parse_digits_i64(s.get(5..7))?;
+    let d = parse_digits_i64(s.get(8..10))?;
+    let hh = parse_digits_i64(s.get(11..13))?;
+    let mm = parse_digits_i64(s.get(14..16))?;
+    let ss = parse_digits_i64(s.get(17..19))?;
     let is_leap = (y % 4 == 0 && y % 100 != 0) || (y % 400 == 0);
     let max_day = match mo {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
@@ -438,8 +445,8 @@ fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
             Some(b'-') => -1,
             _ => return Err(RefusalCode::E88BInvalidTimestamp),
         };
-        let oh: i64 = tz.get(1..3).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-        let om: i64 = tz.get(4..6).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+        let oh = parse_digits_i64(tz.get(1..3))?;
+        let om = parse_digits_i64(tz.get(4..6))?;
         if oh > 23 || om > 59 {
             return Err(RefusalCode::E88BInvalidTimestamp);
         }

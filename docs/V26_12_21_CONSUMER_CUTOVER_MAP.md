@@ -33,11 +33,12 @@ Three incompatible 192-byte `AoQ1 v4` encodings currently exist:
 3. `crates/affidavit-wire/src/lib.rs` (`Aoq1Header192`, BE, matched by `papers/pqc-clm-rfc-0001/test_vectors.json` v3)
 Reconcile onto a single canonical encoder/decoder in `v26.12.21`.
 
-### C. `affidavit-gatekeeper-wasm` `107` `unreachable` Ops Roadmap (`<= 64` `[TARGET]`)
-- `affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm` (`47,919 B`) currently contains **`107` decoded `unreachable` instructions**: `65` panic-call tails (`hybrid-array`, `sponge-cursor`, `core::slice::iter`, `ml-dsa`, `lms_sp800_208.rs:123`), `1` panic handler, and `41` CFG dead ends.
-- Standalone `crates/affidavit-ffi-wasm` release artifact is `265 B` with `0` `unreachable` ops, `0` imports, `0` floats, and `0` SIMD.
+### C. `affidavit-gatekeeper-wasm` & `affidavit-ffi-wasm` Honesty Audit
+- `affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm` (`47,919 B`) currently contains **`107` decoded `unreachable` instructions**: `65` panic-call tails (`hybrid-array`, `sponge-cursor`, `core::slice::iter`, `ml-dsa`, `lms_sp800_208.rs:123`), `1` panic handler, and `41` CFG dead ends. **Stale pin:** built `2026-12-13`, predating `affidavit-core/src/profile.rs` edit on `2026-12-18` (`size_court.rs` does not hash `affidavit-core/src/**`).
+- Standalone `target/wasm32-wasip1/release/affidavit_ffi_wasm.wasm` (`265 B`, `0` `unreachable`) is an **alignment-constant / ABI stub** (`2`, `64`, 4-int `select`), NOT a linked crypto facade.
 - Reduction plan: enable `-Z build-std=core -Z build-std-features=panic_immediate_abort`, use shift/mask indexing for `coef` in `lms_sp800_208.rs:123`, and remove the dead `copy_from_slice` in `verify_presence_es256`. Also audit latent `Bump::alloc`/`dealloc` overflow/underflow paths in `affidavit-gatekeeper-wasm/src/lib.rs`.
-- Root `dist/affidavit_wasm.wasm` is a stale unpinned Oct 17 `718,736 B` artifact and should be retired/rebuilt.
+- Root `dist/affidavit_wasm.wasm` and `js/npm/wasm/affidavit.wasm` are stale unpinned Oct 17 **`718,736 B`** artifacts (`+194 KiB` over `524,288 B`, **`931` `unreachable` ops**, `115` floats); the pinned `329,857 B` binary is missing from disk.
+- **`ml-dsa 0.1.2` stack blowup:** with `alloc` disabled, `ExpandedSigningKey<MlDsa87>` is **`104,576 B` (~102 KiB; ~204 KiB+ live during `expand()`)** and `VerifyingKey<MlDsa87>` is **`73,824 B` (~72.1 KiB)** inline on the stack (guaranteed overflow on a 64 KiB WASM/thread stack).
 
 ### D. License & Top-Level Docs Reconciliation
 - **License contradiction (requires legal decision):** Root `Cargo.toml:30`, `affidavit-core`, `affidavit-wasm`, and `affidavit-gatekeeper-wasm` declare `MIT OR Apache-2.0` (`deny.toml` allows only permissive licenses and lacks `LicenseRef-ChatmanGPT-Commercial`), whereas all 13 new crates and `ontology/affidavit_v26_12_18.ttl` declare `LicenseRef-ChatmanGPT-Commercial` with no commercial `LICENSE` file on disk yet.
@@ -45,14 +46,17 @@ Reconcile onto a single canonical encoder/decoder in `v26.12.21`.
 - `crates/affidavit-lifecycle/src/lib.rs` still retains legacy `split_escrow_gf256`/`recover_escrow_gf256` (called only by `lifecycle_wire_and_bench_court.rs`); retire in favor of `affidavit_lifecycle::shamir_escrow` in `v26.12.21`.
 
 ### E. Apple Silicon `FEAT_DIT` Silicon Timing Law (Empirically Verified `2026-12-18`)
-On **Apple M3 Max** (`hw.optional.arm.FEAT_DIT: 1`), `dudect` over `lagrange_interpolate_core` (verified `0` branches in `gf_mul`/`gf_inv`, `0` tables, `0` div, `0` `adrp`, pure `csel` selects) demonstrated:
-- `PSTATE.DIT = 0` (`diag_lagrange_y_dit0`): **`max|t| = 23.517`** (`y = 0` ran `~5.56` ticks faster than random `y`).
+On **Apple M3 Max** (`Mac15,9`, Darwin `27.2.0`, `hw.optional.arm.FEAT_DIT: 1`, `hw.optional.arm.FEAT_ECV: 1`), `CNTVCT_EL0` scales to **`1 GHz` (`1 ns/tick`)** (NOT legacy `hw.tbfrequency = 24 MHz`). Over `lagrange_interpolate_core` (`m=3, slen=32, BATCH_REC=16`, `2,400 gf_mul` calls/sample):
+- `PSTATE.DIT = 0` (`diag_lagrange_y_dit0`): **`max|t| = 23.517..25.337`** (`y = 0` ran **`~5.14–5.56 ns` faster** across 16 calls ≈ **`0.32 ns/call`**).
 - `PSTATE.DIT = 1` (`target_lagrange_y_dit1`): **`max|t| = 1.692`**.
 - `PSTATE.DIT = 1` (`target_lagrange_xy_dit1`): **`max|t| = 1.142`**.
 - `target_lagrange_x_only`: **`max|t| = 1.434`**.
 
-**Rule:** ARMv8.4+ / Apple Silicon callers of Ring 0 constant-time primitives MUST wrap secret-processing entrypoints in a `PSTATE.DIT = 1` hardware guard at the FFI/outer boundary (keeping `affidavit-ring0` and `affidavit-lifecycle` `#![forbid(unsafe_code)]`).
+**Rule:** ARMv8.4+ / Apple Silicon callers of Ring 0 constant-time primitives MUST wrap secret-processing entrypoints in a runtime-guarded `PSTATE.DIT = 1` + trailing `isb` hardware fence at the FFI/outer boundary (keeping `affidavit-ring0` and `affidavit-lifecycle` `#![forbid(unsafe_code)]`).
 
-### F. External Tooling & GA Gates
-- `graphlaw` CLI remains `MISSING_LOCAL` (`GAP-APPL-12`); cross-engine IFR parity stays `PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING`.
-- Physical `FIPS 140-3 Level 3/4` HSM custody (`PKCS#11 v3.2` / `KMIP`), `OpenSSL 3.5.6+` `0.20.3` edge deployment (cutoff `2027-03-15`), `Paper 1` counsel redaction review (`docs/COUNSEL_REVIEW_CHECKLIST_PAPER1.md`), and external laboratory validation (`CMVP` / `EUCC`) are required before lifting `ga_eligible = true`.
+### F. Joe Armstrong Skeptic Honesty Notes (Tracked for `v26.12.21`)
+- **`ggen 26.11.5`:** `bin/seal_affidavit.sh` pins `--version` only; template substitution uses `python3` placeholder replacement.
+- **Datalog (`.dl`):** `graphlaw` CLI is `MISSING_LOCAL` (`GAP-APPL-12`); no Datalog engine executes `rules/affidavit_v26_12_18_ifr.dl`. Parity label is honestly `PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE`.
+- **Policy-only crates:** `affidavit-hsm-pkcs11` (36 LOC) and `affidavit-transport-gate` (111 LOC) are declarative policy predicates (zero PKCS#11/KMIP/TLS 1.3/X.509 I/O). `affidavit-cbom` hashes `Cargo.toml` manifests; `src/sbom.rs:1158-1207` already contains a fuller CycloneDX 1.6 CBOM builder to consolidate into.
+- **Residual `shamir_escrow.rs` hardening:** `canonical_share_sign_bytes` returns `[u8; 158]` by value (wrap in `Zeroizing`); `RecoveredDek::as_slice()` bypasses `expose_for_epoch()`; `ShamirShare` derives `Clone`. Also retire legacy `affidavit-lifecycle/src/lib.rs` `split_escrow_gf256`/`recover_escrow_gf256` duplicate.
+- **Physical GA gates:** `FIPS 140-3 Level 3/4` HSM custody (`PKCS#11 v3.2` / `KMIP`), `OpenSSL 3.5.6+` `0.20.3` edge deployment (cutoff `2027-03-15`), `Paper 1` counsel redaction review (`docs/COUNSEL_REVIEW_CHECKLIST_PAPER1.md`), and external lab validation (`CMVP` / `EUCC`) are required before lifting `ga_eligible = true`.

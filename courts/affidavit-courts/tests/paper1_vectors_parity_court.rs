@@ -6,8 +6,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use affidavit_cli::compute_ni_sha512;
+use affidavit_crypto_core::{mldsa87_keygen, mldsa87_sign, mldsa87_verify, SignMode};
 use affidavit_git::hex128;
-use affidavit_ring0::sha512_digest;
+use affidavit_ring0::{hmac_sha512, sha512_digest, RefusalCode};
 use affidavit_wire::{Aoq1Header192, Iv96};
 
 const VECTORS_JSON: &str = include_str!("../../../papers/pqc-clm-rfc-0001/test_vectors.json");
@@ -126,4 +127,68 @@ fn paper1_tv_aoq1_header_192_matches_live_wire_and_sha512() {
     let mut zero_epoch = arr;
     zero_epoch[16..24].copy_from_slice(&0u64.to_be_bytes());
     assert!(Aoq1Header192::decode(&zero_epoch).is_err());
+}
+
+#[test]
+fn paper1_tv_hmac_hkdf_vectors_match_live_ring0() {
+    let seg1_start = VECTORS_JSON.find("\"TV-HMAC-SHA512-RFC4231-CASE1\"").unwrap();
+    let seg1_end = VECTORS_JSON[seg1_start..].find("},").unwrap() + seg1_start;
+    let seg1 = &VECTORS_JSON[seg1_start..seg1_end];
+    let k1 = decode_hex(json_str_field(seg1, "key_hex"));
+    let d1 = json_str_field(seg1, "data_utf8");
+    let exp1 = json_str_field(seg1, "expected_hmac_sha512_hex");
+    assert_eq!(hex128(hmac_sha512(&k1, d1.as_bytes()).as_bytes()), exp1);
+
+    let seg6_start = VECTORS_JSON.find("\"TV-HMAC-SHA512-RFC4231-CASE6\"").unwrap();
+    let seg6_end = VECTORS_JSON[seg6_start..].find("},").unwrap() + seg6_start;
+    let seg6 = &VECTORS_JSON[seg6_start..seg6_end];
+    let k6 = decode_hex(json_str_field(seg6, "key_hex"));
+    let d6 = json_str_field(seg6, "data_utf8");
+    let exp6 = json_str_field(seg6, "expected_hmac_sha512_hex");
+    assert_eq!(hex128(hmac_sha512(&k6, d6.as_bytes()).as_bytes()), exp6);
+
+    let segh_start = VECTORS_JSON.find("\"TV-HKDF-SHA512-OKM42\"").unwrap();
+    let segh_end = VECTORS_JSON[segh_start..].find("},").unwrap() + segh_start;
+    let segh = &VECTORS_JSON[segh_start..segh_end];
+    let salt = decode_hex(json_str_field(segh, "salt_hex"));
+    let ikm = decode_hex(json_str_field(segh, "ikm_hex"));
+    let mut info = decode_hex(json_str_field(segh, "info_hex"));
+    info.push(0x01);
+    let exp_okm = json_str_field(segh, "expected_okm42_hex");
+    let prk = hmac_sha512(&salt, &ikm);
+    let t1 = hmac_sha512(prk.as_bytes(), &info);
+    assert_eq!(hex_slice(&t1.as_bytes()[..42]), exp_okm);
+}
+
+#[test]
+fn paper1_tv_mldsa87_negative_and_refusals_full() {
+    let (sk, pk) = mldsa87_keygen(&[0x55u8; 32]);
+    let mut sig = mldsa87_sign(&sk, b"msg-a", b"ctx-a", SignMode::Deterministic).unwrap();
+    assert_eq!(sig.len(), 4627);
+    assert_eq!(pk.len(), 2592);
+    assert!(mldsa87_verify(&pk, b"msg-a", b"ctx-a", &sig).is_ok());
+
+    // Wrong context string -> BadSignature (0xE517 in affidavit-core)
+    assert!(mldsa87_verify(&pk, b"msg-a", b"ctx-b", &sig).is_err());
+    // Wrong message -> BadSignature
+    assert!(mldsa87_verify(&pk, b"msg-b", b"ctx-a", &sig).is_err());
+    // Flipped bit -> BadSignature
+    sig[0] ^= 0x01;
+    assert!(mldsa87_verify(&pk, b"msg-a", b"ctx-a", &sig).is_err());
+
+    // Verify TV-REFUSALS-FULL maps match RefusalCode
+    assert!(VECTORS_JSON.contains("\"TV-REFUSALS-FULL\""));
+    for (label, code) in [
+        ("hqc_approved_before_fips207", RefusalCode::EB01HqcApprovedModeBlocked),
+        ("hybrid_ikm_reversed", RefusalCode::EB02HybridCombinerOrder),
+        ("cold_mount_iv_reuse", RefusalCode::EB03RotationOrIvRekey),
+        ("revoked_key_sign", RefusalCode::EB04RevokedKey),
+        ("zeroize_failure", RefusalCode::EB0BZeroizeFailure),
+        ("legacy_duplicate_active", RefusalCode::EB0DLegacyDuplicateActive),
+        ("paper_redaction_violation", RefusalCode::EB0FPaperReleaseViolation),
+        ("blackboard_unaligned_slab", RefusalCode::EB10BlackboardAlignment),
+    ] {
+        let needle = format!("\"{label}\": \"0x{:04X}\"", code.code());
+        assert!(VECTORS_JSON.contains(&needle), "missing refusal parity entry: {needle}");
+    }
 }

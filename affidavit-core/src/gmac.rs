@@ -68,6 +68,7 @@ pub fn derive_epoch_key(
     let _ = hk.expand(&full_info, &mut key.0);
     ikm.zeroize();
     salt.zeroize();
+    full_info.zeroize();
     key
 }
 

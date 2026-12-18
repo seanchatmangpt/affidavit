@@ -1,7 +1,7 @@
 -- Hardened SQL-RDF IFR Rules for affidavit v26.12.18 (zero floats, sqlite3).
 -- Uses OID selectors (`urn:oid:1.3.6.1.4.1.0.20.6.*`), rejects missing/non-numeric
 -- rows, checks ga_eligible/release_face_mode/foss/dcat/paper_code, and enforces
--- COUNT(DISTINCT o) = 6 with zero stray sunset dates.
+-- Exact 7 DISTINCT regulatory sunset timestamps (scalar subquery fails closed even on 0 rows).
 
 CREATE TABLE IF NOT EXISTS rdf_quads (
     s TEXT NOT NULL,
@@ -95,13 +95,19 @@ INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xEB0F', 'paper_export_allow_code', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14'), 'MISSING')
 WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14' AND val = 'false');
 
--- Exact 7 DISTINCT regulatory sunset timestamps (matches SUNSET_TABLE), zero stray values
+-- Exact 7 DISTINCT regulatory sunset timestamps (matches SUNSET_TABLE), zero stray values.
+-- Scalar subquery ensures deleting ALL 7 triples STILL triggers 0xE88B (0 != 7).
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xE88B', 'sunset_distinct_count', CAST(COUNT(DISTINCT o) AS TEXT)
-FROM rdf_quads
-WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
-  AND o IN ('2027-01-01','2027-03-15','2027-05-20','2027-12-11','2028-05-20','2030-12-31','2035-12-31')
-HAVING COUNT(DISTINCT o) != 7;
+SELECT '0xE88B', 'sunset_distinct_count', CAST((
+    SELECT COUNT(DISTINCT o) FROM rdf_quads
+    WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
+      AND o IN ('2027-01-01','2027-03-15','2027-05-20','2027-12-11','2028-05-20','2030-12-31','2035-12-31')
+) AS TEXT)
+WHERE (
+    SELECT COUNT(DISTINCT o) FROM rdf_quads
+    WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
+      AND o IN ('2027-01-01','2027-03-15','2027-05-20','2027-12-11','2028-05-20','2030-12-31','2035-12-31')
+) != 7;
 
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE88B', 'unexpected_sunset_date', o

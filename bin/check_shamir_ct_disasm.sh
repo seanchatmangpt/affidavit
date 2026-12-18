@@ -100,10 +100,10 @@ elif "x86_64" in target:
         r'\b(j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|c|nc|o|no|p|np|s|ns|na|nae|nb|nbe|ng|nge|nl|nle|pe|po|ecxz|rcxz)|loop(?:e|ne)?)\b',
         re.I,
     )
-    RE_DIV = re.compile(r'\b(div|idiv)\b', re.I)
-    RE_TABLE = re.compile(r'\([^)]*%rip\)|movz[bw]l?\s+.*\([^,)]+,', re.I)
+    RE_DIV = re.compile(r'\b(div|idiv)[bwlq]?\b', re.I)
+    RE_TABLE = re.compile(r'\([^)]*%rip\)|mov(?:z[bw]l?|[bwlq])?\s+.*\([^,)]+,', re.I)
     RE_SPILL = re.compile(r'\bv?mov(?:[bwlq]|ap[sd]|up[sd]|dq[au])?\s+[^,\n]+,\s*(?:-?0x[0-9a-f]+)?\(%rsp\)', re.I)
-    RE_ZERO = re.compile(r'\b(mov[bwlq]?\s+\$0x0,\s*[^\n]*\(|rep\s+stos|callq?\s+.*(?:zeroize_bytes|memset|bzero))', re.I)
+    RE_ZERO = re.compile(r'\b(mov[bwlq]?\s+\$0x0,\s*[^\n]*\(|xor\s+%e[a-z]+,\s*%e[a-z]+|rep\s+stos|(?:callq?|jmpq?)\s+.*(?:zeroize_bytes|memset|bzero))', re.I)
 else:
     print(f"ERROR: unsupported native target {target}. Use wasm-objdump for wasm32.", file=sys.stderr)
     sys.exit(2)
@@ -128,6 +128,10 @@ for label, substr in [("gf_mul", "shamir_escrow::gf_mul"), ("gf_inv", "shamir_es
                 errors.append(f"0xE605 TABLE_LOAD_IN_{label.upper()} [{name}]: {ln.strip()}")
             if label == "gf_mul" and RE_SPILL.search(ln):
                 errors.append(f"0xEB0B STACK_SPILL_IN_GF_MUL [{name}]: {ln.strip()}")
+            elif label == "gf_inv" and RE_SPILL.search(ln):
+                # Allow standard AArch64 callee-saved prologue saves (x19..x30); fail on any other spill!
+                if not re.search(r'\bstp\s+x(?:19|2[0-9]|30),\s*x(?:19|2[0-9]|30),\s*\[sp\b', ln, re.I):
+                    errors.append(f"0xEB0B STACK_SPILL_IN_GF_INV [{name}]: {ln.strip()}")
 
 for name, lines in require_found("lagrange_interpolate_core", "shamir_escrow::lagrange_interpolate_core"):
     cond_lines = []
@@ -140,22 +144,27 @@ for name, lines in require_found("lagrange_interpolate_core", "shamir_escrow::la
         if RE_COND_BR.search(ln):
             cond_lines.append(ln.strip())
     print(f"INFO: lagrange_interpolate_core [{name}] instructions={len(lines)} cond_br={len(cond_lines)} indexed_or_adrp={len(tbl_lines)}")
+    if len(cond_lines) > 7:
+        errors.append(f"0xE605 UNEXPECTED_BRANCHES_IN_LAGRANGE [{name}]: count={len(cond_lines)} > 7")
     for t in tbl_lines:
         if "adrp" in t.lower() or "adr " in t.lower():
             errors.append(f"0xE605 ADRP_IN_LAGRANGE [{name}]: {t}")
         else:
             print(f"  NOTE_IDX_LOAD: {t}")
 
-# Verify Drop zeroize survival strictly (match Drop::drop OR core::ptr::drop_glue)
+# Verify Drop zeroize survival strictly (qualified to shamir_escrow::; missing symbol FAILS CLOSED!)
 for ty in ["ShamirShare", "RecoveredDek", "CoeffGuard"]:
     matches = [
         (name, lines)
         for name, lines in sections.items()
-        if (f"{ty} as core::ops::drop::Drop>::drop" in name)
-        or ("core::ptr::drop_glue" in name and ty in name)
+        if f"shamir_escrow::{ty}" in name
+        and (
+            "core::ops::drop::Drop>::drop" in name
+            or "core::ptr::drop_glue" in name
+        )
     ]
     if not matches:
-        print(f"INFO: {ty} Drop symbol not emitted in this binary (not linked)")
+        errors.append(f"0xEB0B MISSING_DROP_SYMBOL: shamir_escrow::{ty} Drop not found in audited binary")
         continue
     for name, lines in matches:
         zero_hits = [ln for ln in lines if RE_ZERO.search(ln)]

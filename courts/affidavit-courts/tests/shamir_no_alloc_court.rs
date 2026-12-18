@@ -1,7 +1,9 @@
 //! `RW-ESC-14` — Isolated `CountingAlloc` zero-heap-allocation court for `shamir_escrow`.
 //!
 //! Confirms `split_secret`, `reconstruct_secret`, and `lagrange_interpolate_core`
-//! execute with **0 heap allocations** (`0xE90D`).
+//! execute with **0 heap allocations** and **0 deallocations** (including `Drop`)
+//! under stack-only hooks (`0xE90D`). Note: uses `StackOnlyHooks` (64 B stub sig),
+//! NOT heap-allocating `RealMlDsaHooks` or `mldsa87_sign`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing, unsafe_code)]
 
@@ -15,6 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 struct CountingAlloc;
 static ALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
+static DEALLOC_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
@@ -22,6 +25,7 @@ unsafe impl GlobalAlloc for CountingAlloc {
         System.alloc(layout)
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        DEALLOC_COUNT.fetch_add(1, Ordering::SeqCst);
         System.dealloc(ptr, layout)
     }
 }
@@ -76,43 +80,41 @@ fn rw_esc_14_zero_heap_allocations() {
     ];
 
     ALLOC_COUNT.store(0, Ordering::SeqCst);
-    let hdr = split_secret(
-        &hooks,
-        key_id,
-        1,
-        EscrowKeyClass::ConfidentialityDek,
-        &secret,
-        3,
-        5,
-        &custs,
-        &entropy,
-        salt,
-        &mut out,
-    )
-    .unwrap();
-    let split_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    assert_eq!(split_allocs, 0, "split_secret allocated {split_allocs} times");
+    DEALLOC_COUNT.store(0, Ordering::SeqCst);
+    {
+        let hdr = split_secret(
+            &hooks,
+            key_id,
+            1,
+            EscrowKeyClass::ConfidentialityDek,
+            &secret,
+            3,
+            5,
+            &custs,
+            &entropy,
+            salt,
+            &mut out,
+        )
+        .unwrap();
 
-    let mut scratch = [0u8; 64];
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    lagrange_interpolate_core(&out[..3], 3, 32, &mut scratch);
-    let core_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    assert_eq!(core_allocs, 0, "lagrange_interpolate_core allocated {core_allocs} times");
-    assert_eq!(&scratch[..32], &secret);
+        let mut scratch = [0u8; 64];
+        lagrange_interpolate_core(&out[..3], 3, 32, &mut scratch);
+        assert_eq!(&scratch[..32], &secret);
 
-    let sig = [0xAAu8; 64];
-    ALLOC_COUNT.store(0, Ordering::SeqCst);
-    let rec = reconstruct_secret(
-        &hooks,
-        &hdr,
-        KeyLifecycleState::Active,
-        1,
-        false,
-        &out[..3],
-        &[&sig, &sig, &sig],
-    )
-    .unwrap();
-    let rec_allocs = ALLOC_COUNT.load(Ordering::SeqCst);
-    assert_eq!(rec_allocs, 0, "reconstruct_secret allocated {rec_allocs} times");
-    assert_eq!(rec.as_slice(), &secret);
+        let sig = [0xAAu8; 64];
+        let rec = reconstruct_secret(
+            &hooks,
+            &hdr,
+            KeyLifecycleState::Active,
+            1,
+            false,
+            &out[..3],
+            &[&sig, &sig, &sig],
+        )
+        .unwrap();
+        assert_eq!(rec.as_slice(), &secret);
+    }
+    drop(out);
+    assert_eq!(ALLOC_COUNT.load(Ordering::SeqCst), 0, "unexpected heap alloc");
+    assert_eq!(DEALLOC_COUNT.load(Ordering::SeqCst), 0, "unexpected heap dealloc");
 }

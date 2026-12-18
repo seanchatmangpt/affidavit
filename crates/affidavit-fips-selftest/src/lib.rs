@@ -74,7 +74,8 @@ fn check_digest(got: Digest64, expected: &[u8; 64]) -> Result<(), RefusalCode> {
 /// 4. `HMAC-SHA-512` RFC 4231 Case 6 (131 B key > block size)
 /// 5. `HKDF-SHA-512` Extract + Expand (`L = 42`)
 ///
-/// Note: `AES-256-GCM`, `ML-KEM-1024`, and `ML-DSA-87` KATs run in `affidavit-core` courts.
+/// Honest scope note: `AES-256-GCM`, `ML-KEM-1024`, and `ML-DSA-87` NIST/ACVP KATs do NOT run here
+/// (only `SHA-512` / `HMAC-SHA-512` / `HKDF-SHA-512` are executed in this crate).
 #[must_use = "CAST witness must be checked before admitting crypto operations"]
 pub fn run_power_up_casts() -> Result<CastWitness, RefusalCode> {
     let mut expected64 = [0u8; 64];
@@ -213,10 +214,9 @@ where
         }
         let bad_ct = ct_buf.get(..ct_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
         if let Some(bad_len) = decaps(bad_ct, ss_dec) {
-            if let Some(c) = ss_dec.get(..bad_len) {
-                if ct_eq_slice(a, c).is_all() {
-                    return Err(RefusalCode::EB07SelfTestFailure);
-                }
+            let c = ss_dec.get(..bad_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
+            if bad_len == 0 || ct_eq_slice(a, c).is_all() {
+                return Err(RefusalCode::EB07SelfTestFailure);
             }
         }
         Ok(())
@@ -300,12 +300,20 @@ pub fn adaptive_proportion_test(
     if samples.len() < win {
         return Err(RefusalCode::EB07SelfTestFailure);
     }
-    for chunk in samples.chunks_exact(win) {
+    let mut iter = samples.chunks_exact(win);
+    for chunk in &mut iter {
         if let Some(&first) = chunk.first() {
             let count = chunk.iter().filter(|&&b| b == first).count();
             if count >= cut {
                 return Err(RefusalCode::EB07SelfTestFailure);
             }
+        }
+    }
+    let rem = iter.remainder();
+    if let Some(&first) = rem.first() {
+        let count = rem.iter().filter(|&&b| b == first).count();
+        if count >= cut {
+            return Err(RefusalCode::EB07SelfTestFailure);
         }
     }
     Ok(())

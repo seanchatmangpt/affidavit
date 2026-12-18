@@ -18,10 +18,11 @@ reach(A, B) :- dep(A, B).
 reach(A, C) :- dep(A, B), reach(B, C).
 
 % Stratum 2: refusal derivations
-% Zero cycle between affidavit-ring0 and affidavit-courts
+% Ring 0 must never reach the external courts crate (and zero mutual cycle)
 refusal("0xEB0E", "ring0_courts_cycle") :-
     reach("affidavit-ring0", "affidavit-courts").
 refusal("0xEB0E", "ring0_courts_cycle") :-
+    reach("affidavit-ring0", "affidavit-courts"),
     reach("affidavit-courts", "affidavit-ring0").
 
 % Zero active legacy duplicates (ctdd_ledger, cq, approver_wire_reference.py)

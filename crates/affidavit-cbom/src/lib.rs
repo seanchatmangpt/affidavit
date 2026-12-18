@@ -51,12 +51,33 @@ fn json_escape(input: &str) -> String {
     out
 }
 
+fn contains_word_token(haystack_lower: &str, needle: &str) -> bool {
+    let hb = haystack_lower.as_bytes();
+    let nb = needle.as_bytes();
+    let mut i = 0usize;
+    while i + nb.len() <= hb.len() {
+        if hb.get(i..i + nb.len()) == Some(nb) {
+            let before_ok = i == 0 || !hb.get(i - 1).copied().unwrap_or(0).is_ascii_alphanumeric();
+            let after_ok = i + nb.len() == hb.len()
+                || !hb.get(i + nb.len()).copied().unwrap_or(0).is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn check_no_banned_or_secret(field: &str) -> Result<(), RefusalCode> {
     let lower = field.to_ascii_lowercase();
-    for secret in ["secret", "private_key", "private-key", "private key", "privkey", "begin private"] {
+    for secret in ["private_key", "private-key", "private key", "privkey", "begin private"] {
         if lower.contains(secret) {
             return Err(RefusalCode::E549SecretSpill);
         }
+    }
+    if contains_word_token(&lower, "secret") {
+        return Err(RefusalCode::E549SecretSpill);
     }
     for banned in [
         "blake3",
@@ -70,10 +91,13 @@ fn check_no_banned_or_secret(field: &str) -> Result<(), RefusalCode> {
         "ml-kem-768",
         "ed25519",
         "bulletproof",
-        "rc4",
-        "des",
     ] {
         if lower.contains(banned) {
+            return Err(RefusalCode::E820BannedCrypto);
+        }
+    }
+    for token in ["rc4", "des", "3des"] {
+        if contains_word_token(&lower, token) {
             return Err(RefusalCode::E820BannedCrypto);
         }
     }

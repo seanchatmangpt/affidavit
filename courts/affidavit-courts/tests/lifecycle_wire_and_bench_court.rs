@@ -157,34 +157,47 @@ fn aoq1_header_192_roundtrip_and_bitflip_rejects() {
 
 #[test]
 fn measured_chain_replay_and_aoq1_codec_microbench() {
+    // Honest label: L1 in-memory 192 B header codec + 64 B SHA-512 hash loop ONLY.
+    // NOT full air-gapped annual chain replay (no disk I/O, no ML-DSA-87, no AES-256-GMAC).
+    let warmup: usize = 200;
     let n: usize = 1000;
-    let mut samples_ns = Vec::with_capacity(n);
     let mut chain = *sha512_digest(b"bench-genesis").as_bytes();
-    let t_total = Instant::now();
-    for i in 0..n {
-        let t0 = Instant::now();
+    for i in 0..warmup {
         let hdr = Aoq1Header192::new(
             VerifierMode::LiveOperational,
             (i % 32) as u8,
             FLAG_ARROW_SLAB,
             192,
             (i + 1) as u64,
-            chain,
+            std::hint::black_box(chain),
         )
         .unwrap();
-        let raw = hdr.encode();
-        let dec = Aoq1Header192::decode(&raw).unwrap();
-        chain = *sha512_digest(dec.chain_sha512()).as_bytes();
-        samples_ns.push(t0.elapsed().as_nanos() as u64);
+        let raw = std::hint::black_box(hdr.encode());
+        let dec = Aoq1Header192::decode(std::hint::black_box(&raw)).unwrap();
+        chain = *sha512_digest(std::hint::black_box(dec.chain_sha512())).as_bytes();
+    }
+    let t_total = Instant::now();
+    for i in 0..n {
+        let hdr = Aoq1Header192::new(
+            VerifierMode::LiveOperational,
+            (i % 32) as u8,
+            FLAG_ARROW_SLAB,
+            192,
+            (i + 1) as u64,
+            std::hint::black_box(chain),
+        )
+        .unwrap();
+        let raw = std::hint::black_box(hdr.encode());
+        let dec = Aoq1Header192::decode(std::hint::black_box(&raw)).unwrap();
+        chain = *sha512_digest(std::hint::black_box(dec.chain_sha512())).as_bytes();
     }
     let total_us = t_total.elapsed().as_micros();
-    samples_ns.sort_unstable();
-    let p50 = samples_ns[n / 2];
-    let p999 = samples_ns[(n * 999) / 1000];
+    std::hint::black_box(chain);
     eprintln!(
-        "BENCH_MEASURE: n={n} total_us={total_us} p50_ns={p50} p999_ns={p999} arch={} os={}",
+        "HEADER_CODEC_MICROBENCH_ONLY: n={n} warmup={warmup} total_us={total_us} arch={} os={} (NO_MLDSA_NO_GMAC_NO_DISK)",
         std::env::consts::ARCH,
         std::env::consts::OS
     );
-    assert!(total_us < 5_000_000, "1000-step replay exceeded 5.0 s ceiling");
+    // Functional non-vacuity: chain must have evolved from genesis.
+    assert_ne!(chain, *sha512_digest(b"bench-genesis").as_bytes());
 }

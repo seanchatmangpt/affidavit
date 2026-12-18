@@ -4,8 +4,7 @@
 
 use affidavit_cbom::{export_cbom, CbomAsset};
 use affidavit_cli::{
-    check_no_legacy_duplicates, check_paper_bundle, check_rdf_hygiene, compute_ni_sha512,
-    verify_manifest_seal,
+    check_paper_bundle, check_rdf_hygiene, compute_ni_sha512, verify_manifest_seal,
 };
 use affidavit_fips_selftest::run_power_up_casts;
 use affidavit_git::{attest_repo, hex128};
@@ -135,19 +134,24 @@ fn run() -> Result<(), u32> {
             let ttl_bytes = std::fs::read(ttl).map_err(|_| 0xE503u32)?;
             let ttl_str = std::str::from_utf8(&ttl_bytes).map_err(|_| 0xE501u32)?;
             check_rdf_hygiene(ttl_str).map_err(|r| r.code())?;
-            let toml_str = std::fs::read_to_string(toml).map_err(|_| 0xE811u32)?;
+            let mut toml_file = std::fs::OpenOptions::new()
+                .read(true)
+                .open(toml)
+                .map_err(|_| 0xE811u32)?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let mode = std::fs::metadata(toml)
-                    .map_err(|_| 0xE811u32)?
-                    .permissions()
-                    .mode()
-                    & 0o777;
+                let meta = toml_file.metadata().map_err(|_| 0xE811u32)?;
+                if !meta.file_type().is_file() {
+                    return Err(0xE811u32);
+                }
+                let mode = meta.permissions().mode() & 0o777;
                 if mode != 0o444 {
                     return Err(0xE811u32);
                 }
             }
+            let mut toml_str = String::new();
+            std::io::Read::read_to_string(&mut toml_file, &mut toml_str).map_err(|_| 0xE811u32)?;
             verify_manifest_seal(&ttl_bytes, &toml_str).map_err(|r| r.code())?;
             println!("OK: manifest seal verified");
             Ok(())
@@ -174,8 +178,10 @@ fn run() -> Result<(), u32> {
         "selftest" => {
             let w = run_power_up_casts().map_err(|r| r.code())?;
             let ssl_ver = probe_local_openssl()?;
-            check_no_legacy_duplicates(&["affi", "affi-v26-12-18"]).map_err(|r| r.code())?;
-            println!("OK: CAST checks={} openssl=\"{ssl_ver}\" legacy_clean=true", w.checks_passed());
+            println!(
+                "OK: CAST checks={} (sha512/hmac/hkdf only; aead/ml-kem/ml-dsa=not-run) openssl=\"{ssl_ver}\" legacy_scan=not-run",
+                w.checks_passed()
+            );
             Ok(())
         }
         "cbom" => {
@@ -186,8 +192,8 @@ fn run() -> Result<(), u32> {
             Ok(())
         }
         "ledger-compat" | "cq-compat" => {
-            println!("affi-v26-12-18: {cmd} routed via unified private boundary (legacy binary retired)");
-            Ok(())
+            eprintln!("affi-v26-12-18: {cmd} refused — legacy binary retired (0xEB0D)");
+            Err(0xEB0Du32)
         }
         "help" | "--help" | "-h" => {
             println!("usage: affi-v26-12-18 <ni-sha512|verify-manifest|paper-check|attest-git|selftest|cbom|ledger-compat|cq-compat>");

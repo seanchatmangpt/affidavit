@@ -223,6 +223,9 @@ impl ManagedKey {
             return Err(RefusalCode::E546StaleOrDestroyedEpoch);
         }
         let _w = ct_zeroize_bytes(&mut self.secret);
+        if self.secret.iter().any(|&b| b != 0) {
+            return Err(RefusalCode::EB0BZeroizeFailure);
+        }
         self.state = KeyState::Revoked;
         Ok(())
     }
@@ -693,7 +696,7 @@ pub struct ArchiveRecord {
     pub countersigned: bool,
     /// Epoch that countersigned the record (`None` if not yet countersigned).
     pub countersign_epoch: Option<u64>,
-    /// Countersignature tag digest (`SHA-512("AFF-RESIGN-V1" || id || epoch || new_expiry)`).
+    /// Countersignature tag digest (`HMAC-SHA-512("AFF-RESIGN-V1" || id || epoch || new_expiry)`).
     pub countersign_tag: Option<[u8; 64]>,
 }
 
@@ -708,7 +711,9 @@ pub fn check_archive_resign_coverage(
         if !seen.insert(rec.id) {
             return Err(RefusalCode::EB05ArchiveResignGap);
         }
-        if rec.seal_expires_day <= horizon_day && (!rec.countersigned || rec.countersign_tag.is_none()) {
+        if rec.seal_expires_day <= horizon_day
+            && (!rec.countersigned || rec.countersign_epoch.is_none() || rec.countersign_tag.is_none())
+        {
             return Err(RefusalCode::EB05ArchiveResignGap);
         }
         covered.push(rec.id);

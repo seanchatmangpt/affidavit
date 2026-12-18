@@ -2,24 +2,26 @@
 [seal]
 version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
-sealed_at_pst = "2026-12-18T12:04:03-08:00"
+sealed_at_pst = "2026-12-18T12:10:46-08:00"
 blackout_fence_pst = "2026-12-19T00:00:00-08:00"
-base_head = "41dd55f4992e86f32a55645959654f5d98fa865f"
-head_merkle_sha512 = "32f0c6cae616b9d85e3061384a192fa59849aac3874c248e8be150330cb382f2cb1a6ebda20610db6a710ed7e20c46e81c5f557d29a160833026a31add5a6d97"
+base_head = "e9c0d50e6d79c05102d558ab94f8a844a1c4ffe1"
+head_merkle_sha512 = "8c416c623af6e85596242c4df3068362d6fdf6bcf51d8869e1d7544ea9cb5f0ed34f5cb94287f693e8133357456f240d34e40b076154867f8716e8bf6b10ceca"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
 manifest_path = "config/affidavit_v26_12_18_manifest.toml"
 manifest_mode = "0444"
+receipt_mode = "0444"
+manifest_renderer = "python3-placeholder-replace (ggen 26.11.5 version-pinned)"
 ggen_version = "ggen 26.11.5"
 openssl_version = "OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
 graphlaw_cli = "MISSING_LOCAL"
-cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING"
+cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE"
 ga_eligible = false
 standing = "PARTIAL_ALIVE"
 push_gate = "SAC_MANUAL_PUSH_ACK=1"
-earl_passed = 64
+earl_passed = 66
 earl_failed = 0
 earl_untested = 1

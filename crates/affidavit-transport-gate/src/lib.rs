@@ -39,18 +39,15 @@ pub fn check_openssl_version_str(text: &str) -> Result<(u32, u32, u32), RefusalC
         return Err(RefusalCode::EB0AEdgeTransportViolation);
     }
     let mut parts = ver_tok.split('.');
-    let maj: u32 = parts
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or(RefusalCode::EB0AEdgeTransportViolation)?;
-    let min: u32 = parts
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or(RefusalCode::EB0AEdgeTransportViolation)?;
-    let pat: u32 = parts
-        .next()
-        .and_then(|s| s.parse().ok())
-        .ok_or(RefusalCode::EB0AEdgeTransportViolation)?;
+    let parse_digits_u32 = |s: &str| -> Result<u32, RefusalCode> {
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(RefusalCode::EB0AEdgeTransportViolation);
+        }
+        s.parse::<u32>().map_err(|_| RefusalCode::EB0AEdgeTransportViolation)
+    };
+    let maj = parse_digits_u32(parts.next().ok_or(RefusalCode::EB0AEdgeTransportViolation)?)?;
+    let min = parse_digits_u32(parts.next().ok_or(RefusalCode::EB0AEdgeTransportViolation)?)?;
+    let pat = parse_digits_u32(parts.next().ok_or(RefusalCode::EB0AEdgeTransportViolation)?)?;
     if parts.next().is_some() {
         return Err(RefusalCode::EB0AEdgeTransportViolation);
     }
@@ -63,9 +60,16 @@ fn parse_iso_date(s: &str) -> Result<(u32, u32, u32), RefusalCode> {
     if b.len() != 10 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') {
         return Err(RefusalCode::E88BInvalidTimestamp);
     }
-    let y: u32 = s.get(0..4).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let m: u32 = s.get(5..7).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
-    let d: u32 = s.get(8..10).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let parse_iso_part = |part: Option<&str>| -> Result<u32, RefusalCode> {
+        let s = part.ok_or(RefusalCode::E88BInvalidTimestamp)?;
+        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(RefusalCode::E88BInvalidTimestamp);
+        }
+        s.parse::<u32>().map_err(|_| RefusalCode::E88BInvalidTimestamp)
+    };
+    let y = parse_iso_part(s.get(0..4))?;
+    let m = parse_iso_part(s.get(5..7))?;
+    let d = parse_iso_part(s.get(8..10))?;
     if !(2020..=2100).contains(&y) || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
         return Err(RefusalCode::E88BInvalidTimestamp);
     }
@@ -89,28 +93,44 @@ fn is_p256_alias(alg: &str) -> bool {
         .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
         .map(|c| c.to_ascii_lowercase())
         .collect();
+    norm.contains("p256")
+        || norm.contains("prime256")
+        || norm.contains("secp256r1")
+        || norm.contains("es256")
+        || norm.contains("1.2.840.10045.3.1.7")
+        || norm == "ecdsawithsha256"
+}
+
+fn is_admitted_post_cutoff_ca(alg: &str) -> bool {
+    let norm: String = alg
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
     matches!(
         norm.as_str(),
-        "ecdsap256"
-            | "p256"
-            | "prime256v1"
-            | "secp256r1"
-            | "es256"
-            | "nistp256"
-            | "ecdsawithsha256"
-            | "1.2.840.10045.3.1.7"
-            | "urnoid1.2.840.10045.3.1.7"
+        "ecdsap384"
+            | "p384"
+            | "secp384r1"
+            | "es384"
+            | "mldsa87"
+            | "mldsa65"
+            | "slhdsasha2256s"
+            | "rsa3072"
+            | "rsa4096"
+            | "ed25519"
+            | "ed448"
     )
 }
 
-/// Reject `ECDSA P-256` (and aliases) CA chains on/after `2027-03-15` (`0xEB0A`).
+/// Reject `ECDSA P-256` (and aliases) and unknown CA algorithms on/after `2027-03-15` (`0xEB0A`).
 pub fn check_edge_ca_root(date_iso: &str, ca_key_alg: &str) -> Result<(), RefusalCode> {
     let parsed = parse_iso_date(date_iso)?;
     if ca_key_alg.trim().is_empty() {
         return Err(RefusalCode::EB0AEdgeTransportViolation);
     }
     let cutoff = parse_iso_date(P256_CA_CUTOFF)?;
-    if parsed >= cutoff && is_p256_alias(ca_key_alg) {
+    if parsed >= cutoff && (is_p256_alias(ca_key_alg) || !is_admitted_post_cutoff_ca(ca_key_alg)) {
         return Err(RefusalCode::EB0AEdgeTransportViolation);
     }
     Ok(())

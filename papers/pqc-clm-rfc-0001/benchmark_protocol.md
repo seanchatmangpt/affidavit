@@ -17,12 +17,6 @@ All published benchmark tables MUST report the following fields without omitting
 
 Any figure not yet backed by a sealed benchmark run MUST carry `[TARGET]` and MUST NOT be labeled `VERIFIED` or `MEASURED` (`0xE605`).
 
-## Initial Local Reference Measurement (Phase 2)
+## Local Reference Microbenchmark Note (Retracted From Replay Claim)
 
-- **Build profile:** Optimized release build (local reference run)
-- **Workload:** 1,000-step 192-byte wire-envelope header encode + decode + `SHA-512` chain replay
-- **Architecture / OS:** `aarch64` / `macos`
-- **Sample count (`n`):** `1000`
-- **Total elapsed:** `351 us`
-- **Latency `p50` / `p99.9`:** `333 ns` / `583 ns`
-- **Note:** This measures the local Phase 2 microbenchmark only. Full annual air-gapped replay (`<= 5.0 s` `[TARGET]`), WASM trap count (`<= 64` `[TARGET]`), and external lab timings remain unmeasured pending follow-on qualification.
+An earlier local `#[test]` microbenchmark (`HEADER_CODEC_MICROBENCH_ONLY`) measured only an L1-resident 192-byte header encode/decode plus 64-byte `SHA-512` chain loop with zero disk I/O, zero `ML-DSA-87` verification, zero `AES-256-GMAC` verification, and coarse 24 MHz clock quantization (`41.67 ns` step). It **does not** satisfy this protocol and **must not** be cited as evidence for the `<= 5.0 s` offline annual replay `[TARGET]`, the `<= 64` trap ceiling `[TARGET]`, or external lab timings. All protocol-compliant replay benchmarks remain unmeasured pending follow-on qualification.

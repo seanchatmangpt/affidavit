@@ -1,4 +1,4 @@
-//! `affidavit-git` — Hardened sole Rust Git + RFC 6962 SHA-512 Merkle attestor.
+//! `affidavit-git` — Hardened `git`-CLI wrapper + RFC 6962 `SHA-512` Merkle attestor.
 //!
 //! Reads immutable committed `HEAD` blobs directly from the Git object database
 //! via `git ls-tree -r -z --full-tree <oid>` + single-process `git cat-file --batch`.
@@ -282,12 +282,12 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
         if n == 0 {
             return Err(RefusalCode::E547BrokenCausalLink);
         }
-        let header = line.strip_suffix('\n').unwrap_or(&line);
+        let header = line.strip_suffix('\n').ok_or(RefusalCode::E503DigestMismatch)?;
         let mut hp = header.split(' ');
         let ret_oid = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
         let ret_type = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
         let ret_size = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
-        if ret_oid != obj_oid || ret_type != "blob" {
+        if hp.next().is_some() || ret_oid != obj_oid || ret_type != "blob" {
             return Err(RefusalCode::E503DigestMismatch);
         }
         let size: usize = ret_size.parse().map_err(|_| RefusalCode::E503DigestMismatch)?;
@@ -309,7 +309,8 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
         leaves.push(MerkleLeaf { mode, path, sha512: digest });
     }
 
-    let _ = writer.join().map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    let join_res = writer.join().map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    join_res.map_err(|_| RefusalCode::E547BrokenCausalLink)?;
     let status = child.wait().map_err(|_| RefusalCode::E547BrokenCausalLink)?;
     if !status.success() {
         return Err(RefusalCode::E547BrokenCausalLink);

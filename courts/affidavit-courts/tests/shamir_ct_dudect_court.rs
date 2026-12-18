@@ -46,23 +46,60 @@ impl Rng {
 }
 
 #[cfg(target_arch = "aarch64")]
+fn has_feat_dit() -> bool {
+    static CACHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CACHED.get_or_init(|| {
+        if cfg!(target_os = "macos") {
+            std::process::Command::new("sysctl")
+                .args(["-n", "hw.optional.arm.FEAT_DIT"])
+                .output()
+                .ok()
+                .and_then(|o| String::from_utf8(o.stdout).ok())
+                .map(|s| s.trim() == "1")
+                .unwrap_or(false)
+        } else {
+            false
+        }
+    })
+}
+
+#[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code)]
 #[inline(always)]
 fn set_dit(enable: bool) {
-    // SAFETY: PSTATE.DIT (ARMv8.4-DIT, confirmed via hw.optional.arm.FEAT_DIT=1)
-    // is a non-privileged EL0 timing-invariance hint on Apple Silicon.
+    if !has_feat_dit() {
+        return;
+    }
+    // SAFETY: Guarded by runtime FEAT_DIT detection. Trailing ISB enforces context
+    // synchronization, and omitting `nomem` prevents LLVM hoisting/sinking across DIT.
     unsafe {
         if enable {
-            core::arch::asm!(".arch_extension dit", "msr dit, #1", options(nostack, nomem, preserves_flags));
+            core::arch::asm!(".arch_extension dit", "msr dit, #1", "isb", options(nostack, preserves_flags));
         } else {
-            core::arch::asm!(".arch_extension dit", "msr dit, #0", options(nostack, nomem, preserves_flags));
+            core::arch::asm!(".arch_extension dit", "msr dit, #0", "isb", options(nostack, preserves_flags));
         }
     }
+}
+
+#[cfg(target_arch = "aarch64")]
+#[allow(unsafe_code)]
+fn read_cntfrq_hz() -> u64 {
+    let val: u64;
+    // SAFETY: CNTFRQ_EL0 is readable at EL0 on AArch64.
+    unsafe {
+        core::arch::asm!("mrs {0}, cntfrq_el0", out(reg) val, options(nostack, nomem, preserves_flags));
+    }
+    val
 }
 
 #[cfg(not(target_arch = "aarch64"))]
 #[inline(always)]
 fn set_dit(_enable: bool) {}
+
+#[cfg(not(target_arch = "aarch64"))]
+fn read_cntfrq_hz() -> u64 {
+    0
+}
 
 #[cfg(target_arch = "aarch64")]
 #[allow(unsafe_code)]
@@ -394,7 +431,9 @@ fn court3_shamir_dudect_suite() {
         black_box(out);
         t1.wrapping_sub(t0)
     });
+    eprintln!("[dudect] timer_meta: cntfrq_el0={} Hz (Darwin 27 / M3+ CNTVCT_EL0 may scale to 1 GHz = 1 ns/tick)", read_cntfrq_hz());
     print_result(&r_x);
+    assert!(r_x.max_abs_t < T_PASS_MAX, "Timing leak in lagrange_x_only: {:.3}", r_x.max_abs_t);
 
     let r_y_nodit = run_dudect("diag_lagrange_y_dit0", 0xC0DE_0012, SAMPLES_PER_TEST, |c, rng| {
         shares[0].x = 1; shares[1].x = 2; shares[2].x = 3;
@@ -440,6 +479,7 @@ fn court3_shamir_dudect_suite() {
         t1.wrapping_sub(t0)
     });
     print_result(&r_y_dit);
+    assert!(r_y_dit.max_abs_t < T_PASS_MAX, "Timing leak in lagrange_y_dit1: {:.3}", r_y_dit.max_abs_t);
 
     // Single scratch buffer eliminates pointer/alignment confound; symmetric pre-timer work
     // prevents RNG/store-buffer frequency bias between classes; varies BOTH x and y!
