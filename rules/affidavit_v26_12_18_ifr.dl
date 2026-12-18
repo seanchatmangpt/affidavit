@@ -1,7 +1,7 @@
 % Stratified Datalog (Strata 0-3) IFR rules for affidavit v26.12.18.
-% NOTE: Local `graphlaw` main CLI is MISSING_LOCAL (GAP-APPL-12) and
-% `dl_dualroute.rs:404` reports `"stratified": false`. Cross-engine parity
-% remains [UNVERIFIED]; ga_eligible = false.
+% NOTE: Local `graphlaw` main CLI is MISSING_LOCAL (GAP-APPL-12) and this `.dl`
+% file is NOT executed by a standalone Datalog engine during seal_affidavit.sh.
+% Cross-engine parity remains UNVERIFIED; ga_eligible = false.
 
 % Stratum 0: base facts
 % dep(From, To).
@@ -18,12 +18,9 @@ reach(A, B) :- dep(A, B).
 reach(A, C) :- dep(A, B), reach(B, C).
 
 % Stratum 2: refusal derivations
-% Ring 0 must never reach the external courts crate (and zero mutual cycle)
+% Ring 0 must never reach the external courts crate (subsumes mutual cycle)
 refusal("0xEB0E", "ring0_courts_cycle") :-
     reach("affidavit-ring0", "affidavit-courts").
-refusal("0xEB0E", "ring0_courts_cycle") :-
-    reach("affidavit-ring0", "affidavit-courts"),
-    reach("affidavit-courts", "affidavit-ring0").
 
 % Zero active legacy duplicates (ctdd_ledger, cq, approver_wire_reference.py)
 refusal("0xEB0D", X) :-
@@ -44,6 +41,8 @@ refusal("0xEB04", Req) :-
 refusal("0xEB09", Consumer) :-
     consumer_direct_crypto_dep(Consumer, _Dep).
 
-% Stratum 3: admission verdict (negation over Stratum 2)
+% Stratum 3: admission verdict (requires non-empty Stratum 0 fact witness + zero refusals)
+has_stratum0_facts :- dep(_A, _B).
 admitted_phase0 :-
+    has_stratum0_facts,
     not refusal(_Code, _Subject).

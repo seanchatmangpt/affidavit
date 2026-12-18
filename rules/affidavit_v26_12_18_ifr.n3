@@ -36,20 +36,19 @@
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xE548_GA_ELIGIBLE_IN_PHASE0" .
 } .
 
-# 0xEB01: HQC-256 Approved Mode forbidden while fips_207_finalized = false
+# 0xEB01: HQC-256 Approved Mode unconditionally forbidden in Phase 0
 {
-  ?f dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.3" ;
-     rdf:value "false"^^xsd:boolean .
   ?b dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.4" ;
      rdf:value "HQC_256_APPROVED" .
 } => {
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB01_HQC_APPROVED_BLOCKED" .
 } .
 
-# 0xEB0F: FOSS steward exemption forbidden
+# 0xEB0F: FOSS steward exemption forbidden (any value != false^^xsd:boolean)
 {
   ?m dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ;
-     rdf:value "true"^^xsd:boolean .
+     rdf:value ?mv .
+  ?mv log:notEqualTo "false"^^xsd:boolean .
 } => {
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_FOSS_EXEMPTION_CLAIMED" .
 } .
@@ -63,10 +62,11 @@
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_RELEASE_FACE_MODE" .
 } .
 
-# 0xEB0F: paper_export_allow_code = true forbidden
+# 0xEB0F: paper_export_allow_code must be typed boolean false
 {
   ?c dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ;
-     rdf:value "true"^^xsd:boolean .
+     rdf:value ?cv .
+  ?cv log:notEqualTo "false"^^xsd:boolean .
 } => {
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_PAPER_CODE_ALLOWED" .
 } .
@@ -80,26 +80,35 @@
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_BLACKBOARD_ALIGNMENT" .
 } .
 
-# 0xE881: DCAT must remain false
+# 0xE881: DCAT must remain typed boolean false
 {
   ?d dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6" ;
-     rdf:value "true"^^xsd:boolean .
+     rdf:value ?dv .
+  ?dv log:notEqualTo "false"^^xsd:boolean .
 } => {
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xE881_DCAT_ENABLED" .
 } .
 
-# Positive Phase 0 IFR standing derivation
+# Positive Phase 0 IFR standing derivation — requires ALL 18 operands (0.20.6.1..18)
 {
-  ?face dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ;
-        rdf:value "PAPER_FIRST_PRIVATE_IMPL" .
-  ?foss dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ;
-        rdf:value "false"^^xsd:boolean .
-  ?dcat dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6" ;
-        rdf:value "false"^^xsd:boolean .
-  ?ga   dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7" ;
-        rdf:value "false"^^xsd:boolean .
-  ?al   dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.18" ;
-        qudt:numericValue 64 .
+  ?o1  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1"  ; rdf:value "urn:oid:1.3.6.1.4.1.0.20.2" .
+  ?o2  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.2"  ; rdf:value "PHASE0_WORKSTATION" .
+  ?o3  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.3"  ; rdf:value "false"^^xsd:boolean .
+  ?o4  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.4"  ; rdf:value "FRODOKEM_1344_AES" .
+  ?o5  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.5"  ; rdf:value "SHA-512-CHAIN-PHASE0" .
+  ?o6  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6"  ; rdf:value "false"^^xsd:boolean .
+  ?o7  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7"  ; rdf:value "false"^^xsd:boolean .
+  ?o8  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.8"  ; rdf:value "1.7" .
+  ?o9  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.9"  ; qudt:numericValue 524288 .
+  ?o10 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.10" ; qudt:numericValue 64 .
+  ?o11 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.11" ; rdf:value "3.5.6" .
+  ?o12 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.12" ; rdf:value "3.6" .
+  ?o13 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.13" ; qudt:numericValue 0 .
+  ?o14 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ; rdf:value "false"^^xsd:boolean .
+  ?o15 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ; rdf:value "PAPER_FIRST_PRIVATE_IMPL" .
+  ?o16 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ; rdf:value "false"^^xsd:boolean .
+  ?o17 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.17" ; rdf:value "READ_ONLY_LEGACY" .
+  ?o18 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.18" ; qudt:numericValue 64 .
 } => {
   <urn:uuid:0193c8a0-af18-7000-8000-000000000001> rdfs:comment "IFR_N3_PHASE0_ADMITTED_NON_GA" .
 } .

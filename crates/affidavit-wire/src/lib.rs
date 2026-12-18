@@ -177,6 +177,21 @@ impl Aoq1Header192 {
         })
     }
 
+    /// Header mode byte (`0x01` live operational, `0x02` historical witness).
+    #[must_use]
+    pub const fn mode(&self) -> u8 {
+        self.mode
+    }
+    /// Header slot identifier (`0..=31`).
+    #[must_use]
+    pub const fn slot(&self) -> u8 {
+        self.slot
+    }
+    /// Header flags bitfield.
+    #[must_use]
+    pub const fn flags(&self) -> u32 {
+        self.flags
+    }
     /// Header payload length.
     #[must_use]
     pub const fn payload_len(&self) -> u32 {

@@ -181,9 +181,10 @@ struct GitOutput {
     stderr: Vec<u8>,
 }
 
-fn read_bounded<R: Read>(mut reader: R, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+fn read_bounded<R: Read>(mut reader: R, max_bytes: usize, fail_on_overflow: bool) -> std::io::Result<Vec<u8>> {
     let mut out = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut overflowed = false;
     loop {
         let n = match reader.read(&mut buf) {
             Ok(0) => break,
@@ -191,12 +192,25 @@ fn read_bounded<R: Read>(mut reader: R, max_bytes: usize) -> std::io::Result<Vec
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e),
         };
-        if out.len() < max_bytes {
-            let take = (max_bytes - out.len()).min(n);
+        if out.len() + n <= max_bytes {
+            if let Some(chunk) = buf.get(..n) {
+                out.extend_from_slice(chunk);
+            }
+        } else if fail_on_overflow {
+            overflowed = true;
+            break;
+        } else if out.len() < max_bytes {
+            let take = max_bytes - out.len();
             if let Some(chunk) = buf.get(..take) {
                 out.extend_from_slice(chunk);
             }
         }
+    }
+    if overflowed {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream exceeded max_bytes",
+        ));
     }
     Ok(out)
 }
@@ -292,10 +306,16 @@ fn run_git_output(repo: &Path, args: &[&str], max_stdout: usize) -> Result<GitOu
         .and_then(|c| c.stderr.take())
         .ok_or(RefusalCode::E547BrokenCausalLink)?;
     guard.stderr_reader = Some(std::thread::spawn(move || {
-        read_bounded(stderr_pipe, MAX_STDERR_BYTES)
+        read_bounded(stderr_pipe, MAX_STDERR_BYTES, false)
     }));
-    let stdout =
-        read_bounded(stdout_pipe, max_stdout).map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    let stdout = read_bounded(stdout_pipe, max_stdout, true)
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::InvalidData {
+                RefusalCode::E507SizeOrTrapLimit
+            } else {
+                RefusalCode::E547BrokenCausalLink
+            }
+        })?;
     let (status, stderr, _) = guard.finish()?;
     Ok(GitOutput {
         status,
@@ -347,9 +367,14 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
     let mut entries: Vec<(u32, String, String)> = Vec::new();
     let mut blob_oids: Vec<String> = Vec::new();
 
-    for rec in tree_raw.split(|&b| b == 0) {
+    let mut records = tree_raw.split(|&b| b == 0).peekable();
+    while let Some(rec) = records.next() {
         if rec.is_empty() {
-            continue;
+            // Only the trailing terminator after the final NUL is permitted.
+            if records.peek().is_some() {
+                return Err(RefusalCode::E501BadEnvelope);
+            }
+            break;
         }
         let Some(tab_pos) = rec.iter().position(|&b| b == b'\t') else {
             return Err(RefusalCode::E501BadEnvelope);
@@ -364,17 +389,25 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
         let mode_str = parts.next().ok_or(RefusalCode::E501BadEnvelope)?;
         let obj_type = parts.next().ok_or(RefusalCode::E501BadEnvelope)?;
         let obj_oid = parts.next().ok_or(RefusalCode::E501BadEnvelope)?;
-        if parts.next().is_some() || !is_valid_oid(obj_oid) {
+        if parts.next().is_some() || !is_valid_oid(obj_oid) || obj_oid.len() != commit_oid.len() {
             return Err(RefusalCode::E501BadEnvelope);
         }
-        let mode = u32::from_str_radix(mode_str, 8).map_err(|_| RefusalCode::E501BadEnvelope)?;
-        match (mode, obj_type) {
-            (0o100644 | 0o100755 | 0o120000, "blob") => {
+        match (mode_str, obj_type) {
+            ("100644", "blob") => {
                 blob_oids.push(obj_oid.to_string());
-                entries.push((mode, path.to_string(), obj_oid.to_string()));
+                entries.push((0o100644, path.to_string(), obj_oid.to_string()));
             }
-            (0o160000, "commit") => {
-                entries.push((mode, path.to_string(), obj_oid.to_string()));
+            ("100755", "blob") => {
+                blob_oids.push(obj_oid.to_string());
+                entries.push((0o100755, path.to_string(), obj_oid.to_string()));
+            }
+            ("120000", "blob") => {
+                blob_oids.push(obj_oid.to_string());
+                entries.push((0o120000, path.to_string(), obj_oid.to_string()));
+            }
+            ("160000", "commit") => {
+                // Gitlink pointer-only digest (submodule contents are not recursed).
+                entries.push((0o160000, path.to_string(), obj_oid.to_string()));
             }
             _ => return Err(RefusalCode::E501BadEnvelope),
         }
@@ -408,7 +441,7 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
         .ok_or(RefusalCode::E547BrokenCausalLink)?;
 
     guard.stderr_reader = Some(std::thread::spawn(move || {
-        read_bounded(stderr, MAX_STDERR_BYTES)
+        read_bounded(stderr, MAX_STDERR_BYTES, false)
     }));
     guard.writer = Some(std::thread::spawn(move || -> std::io::Result<()> {
         let mut w = stdin;
@@ -439,6 +472,12 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
         let ret_type = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
         let ret_size = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
         if hp.next().is_some() || ret_oid != obj_oid || ret_type != "blob" {
+            return Err(RefusalCode::E503DigestMismatch);
+        }
+        if ret_size.is_empty()
+            || !ret_size.bytes().all(|b| b.is_ascii_digit())
+            || (ret_size.len() > 1 && ret_size.starts_with('0'))
+        {
             return Err(RefusalCode::E503DigestMismatch);
         }
         let size: usize = ret_size.parse().map_err(|_| RefusalCode::E503DigestMismatch)?;

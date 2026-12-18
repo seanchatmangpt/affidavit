@@ -258,7 +258,7 @@ where
         let bad_ct = ct_buf.get(..ct_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
         if let Some(bad_len) = decaps(bad_ct, ss_dec) {
             let c = ss_dec.get(..bad_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
-            if bad_len == 0 || ct_eq_slice(a, c).is_all() {
+            if bad_len != enc_len || c.iter().all(|&x| x == 0) || ct_eq_slice(a, c).is_all() {
                 return Err(RefusalCode::EB07SelfTestFailure);
             }
         }
@@ -353,11 +353,8 @@ pub fn adaptive_proportion_test(
         }
     }
     let rem = iter.remainder();
-    if let Some(&first) = rem.first() {
-        let count = rem.iter().filter(|&&b| b == first).count();
-        if count >= cut {
-            return Err(RefusalCode::EB07SelfTestFailure);
-        }
+    if !rem.is_empty() {
+        return Err(RefusalCode::EB07SelfTestFailure);
     }
     Ok(())
 }

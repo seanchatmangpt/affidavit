@@ -1,9 +1,9 @@
-//! Gatekeeper WASM (ABI 2): PQC^2 foundry verify and strict P-256 presence verify.
+//! Gatekeeper WASM (ABI 2): PQC^2 foundry verify (retired P-256 presence stub returns `-0xE820`).
 //!
 //! Surface: `verify_foundry_pqc2` (LMS SP 800-208 + ML-DSA-87 over one SHA-512
-//! mu) and `verify_presence_es256` (strict low-s ECDSA P-256 over a host
-//! supplied 32-byte prehash). All inputs arrive as pointer/length pairs; the
-//! LMS path is stack-only. No signing, no JSON, no provenance assembly.
+//! mu) and `verify_presence_es256` (retired; unconditionally refuses non-null calls
+//! with `ALGORITHM_DOWNGRADE` `-0xE820`). All inputs arrive as pointer/length pairs;
+//! the LMS path is stack-only. No signing, no JSON, no provenance assembly.
 //!
 //! Return codes: `0` success; negative values are `-(refusal code)` from
 //! `affidavit_core::refuse::Refusal`, or the local `NULL_PTR` / presence codes.
@@ -17,12 +17,14 @@
 use affidavit_core::lms_sp800_208::verify_foundry_pqc2 as core_verify_foundry_pqc2;
 use affidavit_core::profile::ProfileRefusal;
 
+#[cfg(all(target_arch = "wasm32", not(test), target_feature = "atomics"))]
+compile_error!("affidavit-gatekeeper-wasm Bump allocator is single-threaded only; atomics target_feature is forbidden");
+
 #[cfg(all(target_arch = "wasm32", not(test)))]
 #[allow(unsafe_code)]
 mod rt {
-    //! Minimal bump allocator (single-threaded wasm): memory is reclaimed when
-    //! the outstanding allocation count returns to zero. Exhaustion fails closed
-    //! (null -> allocation error -> abort).
+    //! Minimal single-threaded bump allocator (reclaims when `live` returns to 0).
+    //! Fails closed (null -> abort) on exhaustion or overflow.
     use core::alloc::{GlobalAlloc, Layout};
     use core::cell::UnsafeCell;
     use core::sync::atomic::{AtomicUsize, Ordering};
@@ -31,7 +33,7 @@ mod rt {
 
     #[repr(align(16))]
     struct Arena(UnsafeCell<[u8; ARENA]>);
-    // SAFETY: wasm32 gatekeeper is single-threaded; offsets are atomic anyway.
+    // SAFETY: compile_error above rejects `target_feature = "atomics"`; single-threaded wasm32 only.
     unsafe impl Sync for Arena {}
 
     struct Bump {
@@ -157,7 +159,7 @@ unsafe fn raw<'a>(p: *const u8, len: usize) -> Option<&'a [u8]> {
     if len == 0 {
         return Some(&[]);
     }
-    if p.is_null() {
+    if p.is_null() || len > isize::MAX as usize {
         return None;
     }
     Some(core::slice::from_raw_parts(p, len))
@@ -201,7 +203,8 @@ pub unsafe extern "C" fn verify_foundry_pqc2(
 ///
 /// # Safety
 /// Pointer arguments are never dereferenced. Non-null arguments return
-/// `ALGORITHM_DOWNGRADE` (`-0xE820`); null or zero-length `public_key` returns `NULL_PTR`.
+/// `ALGORITHM_DOWNGRADE` (`-0xE820`); null `public_key`, `prehash`, `signature`,
+/// or zero-length `public_key` returns `NULL_PTR`.
 #[no_mangle]
 #[allow(unsafe_code)]
 pub unsafe extern "C" fn verify_presence_es256(

@@ -93,43 +93,71 @@ pub fn compute_ni_sha512(data: &[u8]) -> String {
     out
 }
 
-fn strip_toml_comment(line: &str) -> &str {
+fn strip_toml_comment(line: &str) -> Result<&str, RefusalCode> {
     let mut in_dq = false;
     let mut in_sq = false;
+    let mut esc = false;
     for (idx, ch) in line.char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if in_dq && ch == '\\' {
+            return Err(RefusalCode::E811ManifestDrift);
+        }
         match ch {
             '"' if !in_sq => in_dq = !in_dq,
             '\'' if !in_dq => in_sq = !in_sq,
-            '#' if !in_dq && !in_sq => return line.get(..idx).unwrap_or(""),
+            '#' if !in_dq && !in_sq => return Ok(line.get(..idx).unwrap_or("")),
             _ => {}
         }
     }
-    line
+    if in_dq || in_sq {
+        return Err(RefusalCode::E811ManifestDrift);
+    }
+    Ok(line)
+}
+
+fn is_bare_toml_key(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
 fn parse_toml_kv(manifest_text: &str) -> Result<BTreeMap<String, String>, RefusalCode> {
+    if manifest_text.contains("\"\"\"") || manifest_text.contains("'''") {
+        return Err(RefusalCode::E811ManifestDrift);
+    }
     let mut map = BTreeMap::new();
+    let mut seen_sections = std::collections::BTreeSet::new();
     let mut section = String::new();
     for raw_line in manifest_text.lines() {
-        let line = strip_toml_comment(raw_line).trim();
+        let line = strip_toml_comment(raw_line)?.trim();
         if line.is_empty() {
             continue;
         }
-        if line.starts_with('[') && line.ends_with(']') {
-            section = line
-                .get(1..line.len() - 1)
-                .unwrap_or("")
-                .trim()
-                .to_string();
+        if line.starts_with('[') {
+            if line.starts_with("[[") || !line.ends_with(']') {
+                return Err(RefusalCode::E811ManifestDrift);
+            }
+            let sec = line.get(1..line.len() - 1).unwrap_or("").trim();
+            if !is_bare_toml_key(sec) || !seen_sections.insert(sec.to_string()) {
+                return Err(RefusalCode::E811ManifestDrift);
+            }
+            section = sec.to_string();
             continue;
         }
         let Some((k, v)) = line.split_once('=') else {
             return Err(RefusalCode::E811ManifestDrift);
         };
+        let key_part = k.trim();
+        if !is_bare_toml_key(key_part) {
+            return Err(RefusalCode::E811ManifestDrift);
+        }
         let key = if section.is_empty() {
-            k.trim().to_string()
+            key_part.to_string()
         } else {
-            format!("{section}.{}", k.trim())
+            format!("{section}.{key_part}")
         };
         if map.contains_key(&key) {
             return Err(RefusalCode::E811ManifestDrift);
@@ -139,8 +167,8 @@ fn parse_toml_kv(manifest_text: &str) -> Result<BTreeMap<String, String>, Refusa
     Ok(map)
 }
 
-/// Strictly parse projected manifest TOML (ignoring comments, rejecting duplicates) and verify
-/// `source_graph_sha512`, `ga_eligible = false`, `release_face_mode`, and `foss_steward_exemption_claimed`.
+/// Strictly parse projected manifest TOML (rejecting quotes/dots/escapes/arrays-of-tables/
+/// multiline strings/repeated sections/duplicates) and verify seal + security/standing keys.
 pub fn verify_manifest_seal(
     source_graph_bytes: &[u8],
     manifest_text: &str,
@@ -154,6 +182,20 @@ pub fn verify_manifest_seal(
         .ok_or(RefusalCode::E811ManifestDrift)?;
     if got_ni != &format!("\"{expected_ni}\"") {
         return Err(RefusalCode::E811ManifestDrift);
+    }
+
+    // If `manifest_body_sha512` is present, verify it over bytes before `\n[projection_seal]\n`.
+    if let Some(body_raw) = kv.get("projection_seal.manifest_body_sha512") {
+        let body_ni = body_raw
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .ok_or(RefusalCode::E811ManifestDrift)?;
+        let (body_part, _) = manifest_text
+            .split_once("\n[projection_seal]\n")
+            .ok_or(RefusalCode::E811ManifestDrift)?;
+        if compute_ni_sha512(body_part.as_bytes()) != body_ni {
+            return Err(RefusalCode::E811ManifestDrift);
+        }
     }
 
     let foss = kv
@@ -185,6 +227,48 @@ pub fn verify_manifest_seal(
         .ok_or(RefusalCode::E811ManifestDrift)?;
     if allow_code != "false" {
         return Err(RefusalCode::EB0FPaperReleaseViolation);
+    }
+    if kv.get("projection_seal.blank_nodes").map(String::as_str) != Some("0") {
+        return Err(RefusalCode::E880BlankNode);
+    }
+    if kv.get("projection_seal.private_http_iris").map(String::as_str) != Some("0") {
+        return Err(RefusalCode::E881PrivateIriOrDcat);
+    }
+    if kv.get("verification_standing.earl_failed").map(String::as_str) != Some("0") {
+        return Err(RefusalCode::E811ManifestDrift);
+    }
+    if kv.get("affidavit_v26_12_18.key_custody_tier").map(String::as_str) != Some("\"PHASE0_WORKSTATION\"") {
+        return Err(RefusalCode::E548CustodyTierForbidden);
+    }
+    if kv.get("affidavit_v26_12_18.fips_207_finalized").map(String::as_str) != Some("false") {
+        return Err(RefusalCode::EB01HqcApprovedModeBlocked);
+    }
+    if kv.get("affidavit_v26_12_18.consumer_direct_crypto_deps_allowed").map(String::as_str) != Some("0") {
+        return Err(RefusalCode::EB09ConsumerDirectCryptoDep);
+    }
+    if kv.get("affidavit_v26_12_18.blackboard_alignment_bytes").map(String::as_str) != Some("64") {
+        return Err(RefusalCode::EB10BlackboardAlignment);
+    }
+    if let Some(wbytes) = kv.get("affidavit_v26_12_18.wasm_max_bytes") {
+        let n: usize = wbytes.parse().map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
+        if n == 0 || n > 524_288 {
+            return Err(RefusalCode::E507SizeOrTrapLimit);
+        }
+    } else {
+        return Err(RefusalCode::E811ManifestDrift);
+    }
+    if let Some(wtraps) = kv.get("affidavit_v26_12_18.wasm_max_traps") {
+        let n: usize = wtraps.parse().map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
+        if n == 0 || n > 64 {
+            return Err(RefusalCode::E507SizeOrTrapLimit);
+        }
+    } else {
+        return Err(RefusalCode::E811ManifestDrift);
+    }
+    if let Some(sg) = kv.get("projection_seal.source_graph") {
+        if sg.contains("..") && sg != "\"../ontology/affidavit_v26_12_18.ttl\"" {
+            return Err(RefusalCode::E811ManifestDrift);
+        }
     }
     Ok(())
 }
@@ -224,7 +308,11 @@ pub fn scan_dirs_for_legacy_artifacts(
         dirs_skipped: 0,
     };
     for dir in dirs {
-        if dir.as_os_str().is_empty() || !seen.insert(dir.clone()) {
+        if dir.as_os_str().is_empty() {
+            report.dirs_skipped = report.dirs_skipped.saturating_add(1);
+            continue;
+        }
+        if !seen.insert(dir.clone()) {
             continue;
         }
         let read = match std::fs::read_dir(dir) {
@@ -373,16 +461,25 @@ fn contains_word(haystack_lower: &str, word: &str) -> bool {
 
 /// Pre-publication redaction gate for **Paper 1** bundles (`0xEB0F`, `0xE605`).
 pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
-    let lower = text.to_ascii_lowercase();
+    // Strip zero-width smuggling chars before normalization.
+    let cleaned: String = text
+        .chars()
+        .filter(|&c| !matches!(c, '\u{200B}'..='\u{200F}' | '\u{FEFF}' | '\u{2060}'))
+        .collect();
+    let lower = cleaned.to_ascii_lowercase();
     let compact: String = lower.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let alnum_sq: String = lower
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
+        .collect();
 
-    // FOSS / CRA steward exemption block (handles TOML/JSON/YAML whitespace variants)
+    // FOSS / CRA steward exemption block (handles TOML/JSON/YAML/single-quote variants)
+    let foss_norm: String = compact.replace(['\'', '"'], "");
     for phrase in [
         "foss_steward_exemption_claimed = true",
         "foss_steward_exemption_claimed=true",
         "foss_steward_exemption_claimed: true",
-        "\"foss_steward_exemption_claimed\": true",
-        "\"foss_steward_exemption_claimed\":true",
+        "foss_steward_exemption_claimed:true",
         "open-source steward exemption claimed",
         "open source steward exemption claimed",
         "apache-2.0",
@@ -390,41 +487,51 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         "apache license, version 2.0",
         "mit license",
         "licensed under mit",
+        "gpl-3.0",
+        "gpl-2.0",
+        "bsd-3-clause",
+        "bsd-2-clause",
+        "mpl-2.0",
+        "spdx-license-identifier:",
         "cra art. 24 exemption",
         "cra art.24 exemption",
+        "cra art 24 exemption",
         "cra article 24 exemption",
     ] {
-        if compact.contains(phrase) {
+        if foss_norm.contains(phrase) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
     }
 
     // Encryption / implementation source code snippet block (15 CFR 742.15(b))
+    for line in lower.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            return Err(RefusalCode::EB0FPaperReleaseViolation);
+        }
+    }
     for marker in [
-        "```rust",
-        "```rs",
-        "~~~rust",
-        "```c",
-        "```cpp",
-        "```python",
-        "```py",
-        "```go",
-        "```elixir",
-        "```ex",
-        "```zig",
-        "```asm",
-        "```javascript",
-        "```js",
-        "```typescript",
-        "```ts",
         "pub fn ",
-        "fn encrypt(",
-        "fn encrypt (",
-        "fn decrypt(",
-        "fn decrypt (",
+        "pub(crate) fn ",
+        "fn encrypt",
+        "fn decrypt",
+        "fn sign(",
+        "fn sign (",
+        "fn encaps",
+        "fn decaps",
         "impl aead",
+        "unsafe{",
         "unsafe {",
+        "aes256gcm",
+        "aes_gcm",
+        "aes::",
+        "chacha20",
+        "sha2::",
+        "fips204",
+        "mldsa87_",
+        "mlkem1024_",
         "-----begin private key-----",
+        "-----begin encrypted private key-----",
         "-----begin openssh private key-----",
         "-----begin rsa private key-----",
         "-----begin ec private key-----",
@@ -435,30 +542,59 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
     }
 
     // Defense / ITAR / export-control / local-path leaks (22 CFR 120.34, DFARS/SBIR, 15 CFR)
-    for word in ["itar", "osiris", "stanag", "noforn", "dfars", "sbir", "eccn"] {
+    for word in [
+        "itar", "osiris", "stanag", "noforn", "dfars", "sbir", "eccn", "ear99", "5d002", "5e002",
+        "5a002", "usml", "cui", "fouo",
+    ] {
         if contains_word(&compact, word) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
     }
     if compact.contains("22 cfr 120")
+        || compact.contains("22 cfr 121")
         || compact.contains("15 cfr 742")
         || compact.contains("15 cfr 734")
+        || compact.contains("15 cfr 740")
+        || compact.contains("15 cfr 774")
+        || compact.contains("adatp-4774")
+        || compact.contains("stanag4774")
         || compact.contains("secret//noforn")
+        || compact.contains("ts/sci")
+        || compact.contains("aleph.fmam.dev")
         || compact.contains("/users/")
+        || compact.contains("/home/")
+        || compact.contains("c:\\users\\")
+        || alnum_sq.contains("itarv2")
     {
         return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
 
-    // Unsealed [TARGET] claimed as verified/measured fact (single-line or multiline) (0xE605)
-    let lines: Vec<String> = text.lines().map(|l| l.to_ascii_lowercase()).collect();
+    // Unsealed [TARGET] claimed as verified/measured/proven fact (lines idx-1..=idx+2) (0xE605)
+    let lines: Vec<String> = cleaned.lines().map(|l| l.to_ascii_lowercase()).collect();
     for (idx, ll) in lines.iter().enumerate() {
-        if !ll.contains("[target]") || ll.contains("not yet verified") || ll.contains("must not") {
+        if !ll.contains("[target]") {
             continue;
         }
-        let next = lines.get(idx + 1).map(String::as_str).unwrap_or("");
-        let window = format!("{ll} {next}");
-        if contains_word(&window, "verified") || contains_word(&window, "measured") {
-            return Err(RefusalCode::E605MockOrSkip);
+        // Only treat explicit self-contained prohibition clauses as non-claims.
+        let is_prohibition = ll.contains("do not claim")
+            || ll.contains("never claim")
+            || ll.contains("cannot be treated as verified")
+            || ll.contains("remain provisional")
+            || ll.contains("stays provisional");
+        if is_prohibition {
+            continue;
+        }
+        let start = idx.saturating_sub(1);
+        let end = (idx + 3).min(lines.len());
+        let window = lines[start..end].join(" ");
+        for claim in ["verified", "measured", "proven", "certified", "confirmed", "benchmarked"] {
+            if contains_word(&window, claim)
+                && !window.contains(&format!("not {claim}"))
+                && !window.contains(&format!("un{claim}"))
+                && !window.contains(&format!("not yet {claim}"))
+            {
+                return Err(RefusalCode::E605MockOrSkip);
+            }
         }
     }
 

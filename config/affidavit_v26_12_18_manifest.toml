@@ -1,16 +1,5 @@
-# Read-only projection (chmod 0444) generated via ggen 26.11.5 template.
-# Do not edit manually. Any byte drift triggers 0xE811.
-[projection_seal]
-source_graph = "../ontology/affidavit_v26_12_18.ttl"
-source_graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
-source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
-dcat_enabled = false
-blank_nodes = 0
-private_http_iris = 0
-crypto_mode = "SHA-512-CHAIN-PHASE0"
-drift_refusal = "0xE811"
-ifr_refusal = "0xE812"
-
+# Read-only projection (chmod 0444) rendered from ontology/affidavit_v26_12_18.ttl via ggen 26.11.5.
+# Do not edit manually. Any byte drift triggers 0xE811 (body, source_graph, or rules).
 [affidavit_v26_12_18]
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
@@ -33,5 +22,19 @@ ga_eligible = false
 earl_passed = 66
 earl_failed = 0
 earl_untested = 2
-cross_engine_ifr_parity = "UNVERIFIED"
+cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE"
 graphlaw_cli = "MISSING_LOCAL"
+
+[projection_seal]
+source_graph = "../ontology/affidavit_v26_12_18.ttl"
+source_graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
+source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
+graphlaw_rules = "../rules/affidavit_v26_12_18_ifr.n3"
+graphlaw_rules_sha512 = "ni:///sha-512;WCfgTBXCARVBdNzuA0CoWuppC0Rk72fhkj8697i7xdIz0NJLYmBkg9B6WORgS_CVM1i34QOX-m8XEWntrBDN1w"
+manifest_body_sha512 = "ni:///sha-512;U4GsdwAZl8gVVCCyTKM3mX7ohak2gHWq9hrC07kgiG7kres1__KDQf50tiyuBQ5lKQKaeCQ2g2eUzPb1Uo6aYg"
+dcat_enabled = false
+blank_nodes = 0
+private_http_iris = 0
+crypto_mode = "SHA-512-CHAIN-PHASE0"
+drift_refusal = "0xE811"
+ifr_refusal = "0xE812"

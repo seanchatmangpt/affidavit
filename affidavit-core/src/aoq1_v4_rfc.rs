@@ -361,6 +361,7 @@ pub fn validate_gleif_elf(code: &[u8; 4]) -> RfcResult<()> {
 }
 
 /// Validate canonical 86-character unpadded Base64url `ni:///sha-512;` URI (`0xE882`).
+/// Rejects non-canonical trailing padding bits (86th char must be `A`, `Q`, `g`, or `w`).
 pub fn validate_ni_sha512_uri(uri: &str) -> RfcResult<()> {
     let rest = uri
         .strip_prefix("ni:///sha-512;")
@@ -368,10 +369,13 @@ pub fn validate_ni_sha512_uri(uri: &str) -> RfcResult<()> {
     if rest.len() != 86 {
         return Err(HexRefusal::DigestOrOidCanon);
     }
-    if rest
+    if !rest
         .bytes()
         .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
     {
+        return Err(HexRefusal::DigestOrOidCanon);
+    }
+    if matches!(rest.as_bytes().last(), Some(b'A' | b'Q' | b'g' | b'w')) {
         Ok(())
     } else {
         Err(HexRefusal::DigestOrOidCanon)
@@ -402,21 +406,33 @@ pub fn validate_ground_nquads(quads: &[&str]) -> RfcResult<()> {
         {
             return Err(HexRefusal::PrivateHttpIri);
         }
-        // Check every <http://...> or <https://...> token in the quad.
-        for tok in line.split_whitespace() {
-            let trimmed = tok.trim_matches(|c| c == '<' || c == '>');
-            if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-                let allowed = trimmed.starts_with("http://www.w3.org/")
-                    || trimmed.starts_with("http://purl.org/net/p-plan#")
-                    || trimmed.starts_with("http://qudt.org/")
-                    || trimmed.starts_with("http://spdx.org/")
-                    || trimmed.starts_with("https://spdx.org/rdf/3.0.1/terms/")
-                    || trimmed.starts_with("https://ocel-standard.org/2.0/")
-                    || trimmed.starts_with("https://www.gleif.org/");
+        // Extract EVERY `<...>` IRI token (handles trailing punctuation and `^^<datatype>`).
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        while let Some(rel_start) = bytes.get(i..).and_then(|s| s.iter().position(|&b| b == b'<')) {
+            let start = i + rel_start + 1;
+            let Some(rel_end) = bytes.get(start..).and_then(|s| s.iter().position(|&b| b == b'>')) else {
+                return Err(HexRefusal::PrivateHttpIri);
+            };
+            let end = start + rel_end;
+            let iri = line.get(start..end).ok_or(HexRefusal::PrivateHttpIri)?;
+            let low = iri.to_ascii_lowercase();
+            if low.contains("w3.org/ns/dcat") {
+                return Err(HexRefusal::PrivateHttpIri);
+            }
+            if low.starts_with("http://") || low.starts_with("https://") {
+                let allowed = iri.starts_with("http://www.w3.org/")
+                    || iri.starts_with("http://purl.org/net/p-plan#")
+                    || iri.starts_with("http://qudt.org/")
+                    || iri.starts_with("http://spdx.org/")
+                    || iri.starts_with("https://spdx.org/rdf/3.0.1/terms/")
+                    || iri.starts_with("https://ocel-standard.org/2.0/")
+                    || iri.starts_with("https://www.gleif.org/");
                 if !allowed {
                     return Err(HexRefusal::PrivateHttpIri);
                 }
             }
+            i = end + 1;
         }
     }
     Ok(())
@@ -845,6 +861,9 @@ impl PccfV2Seam {
         if hdr.reserved != [0u8; 9] {
             return Err(HexRefusal::DigestOrOidCanon);
         }
+        if hdr.refusal_code != 0 || !(1..=4).contains(&hdr.receipt_kind) {
+            return Err(HexRefusal::CoreProofHold);
+        }
         let range_and_header = hdr.to_bytes();
         let ladder_witness = compute_ladder(
             genesis_pin_sha512,
@@ -915,6 +934,9 @@ impl PccfV2Seam {
         let hdr = self.header()?;
         if hdr.reserved != [0u8; 9] {
             return Err(HexRefusal::DigestOrOidCanon);
+        }
+        if hdr.refusal_code != 0 || !(1..=4).contains(&hdr.receipt_kind) {
+            return Err(HexRefusal::CoreProofHold);
         }
         if hdr.range_lower_i64 > hdr.range_upper_i64 {
             return Err(HexRefusal::FloatOrConservation);
@@ -1135,6 +1157,9 @@ fn check_footer_profile_rules(
     companion_sig_locator: &[u8; 32],
     require_hsm_prod: bool,
 ) -> RfcResult<()> {
+    if !matches!(verifier_mode, VERIFIER_MODE_PHASE0 | VERIFIER_MODE_HSM_PROD) {
+        return Err(HexRefusal::DigestOrOidCanon);
+    }
     if require_hsm_prod && verifier_mode != VERIFIER_MODE_HSM_PROD {
         return Err(HexRefusal::CoreProofHold);
     }

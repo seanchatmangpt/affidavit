@@ -22,6 +22,13 @@ if [[ -z "${OBJDUMP:-}" ]]; then
   exit 1
 fi
 
+JSON_OUT=""
+DISASM_TMP=""
+cleanup_disasm() {
+  rm -f "${JSON_OUT:-}" "${DISASM_TMP:-}"
+}
+trap cleanup_disasm EXIT
+
 if [[ -z "$BIN_PATH" ]]; then
   echo "Building affidavit-courts release audit binary for $TARGET (symbols kept)..."
   JSON_OUT="$(mktemp)"
@@ -44,7 +51,6 @@ for line in open(sys.argv[1]):
 print(exe or "")
 PY
 )"
-  rm -f "$JSON_OUT"
 fi
 
 if [[ -z "$BIN_PATH" || ! -f "$BIN_PATH" ]]; then
@@ -53,7 +59,6 @@ if [[ -z "$BIN_PATH" || ! -f "$BIN_PATH" ]]; then
 fi
 
 DISASM_TMP="$(mktemp)"
-trap 'rm -f "$DISASM_TMP"' EXIT
 
 "$OBJDUMP" -d --demangle "$BIN_PATH" > "$DISASM_TMP"
 
@@ -80,15 +85,16 @@ def find_symbols(substr):
 
 if "aarch64" in target:
     RE_COND_BR = re.compile(
-        r'\b(b\.(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbz|cbnz|tbz|tbnz)\b', re.I
+        r'\b(b(?:c)?\.(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbz|cbnz|tbz|tbnz|br|blr|braa|blraa|brab|blrab)\b', re.I
     )
+    RE_CALL = re.compile(r'\b(bl|b)\s+', re.I)
     RE_DIV = re.compile(r'\b(udiv|sdiv)\b', re.I)
     RE_TABLE = re.compile(
-        r'\b(adrp|adr)\b|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*\[[^\]]*,\s*[wx]\d+|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*0x[0-9a-f]+',
+        r'\b(adrp|adr|tbl|tbx|ld[1-4])\b|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*\[[^\]]*,\s*[wx]\d+|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*0x[0-9a-f]+|\bldur(?:b|h|sb|sh|sw)?\b',
         re.I,
     )
     RE_SPILL = re.compile(
-        r'\bstr(?:b|h)?\s+[^,\n]+,\s*\[sp\b|\bstp\s+[^,\n]+,\s*[^,\n]+,\s*\[sp\b|\bstur(?:b|h)?\s+[^,\n]+,\s*\[x29\b',
+        r'\bstr(?:b|h)?\s+[^,\n]+,\s*\[sp\b|\bstp\s+[^,\n]+,\s*[^,\n]+,\s*\[sp\b|\bstur(?:b|h)?\s+[^,\n]+,\s*\[x29\b|\bst1\b.*\[sp\b',
         re.I,
     )
     RE_ZERO = re.compile(
@@ -97,13 +103,14 @@ if "aarch64" in target:
     )
 elif "x86_64" in target:
     RE_COND_BR = re.compile(
-        r'\b(j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|c|nc|o|no|p|np|s|ns|na|nae|nb|nbe|ng|nge|nl|nle|pe|po|ecxz|rcxz)|loop(?:e|ne)?)\b',
+        r'\b(j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|c|nc|o|no|p|np|s|ns|na|nae|nb|nbe|ng|nge|nl|nle|pe|po|ecxz|rcxz|cxz)|loop(?:e|ne)?|jmpq?\s+\*|callq?\s+\*)\b',
         re.I,
     )
+    RE_CALL = re.compile(r'\b(?:callq?|jmpq?)\s+', re.I)
     RE_DIV = re.compile(r'\b(div|idiv)[bwlq]?\b', re.I)
-    RE_TABLE = re.compile(r'\([^)]*%rip\)|mov(?:z[bw]l?|[bwlq])?\s+.*\([^,)]+,', re.I)
-    RE_SPILL = re.compile(r'\bv?mov(?:[bwlq]|ap[sd]|up[sd]|dq[au])?\s+[^,\n]+,\s*(?:-?0x[0-9a-f]+)?\(%rsp\)', re.I)
-    RE_ZERO = re.compile(r'\b(mov[bwlq]?\s+\$0x0,\s*[^\n]*\(|xor\s+%e[a-z]+,\s*%e[a-z]+|rep\s+stos|(?:callq?|jmpq?)\s+.*(?:zeroize_bytes|memset|bzero))', re.I)
+    RE_TABLE = re.compile(r'\([^)]*%rip\)|\b(?:pshufb|vpermb|vpgather\w*|xlatb?)\b|mov(?:[sz][bw]l?|[bwlq])?\s+.*\([^,)]+,', re.I)
+    RE_SPILL = re.compile(r'\b(?:pushq?|v?mov(?:[bwlq]|ap[sd]|up[sd]|dq[au])?)\s+[^,\n]+,\s*(?:-?0x[0-9a-f]+)?\(%rsp\)', re.I)
+    RE_ZERO = re.compile(r'\b(mov[bwlq]?\s+\$0x0,\s*[^\n]*\(|rep\s+stos|(?:callq?|jmpq?)\s+.*(?:zeroize_bytes|memset|bzero))', re.I)
 else:
     print(f"ERROR: unsupported native target {target}. Use wasm-objdump for wasm32.", file=sys.stderr)
     sys.exit(2)
@@ -126,6 +133,10 @@ for label, substr in [("gf_mul", "shamir_escrow::gf_mul"), ("gf_inv", "shamir_es
                 errors.append(f"0xE605 DIV_IN_{label.upper()} [{name}]: {ln.strip()}")
             if RE_TABLE.search(ln):
                 errors.append(f"0xE605 TABLE_LOAD_IN_{label.upper()} [{name}]: {ln.strip()}")
+            if label == "gf_mul" and RE_CALL.search(ln):
+                errors.append(f"0xE605 CALL_IN_GF_MUL [{name}]: {ln.strip()}")
+            if label == "gf_inv" and RE_CALL.search(ln) and "gf_mul" not in ln:
+                errors.append(f"0xE605 UNEXPECTED_CALL_IN_GF_INV [{name}]: {ln.strip()}")
             if label == "gf_mul" and RE_SPILL.search(ln):
                 errors.append(f"0xEB0B STACK_SPILL_IN_GF_MUL [{name}]: {ln.strip()}")
             elif label == "gf_inv" and RE_SPILL.search(ln):

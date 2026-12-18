@@ -167,13 +167,14 @@ pub fn encode(
     key: &Gmac256Key,
     ivs: &IvCounter,
 ) -> Result<Vec<u8>> {
+    // Validate payload length BEFORE consuming a sequence IV slot.
+    let plen = u32::try_from(payload.len()).map_err(|_| Refusal::Aoq1Invalid)?;
     let iv = ivs
         .next_for(header.epoch, header.key_id)
         .map_err(|e| match e {
             Refusal::GmacSeqExhausted => Refusal::GmacSeqExhausted,
             _ => Refusal::Aoq1Invalid,
         })?;
-    let plen = u32::try_from(payload.len()).map_err(|_| Refusal::Aoq1Invalid)?;
     let mut hdr = [0u8; HDR_LEN];
     put(&mut hdr, 0x00, &AOQ1_MAGIC.to_le_bytes())?;
     put(&mut hdr, 0x04, &AOQ1_VERSION.to_le_bytes())?;

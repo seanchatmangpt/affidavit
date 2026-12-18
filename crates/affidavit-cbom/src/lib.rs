@@ -56,8 +56,8 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "2.16.840.1.101.3.4.2.3",
         primitive: "hash",
         mode: None,
-        parameter_set: "SHA-512",
-        nist_quantum_level: 2,
+        parameter_set: "512",
+        nist_quantum_level: 5,
         functions: &["digest"],
     },
     AlgorithmSpec {
@@ -66,8 +66,48 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "2.16.840.1.101.3.4.2.1",
         primitive: "hash",
         mode: None,
-        parameter_set: "SHA-256",
+        parameter_set: "256",
+        nist_quantum_level: 2,
+        functions: &["digest"],
+    },
+    AlgorithmSpec {
+        id: "sha3-256",
+        name: "SHA3-256",
+        oid: "2.16.840.1.101.3.4.2.8",
+        primitive: "hash",
+        mode: None,
+        parameter_set: "256",
+        nist_quantum_level: 2,
+        functions: &["digest"],
+    },
+    AlgorithmSpec {
+        id: "sha3-512",
+        name: "SHA3-512",
+        oid: "2.16.840.1.101.3.4.2.10",
+        primitive: "hash",
+        mode: None,
+        parameter_set: "512",
+        nist_quantum_level: 5,
+        functions: &["digest"],
+    },
+    AlgorithmSpec {
+        id: "shake-128",
+        name: "SHAKE128",
+        oid: "2.16.840.1.101.3.4.2.11",
+        primitive: "xof",
+        mode: None,
+        parameter_set: "128",
         nist_quantum_level: 1,
+        functions: &["digest"],
+    },
+    AlgorithmSpec {
+        id: "shake-256",
+        name: "SHAKE256",
+        oid: "2.16.840.1.101.3.4.2.12",
+        primitive: "xof",
+        mode: None,
+        parameter_set: "256",
+        nist_quantum_level: 3,
         functions: &["digest"],
     },
     AlgorithmSpec {
@@ -76,8 +116,8 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "1.2.840.113549.2.11",
         primitive: "mac",
         mode: None,
-        parameter_set: "HMAC-SHA-512",
-        nist_quantum_level: 2,
+        parameter_set: "512",
+        nist_quantum_level: 5,
         functions: &["tag"],
     },
     AlgorithmSpec {
@@ -86,9 +126,19 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "1.2.840.113549.1.9.16.3.30",
         primitive: "kdf",
         mode: None,
-        parameter_set: "HKDF-SHA-512",
-        nist_quantum_level: 2,
+        parameter_set: "512",
+        nist_quantum_level: 5,
         functions: &["keyderive"],
+    },
+    AlgorithmSpec {
+        id: "aes-256-gcm",
+        name: "AES-256-GCM",
+        oid: "2.16.840.1.101.3.4.1.46",
+        primitive: "ae",
+        mode: Some("gcm"),
+        parameter_set: "256",
+        nist_quantum_level: 5,
+        functions: &["encrypt", "decrypt", "tag"],
     },
     AlgorithmSpec {
         id: "aes-256-gmac",
@@ -97,7 +147,7 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         primitive: "mac",
         mode: Some("gcm"),
         parameter_set: "256",
-        nist_quantum_level: 1,
+        nist_quantum_level: 5,
         functions: &["tag"],
     },
     AlgorithmSpec {
@@ -106,7 +156,7 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "2.16.840.1.101.3.4.3.19",
         primitive: "signature",
         mode: None,
-        parameter_set: "ML-DSA-87",
+        parameter_set: "87",
         nist_quantum_level: 5,
         functions: &["keygen", "sign", "verify"],
     },
@@ -116,7 +166,7 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "2.16.840.1.101.3.4.4.3",
         primitive: "kem",
         mode: None,
-        parameter_set: "ML-KEM-1024",
+        parameter_set: "1024",
         nist_quantum_level: 5,
         functions: &["keygen", "encapsulate", "decapsulate"],
     },
@@ -126,8 +176,18 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
         oid: "1.2.840.113549.1.9.16.3.17",
         primitive: "signature",
         mode: None,
-        parameter_set: "LMS_SHA256_M24",
+        parameter_set: "M24",
         nist_quantum_level: 3,
+        functions: &["verify"],
+    },
+    AlgorithmSpec {
+        id: "lms-sha256-m32",
+        name: "LMS_SHA256_M32",
+        oid: "1.2.840.113549.1.9.16.3.17",
+        primitive: "signature",
+        mode: None,
+        parameter_set: "M32",
+        nist_quantum_level: 5,
         functions: &["verify"],
     },
 ];
@@ -221,13 +281,19 @@ fn check_no_banned_or_secret(field: &str) -> Result<(), RefusalCode> {
         "ml-kem-512",
         "ml-kem-768",
         "ed25519",
+        "aes-128",
+        "ecdsa",
+        "p-256",
+        "secp256r1",
+        "chacha20",
+        "x25519",
         "bulletproof",
     ] {
         if lower.contains(banned) {
             return Err(RefusalCode::E820BannedCrypto);
         }
     }
-    for token in ["rc4", "des", "3des"] {
+    for token in ["rc4", "des", "3des", "rsa"] {
         if contains_word_token(&lower, token) {
             return Err(RefusalCode::E820BannedCrypto);
         }
@@ -241,15 +307,36 @@ fn lookup_alg(id: &str) -> Option<&'static AlgorithmSpec> {
 
 fn derive_serial_uuid_v8(spec_version: &str, sorted: &[&CbomComponentSpec]) -> String {
     let mut buf = Vec::new();
-    buf.extend_from_slice(b"affidavit-cbom/serial/v2\0");
+    buf.extend_from_slice(b"affidavit-cbom/serial/v3\0");
     buf.extend_from_slice(spec_version.as_bytes());
     buf.push(0);
     for c in sorted {
         buf.extend_from_slice(&(c.bom_ref.len() as u32).to_be_bytes());
         buf.extend_from_slice(c.bom_ref.as_bytes());
+        buf.extend_from_slice(c.component_type.as_bytes());
+        buf.push(0);
         buf.extend_from_slice(c.asset.sha512_hex.as_bytes());
         buf.extend_from_slice(c.asset.profile_oid.as_bytes());
         buf.push(0);
+        buf.extend_from_slice(c.hash_scope.as_bytes());
+        buf.push(0);
+        buf.extend_from_slice(c.crypto_posture.as_bytes());
+        buf.push(0);
+        for d in &c.workspace_deps {
+            buf.extend_from_slice(d.as_bytes());
+            buf.push(0);
+        }
+        for &a in &c.algorithm_ids {
+            buf.extend_from_slice(a.as_bytes());
+            buf.push(0);
+        }
+        for &(pk, pv) in &c.extra_properties {
+            buf.extend_from_slice(pk.as_bytes());
+            buf.push(b'=');
+            buf.extend_from_slice(pv.as_bytes());
+            buf.push(0);
+        }
+        buf.push(0xFF);
     }
     let digest = sha512_digest(&buf);
     let b = digest.as_bytes();
@@ -275,7 +362,10 @@ fn derive_serial_uuid_v8(spec_version: &str, sorted: &[&CbomComponentSpec]) -> S
 fn validate_asset_common(a: &CbomAsset) -> Result<(), RefusalCode> {
     if a.name.trim().is_empty()
         || a.algorithm.trim().is_empty()
-        || !a.profile_oid.starts_with("urn:oid:1.3.6.1.4.1.0.20.")
+        || !matches!(
+            a.profile_oid.as_str(),
+            "urn:oid:1.3.6.1.4.1.0.20.1" | "urn:oid:1.3.6.1.4.1.0.20.2"
+        )
     {
         return Err(RefusalCode::EB06CbomGap);
     }
@@ -328,9 +418,29 @@ pub fn export_cbom_v2(
         {
             return Err(RefusalCode::EB06CbomGap);
         }
+        if !matches!(c.component_type, "application" | "library" | "file" | "framework") {
+            return Err(RefusalCode::EB06CbomGap);
+        }
         check_no_banned_or_secret(&c.bom_ref)?;
+        check_no_banned_or_secret(c.component_type)?;
+        check_no_banned_or_secret(c.hash_scope)?;
         check_no_banned_or_secret(c.crypto_posture)?;
+        let mut seen_props = BTreeSet::new();
+        for &(pk, pv) in &c.extra_properties {
+            if !seen_props.insert(pk) {
+                return Err(RefusalCode::EB06CbomGap);
+            }
+            check_no_banned_or_secret(pk)?;
+            check_no_banned_or_secret(pv)?;
+        }
+        if c.crypto_posture == "crypto" && c.algorithm_ids.is_empty() {
+            return Err(RefusalCode::EB06CbomGap);
+        }
+        let mut seen_algs = BTreeSet::new();
         for &alg_id in &c.algorithm_ids {
+            if !seen_algs.insert(alg_id) {
+                return Err(RefusalCode::EB06CbomGap);
+            }
             let alg = lookup_alg(alg_id).ok_or(RefusalCode::EB06CbomGap)?;
             used_algs.insert(alg.id, alg);
         }
@@ -343,10 +453,10 @@ pub fn export_cbom_v2(
         }
     }
 
-    // Validate all workspace dependency refs resolve to real components.
+    // Validate all workspace dependency refs resolve to real components and have no self-loops.
     for c in &sorted {
         for dep in &c.workspace_deps {
-            if !seen_refs.contains(dep.as_str()) {
+            if dep == &c.bom_ref || !seen_refs.contains(dep.as_str()) {
                 return Err(RefusalCode::EB06CbomGap);
             }
         }

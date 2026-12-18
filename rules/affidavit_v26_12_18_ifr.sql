@@ -1,13 +1,15 @@
 -- Hardened SQL-RDF IFR Rules for affidavit v26.12.18 (zero floats, sqlite3).
--- Uses OID selectors (`urn:oid:1.3.6.1.4.1.0.20.6.*`), rejects missing/non-numeric
--- rows, checks ga_eligible/release_face_mode/foss/dcat/paper_code, and enforces
--- Exact 7 DISTINCT regulatory sunset timestamps (scalar subquery fails closed even on 0 rows).
+-- Uses OID selectors (`urn:oid:1.3.6.1.4.1.0.20.6.*`), checks term_kind/datatype,
+-- enforces ALL 18 operands (0.20.6.1..18), rejects 0/missing/non-numeric WASM bounds,
+-- blocks localhost/aleph.fmam.dev/DCAT, and enforces exact 7 DISTINCT sunset timestamps.
 
 CREATE TABLE IF NOT EXISTS rdf_quads (
     s TEXT NOT NULL,
     p TEXT NOT NULL,
     o TEXT NOT NULL,
-    g TEXT NOT NULL
+    g TEXT NOT NULL,
+    term_kind TEXT NOT NULL DEFAULT 'uri',
+    datatype TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS ifr_violations (
@@ -18,10 +20,10 @@ CREATE TABLE IF NOT EXISTS ifr_violations (
 
 DELETE FROM ifr_violations;
 
--- Helper view mapping OID -> value
+-- Helper view mapping OID -> value + datatype
 DROP VIEW IF EXISTS oid_vals;
 CREATE TEMP VIEW oid_vals AS
-SELECT id.o AS oid, val.p AS pred, val.o AS val
+SELECT id.o AS oid, val.p AS pred, val.o AS val, val.term_kind AS term_kind, val.datatype AS datatype
 FROM rdf_quads id
 JOIN rdf_quads val ON val.s = id.s
 WHERE id.p = 'http://purl.org/dc/terms/identifier'
@@ -31,13 +33,16 @@ WHERE id.p = 'http://purl.org/dc/terms/identifier'
       'http://qudt.org/schema/qudt/numericValue'
   );
 
--- Missing or invalid numeric bounds (rejects non-numeric strings via GLOB)
+-- Missing or invalid numeric bounds (rejects 0, missing, non-numeric, and wrong datatype)
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE507', 'wasm_max_bytes', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.9'), 'MISSING')
 WHERE NOT EXISTS (
     SELECT 1 FROM oid_vals
     WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.9'
+      AND term_kind = 'literal'
+      AND datatype = 'http://www.w3.org/2001/XMLSchema#integer'
       AND val NOT GLOB '*[^0-9]*' AND val != ''
+      AND CAST(val AS INTEGER) >= 1
       AND CAST(val AS INTEGER) <= 524288
 );
 
@@ -46,7 +51,10 @@ SELECT '0xE507', 'wasm_max_traps', COALESCE((SELECT val FROM oid_vals WHERE oid 
 WHERE NOT EXISTS (
     SELECT 1 FROM oid_vals
     WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.10'
+      AND term_kind = 'literal'
+      AND datatype = 'http://www.w3.org/2001/XMLSchema#integer'
       AND val NOT GLOB '*[^0-9]*' AND val != ''
+      AND CAST(val AS INTEGER) >= 1
       AND CAST(val AS INTEGER) <= 64
 );
 
@@ -55,6 +63,8 @@ SELECT '0xEB10', 'blackboard_alignment_bytes', COALESCE((SELECT val FROM oid_val
 WHERE NOT EXISTS (
     SELECT 1 FROM oid_vals
     WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.18'
+      AND term_kind = 'literal'
+      AND datatype = 'http://www.w3.org/2001/XMLSchema#integer'
       AND val NOT GLOB '*[^0-9]*' AND val != ''
       AND CAST(val AS INTEGER) = 64
 );
@@ -64,24 +74,63 @@ SELECT '0xEB09', 'consumer_direct_crypto_deps_allowed', COALESCE((SELECT val FRO
 WHERE NOT EXISTS (
     SELECT 1 FROM oid_vals
     WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.13'
+      AND term_kind = 'literal'
+      AND datatype = 'http://www.w3.org/2001/XMLSchema#integer'
       AND val NOT GLOB '*[^0-9]*' AND val != ''
       AND CAST(val AS INTEGER) = 0
 );
 
--- Policy booleans & enums (must exist and have no conflicting duplicate values)
+-- Reject duplicate or conflicting values per OID
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xE812', 'duplicate_or_conflicting_oid_' || oid, CAST(COUNT(DISTINCT val) AS TEXT)
+SELECT '0xE812', 'duplicate_or_conflicting_oid_' || oid, CAST(COUNT(*) AS TEXT)
 FROM oid_vals
 GROUP BY oid
-HAVING COUNT(DISTINCT val) != 1;
+HAVING COUNT(*) != 1;
+
+-- All remaining operands 0.20.6.1..17 (exact lexical + datatype match)
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE824', 'active_profile_oid', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.1'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.1' AND val = 'urn:oid:1.3.6.1.4.1.0.20.2');
 
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xE548', 'ga_eligible_must_be_false', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7'), 'MISSING')
-WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7' AND val = 'false');
+SELECT '0xE548', 'key_custody_tier', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.2'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.2' AND val = 'PHASE0_WORKSTATION');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB01', 'fips_207_finalized', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.3'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.3' AND val = 'false' AND datatype = 'http://www.w3.org/2001/XMLSchema#boolean');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB01', 'backup_kem_active', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.4'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.4' AND val = 'FRODOKEM_1344_AES');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE820', 'crypto_mode', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.5'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.5' AND val = 'SHA-512-CHAIN-PHASE0');
 
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE881', 'dcat_enabled_must_be_false', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.6'), 'MISSING')
-WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.6' AND val = 'false');
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.6' AND val = 'false' AND datatype = 'http://www.w3.org/2001/XMLSchema#boolean');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE548', 'ga_eligible_must_be_false', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7' AND val = 'false' AND datatype = 'http://www.w3.org/2001/XMLSchema#boolean');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB06', 'cbom_schema_version', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.8'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.8' AND val IN ('1.6', '1.7'));
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB0A', 'edge_tls_min_openssl', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.11'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.11' AND val = '3.5.6');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB0A', 'edge_tls_reject_branch', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.12'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.12' AND val = '3.6');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB0F', 'paper_export_allow_code', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14' AND val = 'false' AND datatype = 'http://www.w3.org/2001/XMLSchema#boolean');
 
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xEB0F', 'release_face_mode', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.15'), 'MISSING')
@@ -89,14 +138,13 @@ WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6
 
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xEB0F', 'foss_steward_exemption_claimed', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.16'), 'MISSING')
-WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.16' AND val = 'false');
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.16' AND val = 'false' AND datatype = 'http://www.w3.org/2001/XMLSchema#boolean');
 
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xEB0F', 'paper_export_allow_code', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14'), 'MISSING')
-WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14' AND val = 'false');
+SELECT '0xEB08', 'legacy_ctrt_352b_mode', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.17'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.17' AND val IN ('READ_ONLY_LEGACY', 'REMOVED'));
 
--- Exact 7 DISTINCT regulatory sunset timestamps (matches SUNSET_TABLE), zero stray values.
--- Scalar subquery ensures deleting ALL 7 triples STILL triggers 0xE88B (0 != 7).
+-- Exact 7 DISTINCT regulatory sunset timestamps (scalar subquery fails closed even on 0 rows).
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE88B', 'sunset_distinct_count', CAST((
     SELECT COUNT(DISTINCT o) FROM rdf_quads
@@ -115,13 +163,13 @@ FROM rdf_quads
 WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
   AND o NOT IN ('2027-01-01','2027-03-15','2027-05-20','2027-12-11','2028-05-20','2030-12-31','2035-12-31');
 
--- Zero blank nodes allowed
+-- Zero blank nodes allowed (term_kind aware so literals starting with "_:" do not false-positive)
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE880', 'blank_nodes_forbidden', s
 FROM rdf_quads
-WHERE s LIKE '_:%' OR o LIKE '_:%';
+WHERE s LIKE '_:%' OR (term_kind = 'bnode' AND o LIKE '_:%');
 
--- Zero private HTTP/HTTPS IRIs or DCAT namespace across s/p/o/g
+-- Zero private HTTP/HTTPS IRIs (aleph.fmam.dev, localhost, 127.0.0.1) or DCAT namespace across s/p/o/g
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE881', 'private_iri_or_dcat', s || ' ' || p || ' ' || o
 FROM rdf_quads
@@ -129,6 +177,12 @@ WHERE LOWER(s) LIKE '%aleph.fmam.dev%'
    OR LOWER(p) LIKE '%aleph.fmam.dev%'
    OR LOWER(o) LIKE '%aleph.fmam.dev%'
    OR LOWER(g) LIKE '%aleph.fmam.dev%'
+   OR LOWER(s) LIKE '%http://localhost%'
+   OR LOWER(s) LIKE '%https://localhost%'
+   OR LOWER(o) LIKE '%http://localhost%'
+   OR LOWER(o) LIKE '%https://localhost%'
+   OR LOWER(s) LIKE '%127.0.0.1%'
+   OR LOWER(o) LIKE '%127.0.0.1%'
    OR LOWER(p) LIKE '%w3.org/ns/dcat%'
    OR LOWER(o) LIKE '%w3.org/ns/dcat%';
 

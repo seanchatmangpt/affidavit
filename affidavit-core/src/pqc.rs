@@ -77,6 +77,7 @@ pub fn mldsa87_sign_into(
     mode: SignMode,
     out: &mut [u8; MLDSA87_SIG_LEN],
 ) -> Result<()> {
+    out.zeroize();
     if ctx.len() > 255 {
         return Err(Refusal::BadLength);
     }
@@ -86,10 +87,14 @@ pub fn mldsa87_sign_into(
             let esk = expand(sk);
             let sig = esk
                 .sign_deterministic(msg, ctx)
-                .map_err(|_| Refusal::BadSignature)?;
+                .map_err(|_| {
+                    out.zeroize();
+                    Refusal::BadSignature
+                })?;
             let enc = sig.encode();
             let src = enc.as_slice();
             if src.len() != MLDSA87_SIG_LEN {
+                out.zeroize();
                 return Err(Refusal::BadLength);
             }
             out.copy_from_slice(src);

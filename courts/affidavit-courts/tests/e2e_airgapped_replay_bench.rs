@@ -39,41 +39,94 @@ static PEAK_LIVE_BYTES: AtomicUsize = AtomicUsize::new(0);
 
 unsafe impl GlobalAlloc for CountingAlloc {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let sz = layout.size();
-        ALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
-        ALLOC_BYTES.fetch_add(sz, Ordering::Relaxed);
-        let live = LIVE_BYTES.fetch_add(sz, Ordering::Relaxed).saturating_add(sz);
-        let mut peak = PEAK_LIVE_BYTES.load(Ordering::Relaxed);
-        while live > peak {
-            match PEAK_LIVE_BYTES.compare_exchange_weak(
-                peak,
-                live,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
-            ) {
-                Ok(_) => break,
-                Err(cur) => peak = cur,
+        let ptr = System.alloc(layout);
+        if !ptr.is_null() {
+            let sz = layout.size();
+            ALLOC_COUNT.fetch_add(1, Ordering::AcqRel);
+            ALLOC_BYTES.fetch_add(sz, Ordering::AcqRel);
+            let live = LIVE_BYTES.fetch_add(sz, Ordering::AcqRel).saturating_add(sz);
+            let mut peak = PEAK_LIVE_BYTES.load(Ordering::Acquire);
+            while live > peak {
+                match PEAK_LIVE_BYTES.compare_exchange_weak(
+                    peak,
+                    live,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(cur) => peak = cur,
+                }
             }
         }
-        System.alloc(layout)
+        ptr
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        let ptr = System.alloc_zeroed(layout);
+        if !ptr.is_null() {
+            let sz = layout.size();
+            ALLOC_COUNT.fetch_add(1, Ordering::AcqRel);
+            ALLOC_BYTES.fetch_add(sz, Ordering::AcqRel);
+            let live = LIVE_BYTES.fetch_add(sz, Ordering::AcqRel).saturating_add(sz);
+            let mut peak = PEAK_LIVE_BYTES.load(Ordering::Acquire);
+            while live > peak {
+                match PEAK_LIVE_BYTES.compare_exchange_weak(
+                    peak,
+                    live,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(cur) => peak = cur,
+                }
+            }
+        }
+        ptr
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        DEALLOC_COUNT.fetch_add(1, Ordering::Relaxed);
+        DEALLOC_COUNT.fetch_add(1, Ordering::AcqRel);
         let sz = layout.size();
-        let mut cur = LIVE_BYTES.load(Ordering::Relaxed);
+        let mut cur = LIVE_BYTES.load(Ordering::Acquire);
         loop {
             let next = cur.saturating_sub(sz);
             match LIVE_BYTES.compare_exchange_weak(
                 cur,
                 next,
-                Ordering::Relaxed,
-                Ordering::Relaxed,
+                Ordering::AcqRel,
+                Ordering::Acquire,
             ) {
                 Ok(_) => break,
                 Err(actual) => cur = actual,
             }
         }
         System.dealloc(ptr, layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        let new_ptr = System.realloc(ptr, layout, new_size);
+        if !new_ptr.is_null() {
+            ALLOC_COUNT.fetch_add(1, Ordering::AcqRel);
+            ALLOC_BYTES.fetch_add(new_size, Ordering::AcqRel);
+            let old_sz = layout.size();
+            if new_size >= old_sz {
+                let delta = new_size - old_sz;
+                let live = LIVE_BYTES.fetch_add(delta, Ordering::AcqRel).saturating_add(delta);
+                let mut peak = PEAK_LIVE_BYTES.load(Ordering::Acquire);
+                while live > peak {
+                    match PEAK_LIVE_BYTES.compare_exchange_weak(
+                        peak,
+                        live,
+                        Ordering::AcqRel,
+                        Ordering::Acquire,
+                    ) {
+                        Ok(_) => break,
+                        Err(cur) => peak = cur,
+                    }
+                }
+            } else {
+                let delta = old_sz - new_size;
+                LIVE_BYTES.fetch_sub(delta, Ordering::AcqRel);
+            }
+        }
+        new_ptr
     }
 }
 
@@ -245,7 +298,7 @@ fn verify_frame(
         return Err("chain mismatch");
     }
     let iv = Iv96::from_bytes(raw_iv).map_err(|_| "Iv96 decode")?;
-    if iv.salt() != EPOCH_SALT || iv.seq() != expected_epoch {
+    if iv.salt() != EPOCH_SALT || iv.seq() != expected_epoch || iv.slot() != hdr.slot() {
         return Err("iv binding mismatch");
     }
 
@@ -355,6 +408,8 @@ fn run_case(
         );
     }
 
+    assert_eq!(loop_alloc.allocs, 0, "unexpected heap alloc inside verify loop");
+    assert_eq!(loop_alloc.deallocs, 0, "unexpected heap dealloc inside verify loop");
     per_frame_ns.sort_unstable();
     let sum_ns: u128 = per_frame_ns.iter().sum();
     let mean_ns = sum_ns / (n as u128);
@@ -364,7 +419,7 @@ fn run_case(
          frame_min_ns={} frame_mean_ns={mean_ns} frame_p50_ns={} frame_p95_ns={} frame_p99_ns={} frame_p999_ns={} frame_max_ns={} \
          io_allocs={} io_alloc_bytes={} io_peak_delta_bytes={} \
          loop_allocs={} loop_deallocs={} loop_alloc_bytes={} loop_peak_delta_bytes={} \
-         tip_sha512_prefix={}",
+         rss_after_case_kib={} tip_sha512_prefix={}",
         disk_buf.len(),
         per_frame_ns[0],
         percentile_ns(&per_frame_ns, 0.50),
@@ -379,6 +434,7 @@ fn run_case(
         loop_alloc.deallocs,
         loop_alloc.bytes,
         loop_peak_delta,
+        rss_kib(),
         hex_prefix_16(&cur_chain),
     );
     drop(tf);
@@ -387,10 +443,10 @@ fn run_case(
 #[test]
 #[ignore = "release benchmark; run explicitly with --release --locked -- --ignored --nocapture --test-threads=1"]
 fn e2e_airgapped_replay_bench_365_and_1000() {
-    let exe_sha_prefix = std::env::current_exe()
+    let exe_sha512 = std::env::current_exe()
         .ok()
         .and_then(|p| fs::read(p).ok())
-        .map(|b| hex_prefix_16(sha512_digest(&b).as_bytes()))
+        .map(|b| affidavit_git::hex128(sha512_digest(&b).as_bytes()))
         .unwrap_or_else(|| "unavailable".to_string());
     let profile = if cfg!(debug_assertions) {
         "debug/dev"
@@ -403,8 +459,9 @@ fn e2e_airgapped_replay_bench_365_and_1000() {
 
     println!(
         "E2E_BENCH_ENV arch={} os={} uname=\"{}\" cpu=\"{}\" cores={} freq_lock=unlocked_os_managed \
-         cntfrq_el0_hz={} rustc=\"{}\" profile=\"{}\" pkg_version={} exe_sha512_prefix={} \
+         cntfrq_el0_hz={} rustc=\"{}\" profile=\"{}\" pkg_version={} exe_sha512={} \
          rss_before_kib={} peak_stack=unmeasured network=air_gapped_none \
+         scope=\"standalone_mldsa87+aoq1_header192_chain_only_no_payload_pccf_aod2_erl_slhdsa\" \
          disk_cache_note=\"sync_all+reopen_buffered_read_no_F_NOCACHE_O_DIRECT\"",
         std::env::consts::ARCH,
         std::env::consts::OS,
@@ -415,7 +472,7 @@ fn e2e_airgapped_replay_bench_365_and_1000() {
         cmd_out("rustc", &["--version"]),
         profile,
         env!("CARGO_PKG_VERSION"),
-        exe_sha_prefix,
+        exe_sha512,
         rss_kib(),
     );
 

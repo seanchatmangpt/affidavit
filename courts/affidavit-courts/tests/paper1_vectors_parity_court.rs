@@ -58,9 +58,20 @@ fn paper1_json_metadata_stays_phase0_non_ga() {
     assert!(VECTORS_JSON.contains("\"source_code_included\": false"));
 }
 
+fn vec_object(id: &str) -> &'static str {
+    let start = VECTORS_JSON
+        .find(&format!("\"{id}\""))
+        .unwrap_or_else(|| panic!("missing vector {id}"));
+    let tail = &VECTORS_JSON[start..];
+    let end = tail
+        .find("\n    }")
+        .unwrap_or_else(|| panic!("unterminated vector object {id}"));
+    &tail[..end]
+}
+
 #[test]
 fn paper1_tv_sha512_abc_matches_live_ring0_and_cli() {
-    let seg = &VECTORS_JSON[VECTORS_JSON.find("\"TV-SHA512-ABC\"").unwrap()..];
+    let seg = vec_object("TV-SHA512-ABC");
     let input = json_str_field(seg, "input_utf8");
     let exp_hex = json_str_field(seg, "expected_sha512_hex");
     let exp_ni = json_str_field(seg, "expected_ni_sha512");
@@ -75,7 +86,7 @@ fn paper1_tv_sha512_abc_matches_live_ring0_and_cli() {
 
 #[test]
 fn paper1_tv_iv96_big_endian_matches_live_wire() {
-    let seg = &VECTORS_JSON[VECTORS_JSON.find("\"TV-IV96-BIG-ENDIAN\"").unwrap()..];
+    let seg = vec_object("TV-IV96-BIG-ENDIAN");
     let salt_bytes = decode_hex(json_str_field(seg, "salt_hex"));
     let salt = u32::from_be_bytes([salt_bytes[0], salt_bytes[1], salt_bytes[2], salt_bytes[3]]);
     let seq = json_u64_field(seg, "seq");
@@ -85,15 +96,15 @@ fn paper1_tv_iv96_big_endian_matches_live_wire() {
     let iv = Iv96::new(salt, seq, slot).expect("valid IV96 vector");
     assert_eq!(hex_slice(&iv.to_bytes()), exp_hex, "TV-IV96-BIG-ENDIAN mismatch");
 
-    // Negative controls listed in TV-IV96-BIG-ENDIAN
-    assert!(Iv96::new(0, seq, slot).is_err());
-    assert!(Iv96::new(salt, seq, 32).is_err());
-    assert!(Iv96::new(salt, 1u64 << 59, slot).is_err());
+    // Negative controls listed in TV-IV96-BIG-ENDIAN (exact refusal codes!)
+    assert_eq!(Iv96::new(0, seq, slot), Err(RefusalCode::EB03RotationOrIvRekey));
+    assert_eq!(Iv96::new(salt, seq, 32), Err(RefusalCode::EB03RotationOrIvRekey));
+    assert_eq!(Iv96::new(salt, 1u64 << 59, slot), Err(RefusalCode::EB03RotationOrIvRekey));
 }
 
 #[test]
 fn paper1_tv_aoq1_header_192_matches_live_wire_and_sha512() {
-    let seg = &VECTORS_JSON[VECTORS_JSON.find("\"TV-AOQ1-HEADER-192\"").unwrap()..];
+    let seg = vec_object("TV-AOQ1-HEADER-192");
     let raw = decode_hex(json_str_field(seg, "hex"));
     let exp_sha512 = json_str_field(seg, "expected_sha512_hex");
     assert_eq!(raw.len(), 192);
@@ -107,26 +118,26 @@ fn paper1_tv_aoq1_header_192_matches_live_wire_and_sha512() {
     let hdr = Aoq1Header192::decode(&arr).expect("TV-AOQ1-HEADER-192 must decode cleanly");
     assert_eq!(hdr.encode(), arr, "round-trip encode mismatch");
 
-    // Negative controls listed in TV-AOQ1-HEADER-192
+    // Negative controls listed in TV-AOQ1-HEADER-192 (exact refusal codes!)
     let mut bad_magic = arr;
     bad_magic[0] ^= 0xFF;
-    assert!(Aoq1Header192::decode(&bad_magic).is_err());
+    assert_eq!(Aoq1Header192::decode(&bad_magic), Err(RefusalCode::E501BadEnvelope));
 
     let mut bad_reserved = arr;
     bad_reserved[88] = 1;
-    assert!(Aoq1Header192::decode(&bad_reserved).is_err());
+    assert_eq!(Aoq1Header192::decode(&bad_reserved), Err(RefusalCode::E501BadEnvelope));
 
     let mut zero_len = arr;
     zero_len[12..16].copy_from_slice(&0u32.to_be_bytes());
-    assert!(Aoq1Header192::decode(&zero_len).is_err());
+    assert_eq!(Aoq1Header192::decode(&zero_len), Err(RefusalCode::E501BadEnvelope));
 
     let mut over_len = arr;
     over_len[12..16].copy_from_slice(&65_537u32.to_be_bytes());
-    assert!(Aoq1Header192::decode(&over_len).is_err());
+    assert_eq!(Aoq1Header192::decode(&over_len), Err(RefusalCode::E501BadEnvelope));
 
     let mut zero_epoch = arr;
     zero_epoch[16..24].copy_from_slice(&0u64.to_be_bytes());
-    assert!(Aoq1Header192::decode(&zero_epoch).is_err());
+    assert_eq!(Aoq1Header192::decode(&zero_epoch), Err(RefusalCode::E501BadEnvelope));
 }
 
 #[test]
@@ -176,19 +187,27 @@ fn paper1_tv_mldsa87_negative_and_refusals_full() {
     sig[0] ^= 0x01;
     assert!(mldsa87_verify(&pk, b"msg-a", b"ctx-a", &sig).is_err());
 
-    // Verify TV-REFUSALS-FULL maps match RefusalCode
-    assert!(VECTORS_JSON.contains("\"TV-REFUSALS-FULL\""));
+    // Verify ALL 16 TV-REFUSALS-FULL entries match RefusalCode
+    let ref_seg = vec_object("TV-REFUSALS-FULL");
     for (label, code) in [
         ("hqc_approved_before_fips207", RefusalCode::EB01HqcApprovedModeBlocked),
         ("hybrid_ikm_reversed", RefusalCode::EB02HybridCombinerOrder),
         ("cold_mount_iv_reuse", RefusalCode::EB03RotationOrIvRekey),
         ("revoked_key_sign", RefusalCode::EB04RevokedKey),
+        ("archive_resign_gap", RefusalCode::EB05ArchiveResignGap),
+        ("cbom_gap", RefusalCode::EB06CbomGap),
+        ("selftest_failure", RefusalCode::EB07SelfTestFailure),
+        ("ctrt_xor_defect", RefusalCode::EB08CtrtXorDefect),
+        ("consumer_crypto_dep", RefusalCode::EB09ConsumerDirectCryptoDep),
+        ("edge_transport_violation", RefusalCode::EB0AEdgeTransportViolation),
         ("zeroize_failure", RefusalCode::EB0BZeroizeFailure),
+        ("hsm_fault", RefusalCode::EB0CHsmFault),
         ("legacy_duplicate_active", RefusalCode::EB0DLegacyDuplicateActive),
+        ("fenced_code_in_ring0", RefusalCode::EB0EFencedCodeBoundary),
         ("paper_redaction_violation", RefusalCode::EB0FPaperReleaseViolation),
         ("blackboard_unaligned_slab", RefusalCode::EB10BlackboardAlignment),
     ] {
         let needle = format!("\"{label}\": \"0x{:04X}\"", code.code());
-        assert!(VECTORS_JSON.contains(&needle), "missing refusal parity entry: {needle}");
+        assert!(ref_seg.contains(&needle), "missing refusal parity entry: {needle}");
     }
 }

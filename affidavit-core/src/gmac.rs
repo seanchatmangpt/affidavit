@@ -353,7 +353,13 @@ mod tests {
         assert!(gmac_verify(&k, &iv, &aad, &want).is_ok());
         let mut bad = want;
         bad[0] ^= 0x01;
-        assert!(gmac_verify(&k, &iv, &aad, &bad).is_err());
+        assert_eq!(gmac_verify(&k, &iv, &aad, &bad), Err(Refusal::CtrtGmacFail));
+        let mut bad_iv = iv;
+        bad_iv[0] ^= 0x01;
+        assert_eq!(gmac_verify(&k, &bad_iv, &aad, &want), Err(Refusal::CtrtGmacFail));
+        let mut bad_aad = aad;
+        bad_aad[0] ^= 0x01;
+        assert_eq!(gmac_verify(&k, &iv, &bad_aad, &want), Err(Refusal::CtrtGmacFail));
     }
 
     #[test]
@@ -387,6 +393,17 @@ mod tests {
         bad_aad[0] ^= 0x01;
         assert!(cipher
             .decrypt_in_place_detached(nonce, &bad_aad, &mut buf.clone(), &tag)
+            .is_err());
+        let mut bad_ct = want_ct;
+        bad_ct[0] ^= 0x01;
+        assert!(cipher
+            .decrypt_in_place_detached(nonce, &aad, &mut bad_ct, &tag)
+            .is_err());
+        let mut bad_tag = want_tag;
+        bad_tag[0] ^= 0x01;
+        let bad_tag_ref = aes_gcm::Tag::from_slice(&bad_tag);
+        assert!(cipher
+            .decrypt_in_place_detached(nonce, &aad, &mut want_ct.clone(), bad_tag_ref)
             .is_err());
     }
 

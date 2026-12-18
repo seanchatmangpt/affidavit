@@ -287,6 +287,12 @@ fn cross_origin_absent_or_false(cdj: &[u8]) -> bool {
         if !rest.starts_with(b"false") {
             return false;
         }
+        match rest.get(5) {
+            Some(b',' | b'}') => {}
+            Some(b) if is_ws(b) => {}
+            None => {}
+            _ => return false,
+        }
         let Some(next) = after.checked_add(1) else {
             return false;
         };
@@ -307,7 +313,8 @@ fn auth_data_ok(e: &Hc2Envelope, pol: &Hc2Policy<'_>) -> bool {
     let flags_ok = (flags & FLAG_UP != 0)
         & (flags & FLAG_UV != 0)
         & (flags & FLAG_AT == 0)
-        & (flags & FLAG_ED == 0);
+        & (flags & FLAG_ED == 0)
+        & (flags & 0x22 == 0); // reject RFU1/RFU2 reserved bits
     let rp_ok = eq(rp, pol.rp_id_hash) & eq(&e.rp_id_hash, pol.rp_id_hash);
     let count_ok = (count == e.sign_count) & (count > pol.last_sign_count);
     len_ok & flags_ok & rp_ok & count_ok

@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish = false
-description = "Single C-ABI & wasm32-wasip1 facade with Arrow C Data Interface descriptor and WASM size/trap/secret-leak gates."
+description = "C-ABI & wasm32-wasip1 alignment/boundary constant stub (no linked crypto; Arrow slab alignment + ASCII secret marker check)."
 license = "LicenseRef-ChatmanGPT-Commercial"
 
 [lints]

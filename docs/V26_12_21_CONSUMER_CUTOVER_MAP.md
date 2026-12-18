@@ -55,7 +55,7 @@ On **Apple M3 Max** (`Mac15,9`, Darwin `27.2.0`, `hw.optional.arm.FEAT_DIT: 1`, 
 **Rule:** ARMv8.4+ / Apple Silicon callers of Ring 0 constant-time primitives MUST wrap secret-processing entrypoints in a runtime-guarded `PSTATE.DIT = 1` + trailing `isb` hardware fence at the FFI/outer boundary (keeping `affidavit-ring0` and `affidavit-lifecycle` `#![forbid(unsafe_code)]`).
 
 ### F. Joe Armstrong Skeptic Honesty Notes (Tracked for `v26.12.21`)
-- **`ggen 26.11.5`:** `bin/seal_affidavit.sh` pins `--version` only; template substitution uses `python3` placeholder replacement.
+- **`ggen 26.11.5`:** `bin/seal_affidavit.sh` runs real `ggen 26.11.5 sync run --skip-ea-admission` querying all 18 `odrl:Constraint` operands (`0.20.6.1..18`) from `ontology/affidavit_v26_12_18.ttl` and verifies all 3 seal keys (`source_graph_sha512`, `graphlaw_rules_sha512`, `manifest_body_sha512`) via `ggen check seal`.
 - **Datalog (`.dl`):** `graphlaw` CLI is `MISSING_LOCAL` (`GAP-APPL-12`); no Datalog engine executes `rules/affidavit_v26_12_18_ifr.dl`. Parity label is honestly `PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE`.
 - **Policy-only crates:** `affidavit-hsm-pkcs11` (36 LOC) and `affidavit-transport-gate` (111 LOC) are declarative policy predicates (zero PKCS#11/KMIP/TLS 1.3/X.509 I/O). `affidavit-cbom` hashes `Cargo.toml` manifests; `src/sbom.rs:1158-1207` already contains a fuller CycloneDX 1.6 CBOM builder to consolidate into.
 - **Residual `shamir_escrow.rs` hardening:** `canonical_share_sign_bytes` returns `[u8; 158]` by value (wrap in `Zeroizing`); `RecoveredDek::as_slice()` bypasses `expose_for_epoch()`; `ShamirShare` derives `Clone`. Also retire legacy `affidavit-lifecycle/src/lib.rs` `split_escrow_gf256`/`recover_escrow_gf256` duplicate.

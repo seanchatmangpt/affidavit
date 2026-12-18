@@ -49,7 +49,9 @@ fn stack_commitment(
     buf[58..90].copy_from_slice(salt);
     let n = secret.len().min(64);
     buf[90..90 + n].copy_from_slice(&secret[..n]);
-    *sha512_digest(&buf[..90 + n]).as_bytes()
+    let digest = *sha512_digest(&buf[..90 + n]).as_bytes();
+    let _w = affidavit_ring0::ct_zeroize_bytes(&mut buf);
+    digest
 }
 
 struct StackOnlyHooks;
@@ -129,6 +131,7 @@ fn rw_esc_14_zero_heap_allocations() {
             let mut scratch = [0u8; 64];
             lagrange_interpolate_core(&out[..3], 3, 32, &mut scratch);
             assert_eq!(&scratch[..32], &secret);
+            let _ws = affidavit_ring0::ct_zeroize_bytes(&mut scratch);
 
             let sig = [0xAAu8; 64];
             let rec = reconstruct_secret(
@@ -148,25 +151,24 @@ fn rw_esc_14_zero_heap_allocations() {
         assert_eq!(DEALLOC_COUNT.load(Ordering::SeqCst), 0, "unexpected heap dealloc (stack hooks)");
     }
 
-    // Phase 2: real ML-DSA-87 sign_into + verify hooks
+    // Phase 2: real ML-DSA-87 keygen + sign_into + verify + Drop ALL inside counter window
     {
         let seed: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(37).wrapping_add(13));
-        let (sk, pk) = mldsa87_keygen(&seed);
-        let hooks = RealMlDsaStackHooks { dealer_pk: pk };
-        let mut out = [
-            ShamirShare::default(),
-            ShamirShare::default(),
-            ShamirShare::default(),
-            ShamirShare::default(),
-            ShamirShare::default(),
-        ];
-        let mut sig0 = [0u8; MLDSA87_SIG_LEN];
-        let mut sig1 = [0u8; MLDSA87_SIG_LEN];
-        let mut sig2 = [0u8; MLDSA87_SIG_LEN];
-
         ALLOC_COUNT.store(0, Ordering::SeqCst);
         DEALLOC_COUNT.store(0, Ordering::SeqCst);
         {
+            let (sk, pk) = mldsa87_keygen(&seed);
+            let hooks = RealMlDsaStackHooks { dealer_pk: pk };
+            let mut out = [
+                ShamirShare::default(),
+                ShamirShare::default(),
+                ShamirShare::default(),
+                ShamirShare::default(),
+                ShamirShare::default(),
+            ];
+            let mut sig0 = [0u8; MLDSA87_SIG_LEN];
+            let mut sig1 = [0u8; MLDSA87_SIG_LEN];
+            let mut sig2 = [0u8; MLDSA87_SIG_LEN];
             let hdr = split_secret(
                 &hooks,
                 key_id,
@@ -218,8 +220,9 @@ fn rw_esc_14_zero_heap_allocations() {
             )
             .unwrap();
             assert_eq!(rec.expose_for_epoch(1).unwrap(), &secret);
+            drop(out);
+            drop(sk);
         }
-        drop(out);
         assert_eq!(
             ALLOC_COUNT.load(Ordering::SeqCst),
             0,

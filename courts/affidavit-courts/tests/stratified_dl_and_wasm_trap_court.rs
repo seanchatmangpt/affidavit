@@ -178,7 +178,7 @@ fn gatekeeper_wasm_binary_header_and_section_audit() {
         let id = bytes[pos];
         pos += 1;
         let size = read_uleb128(&bytes, &mut pos);
-        let end = pos + size;
+        let end = pos.checked_add(size).expect("section size overflow");
         assert!(end <= bytes.len(), "section truncated");
         if id == 10 {
             code_section_bytes = size;

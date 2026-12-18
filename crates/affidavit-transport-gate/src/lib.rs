@@ -25,22 +25,16 @@ pub fn check_openssl_version(major: u32, minor: u32, patch: u32) -> Result<(), R
     Err(RefusalCode::EB0AEdgeTransportViolation)
 }
 
-/// Parse and validate an `openssl version` output string (rejects `LibreSSL`, pre-releases, `3.6`).
-pub fn check_openssl_version_str(text: &str) -> Result<(u32, u32, u32), RefusalCode> {
-    let trimmed = text.trim();
-    if !trimmed.starts_with("OpenSSL ") {
-        return Err(RefusalCode::EB0AEdgeTransportViolation);
-    }
-    let ver_tok = trimmed
-        .split_whitespace()
-        .nth(1)
-        .ok_or(RefusalCode::EB0AEdgeTransportViolation)?;
+fn parse_strict_ver_triple(ver_tok: &str) -> Result<(u32, u32, u32), RefusalCode> {
     if ver_tok.contains('-') {
         return Err(RefusalCode::EB0AEdgeTransportViolation);
     }
     let mut parts = ver_tok.split('.');
     let parse_digits_u32 = |s: &str| -> Result<u32, RefusalCode> {
-        if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) {
+        if s.is_empty()
+            || !s.bytes().all(|b| b.is_ascii_digit())
+            || (s.len() > 1 && s.starts_with('0'))
+        {
             return Err(RefusalCode::EB0AEdgeTransportViolation);
         }
         s.parse::<u32>().map_err(|_| RefusalCode::EB0AEdgeTransportViolation)
@@ -53,6 +47,39 @@ pub fn check_openssl_version_str(text: &str) -> Result<(u32, u32, u32), RefusalC
     }
     check_openssl_version(maj, min, pat)?;
     Ok((maj, min, pat))
+}
+
+/// Parse and validate an `openssl version` output string (rejects newlines, `LibreSSL`,
+/// leading zeros, pre-releases, `3.6`, and mismatched `(Library: ...)` versions).
+pub fn check_openssl_version_str(text: &str) -> Result<(u32, u32, u32), RefusalCode> {
+    let trimmed = text.trim();
+    if trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(RefusalCode::EB0AEdgeTransportViolation);
+    }
+    if !trimmed.starts_with("OpenSSL ") {
+        return Err(RefusalCode::EB0AEdgeTransportViolation);
+    }
+    let ver_tok = trimmed
+        .split_whitespace()
+        .nth(1)
+        .ok_or(RefusalCode::EB0AEdgeTransportViolation)?;
+    let cli_ver = parse_strict_ver_triple(ver_tok)?;
+    if let Some(lib_idx) = trimmed.find("(Library:") {
+        let rest = trimmed
+            .get(lib_idx + "(Library:".len()..)
+            .ok_or(RefusalCode::EB0AEdgeTransportViolation)?
+            .trim_start();
+        if !rest.starts_with("OpenSSL ") {
+            return Err(RefusalCode::EB0AEdgeTransportViolation);
+        }
+        let lib_tok = rest
+            .split_whitespace()
+            .nth(1)
+            .ok_or(RefusalCode::EB0AEdgeTransportViolation)?
+            .trim_end_matches(')');
+        parse_strict_ver_triple(lib_tok)?;
+    }
+    Ok(cli_ver)
 }
 
 fn parse_iso_date(s: &str) -> Result<(u32, u32, u32), RefusalCode> {

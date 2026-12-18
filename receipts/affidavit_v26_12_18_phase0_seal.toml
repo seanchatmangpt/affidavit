@@ -2,19 +2,27 @@
 [seal]
 version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
-sealed_at_pst = "2026-12-18T12:24:50-08:00"
+sealed_at_pst = "2026-12-18T12:40:19-08:00"
 blackout_fence_pst = "2026-12-19T00:00:00-08:00"
-base_head = "1c7fdbf76593cb8eac8754036e05eeea356d5808"
-head_merkle_sha512 = "cfad712988bab6b607fdeaf7730956d0e491aa776223a67d640e43f9e2767de9b18581d6271e6ccb7cbe89112f090631a7771f10fe9ff70382d5239b0e09116c"
+parent_committed_head = "85de2bc130e43f09d3948be940aad7bee4b1ed46"
+base_head = "85de2bc130e43f09d3948be940aad7bee4b1ed46"
+sealed_inputs_differ_from_head = true
+head_merkle_sha512 = "26910d26ccc3d17d86ec014a4f4a49fb8746d6cb88088bf84e001abbaa6b39b32420e99a45430601bf2029777ee0a31d80a3373daa41d84a57ddf0393638c873"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
+public_schema_sha512 = "ni:///sha-512;p2-rs7KOTehGFvD1DjyrmbOpxuLeeSVMGs9RsmSxXnC29RuuJ2G-ZtK-dtQGIC3lGKqhrnIQFu56_UZY98K0bw"
+rules_n3_sha512 = "ni:///sha-512;WCfgTBXCARVBdNzuA0CoWuppC0Rk72fhkj8697i7xdIz0NJLYmBkg9B6WORgS_CVM1i34QOX-m8XEWntrBDN1w"
+rules_sql_sha512 = "ni:///sha-512;DR5zaf8VczV6d-oCKd9Eg6fLwv9b1uSvFDkzFGfZwqXBbBkkq-Ma_qXGOC5NEG5q2dA34M5kpT6sXre7WPAdCw"
+rules_dl_sha512 = "ni:///sha-512;3kjuVYEAplM_Bq3l8GghawObZF7ZOWP4NUemyWB53905Ayxb1pgVgZZDQ6WqOQpEGOXDsQnirP0qXFjew7Id2w"
 manifest_path = "config/affidavit_v26_12_18_manifest.toml"
+manifest_sha512 = "ni:///sha-512;M8hyEOBblkceXH5FfVevIQ-LVz8T7kvBt9V4EruPN-noE-NFrxV4XDoNaF3m4Np7DCjmysg0y_SzAG6C6VOwiw"
+manifest_body_sha512 = "ni:///sha-512;U4GsdwAZl8gVVCCyTKM3mX7ohak2gHWq9hrC07kgiG7kres1__KDQf50tiyuBQ5lKQKaeCQ2g2eUzPb1Uo6aYg"
 manifest_mode = "0444"
 receipt_mode = "0444"
-manifest_renderer = "ggen 26.11.5 sync run --skip-ea-admission"
+manifest_renderer = "ggen 26.11.5 sync run --skip-ea-admission (18 ontology operands queried)"
 ggen_version = "ggen 26.11.5"
-ggen_check_seal = "OK"
+ggen_check_seal = "SEAL_CHECK_OK (source_graph_sha512, graphlaw_rules_sha512, manifest_body_sha512)"
 openssl_version = "OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
@@ -26,3 +34,4 @@ push_gate = "SAC_MANUAL_PUSH_ACK=1"
 earl_passed = 66
 earl_failed = 0
 earl_untested = 2
+courts_ignored_count = 2

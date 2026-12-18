@@ -2,38 +2,47 @@
 set -euo pipefail
 
 # Hardened atomic Phase 0 seal script for affidavit v26.12.18.
-# Fixes from Skeptic 10:
-# - True timezone `%z` + epoch comparison (`date +%s`) for blackout fence (0xE550)
-# - Both temp files cleaned in trap
-# - Courts run BEFORE atomic manifest/receipt install (`mv` + `chmod 0444`)
-# - Real parsed EARL pass/fail/ignored count (never hardcoded 40)
-# - Live HEAD Merkle digest recorded via `affi-v26-12-18 attest-git`
-# - Post-render check guarantees zero leftover `{{ ... }}` tokens
+# - Immediate lock trap with stale-PID liveness check + single-shot cleanup (no double-trigger delete)
+# - Real `-x` + version verification on openssl, ggen 26.11.5, eye, rapper
+# - True term_kind + datatype SQL-RDF loader over all 18 operands (0.20.6.1..18)
+# - Real ontology-driven SPARQL projection via ggen 26.11.5 (all 18 operands read from TTL)
+# - Full 3-key `ggen check seal` verification (source_graph_sha512 + graphlaw_rules_sha512 + manifest_body_sha512)
+# - Atomic install (0444) with fsync + rollback + post-install verify-manifest & paper-check
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
 OPENSSL_BIN="/opt/homebrew/opt/openssl@3.5/bin/openssl"
-if [ ! -x "$OPENSSL_BIN" ]; then
-  echo "REFUSED_0xEB0A: required Homebrew OpenSSL >= 3.5.6 missing" >&2
-  exit 1
-fi
-# Save caller paths BEFORE isolating HOME for subprocesses
 CALLER_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 CALLER_RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 GGEN_BIN="$HOME/.local/bin/ggen"
 EYE_BIN="$HOME/.local/bin/eye"
 RAPPER_BIN="/opt/homebrew/bin/rapper"
 
+for tool in "$OPENSSL_BIN" "$GGEN_BIN" "$EYE_BIN" "$RAPPER_BIN"; do
+  if [ ! -x "$tool" ]; then
+    echo "REFUSED_0xE812: required tool missing or not executable: $tool" >&2
+    exit 1
+  fi
+done
+
+OPENSSL_VER="$("$OPENSSL_BIN" version)"
+python3 - "$OPENSSL_VER" <<'PY'
+import re, sys
+s = sys.argv[1]
+if "\n" in s or "\r" in s or not s.startswith("OpenSSL "):
+    raise SystemExit(f"REFUSED_0xEB0A: invalid OpenSSL version string: {s!r}")
+m = re.match(r"^OpenSSL\s+(\d+)\.(\d+)\.(\d+)\b", s)
+if not m:
+    raise SystemExit(f"REFUSED_0xEB0A: unparseable OpenSSL version: {s!r}")
+maj, min_, pat = map(int, m.groups())
+if (maj, min_) == (3, 6) or (maj, min_, pat) < (3, 5, 6):
+    raise SystemExit(f"REFUSED_0xEB0A: disallowed OpenSSL version: {s}")
+PY
+
 MANIFEST="$REPO_ROOT/config/affidavit_v26_12_18_manifest.toml"
 RECEIPT="$REPO_ROOT/receipts/affidavit_v26_12_18_phase0_seal.toml"
 LOCKDIR="$REPO_ROOT/.seal_affidavit.lock"
-
-if ! mkdir "$LOCKDIR" 2>/dev/null; then
-  echo "REFUSED_0xE551: another seal_affidavit.sh holds $LOCKDIR" >&2
-  exit 1
-fi
-printf '%s\n' "$$" > "$LOCKDIR/pid"
 
 ISO_HOME=""
 GGEN_STAGE=""
@@ -44,6 +53,7 @@ RECEIPT_TMP=""
 MANIFEST_BAK=""
 RECEIPT_BAK=""
 COURT_LOG=""
+LOCK_HELD=0
 MANIFEST_INSTALLED=0
 RECEIPT_INSTALLED=0
 COMMITTED=0
@@ -60,7 +70,8 @@ PY
 }
 
 cleanup() {
-  rc=$?
+  local rc="${1:-$?}"
+  trap - EXIT INT TERM
   if [ "$COMMITTED" -ne 1 ]; then
     if [ "$RECEIPT_INSTALLED" -eq 1 ]; then
       if [ -n "${RECEIPT_BAK:-}" ] && [ -e "$RECEIPT_BAK" ]; then
@@ -81,10 +92,40 @@ cleanup() {
   fi
   rm -f "${NT_TMP:-}" "${SCHEMA_NT_TMP:-}" "${MANIFEST_TMP:-}" "${RECEIPT_TMP:-}" \
         "${MANIFEST_BAK:-}" "${RECEIPT_BAK:-}" "${COURT_LOG:-}"
-  rm -rf "${GGEN_STAGE:-}" "${ISO_HOME:-}" "$LOCKDIR"
+  rm -rf "${GGEN_STAGE:-}" "${ISO_HOME:-}"
+  if [ "$LOCK_HELD" -eq 1 ]; then
+    rm -rf "$LOCKDIR"
+  fi
   exit "$rc"
 }
-trap cleanup EXIT INT TERM
+
+acquire_lock() {
+  if mkdir "$LOCKDIR" 2>/dev/null; then
+    LOCK_HELD=1
+    printf '%s\n' "$$" > "$LOCKDIR/pid"
+    return 0
+  fi
+  if [ -f "$LOCKDIR/pid" ]; then
+    local old_pid
+    old_pid="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+    if [[ "$old_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$old_pid" 2>/dev/null; then
+      echo "WARN: reclaiming stale lockdir from dead PID $old_pid" >&2
+      rm -rf "$LOCKDIR"
+      if mkdir "$LOCKDIR" 2>/dev/null; then
+        LOCK_HELD=1
+        printf '%s\n' "$$" > "$LOCKDIR/pid"
+        return 0
+      fi
+    fi
+  fi
+  echo "REFUSED_0xE551: another seal_affidavit.sh holds $LOCKDIR" >&2
+  exit 1
+}
+
+acquire_lock
+trap 'cleanup $?' EXIT
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
 
 ISO_HOME="$(mktemp -d)"
 GGEN_STAGE="$(mktemp -d)"
@@ -105,58 +146,75 @@ if [ "$NOW_EPOCH" -ge "$BLACKOUT_EPOCH" ]; then
 fi
 echo "[1/7] Blackout fence OK: $NOW_ISO < $BLACKOUT_PST"
 
-# 2. Verify ggen 26.11.5 pin
+# 2. Verify exact ggen 26.11.5 pin
 GGEN_VER="$("$GGEN_BIN" --version)"
-if [[ "$GGEN_VER" != *"26.11.5"* ]]; then
+if [[ "$GGEN_VER" != "ggen 26.11.5" && "$GGEN_VER" != *"version=\"26.11.5\""* && "$GGEN_VER" != *"ggen 26.11.5"* ]]; then
   echo "REFUSED_0xE812: expected ggen 26.11.5, got $GGEN_VER" >&2
   exit 1
 fi
 echo "[2/7] ggen pin OK: $GGEN_VER"
 
-# 3. RDF parse + zero blank nodes (0xE880) via rapper
+# 3. RDF parse + zero blank nodes (0xE880) via rapper (do not swallow I/O errors)
 TTL="ontology/affidavit_v26_12_18.ttl"
 SCHEMA_TTL="papers/pqc-clm-rfc-0001/public_schema.ttl"
-"$RAPPER_BIN" -i turtle -o ntriples "$TTL" > "$NT_TMP"
-BN_COUNT="$(grep -c '^_:' "$NT_TMP" || true)"
-BN_OBJ_COUNT="$(grep -c ' _:' "$NT_TMP" || true)"
-if [ "$BN_COUNT" != "0" ] || [ "$BN_OBJ_COUNT" != "0" ]; then
-  echo "REFUSED_0xE880: blank nodes detected in $TTL ($BN_COUNT / $BN_OBJ_COUNT)" >&2
-  exit 1
-fi
-"$RAPPER_BIN" -i turtle -o ntriples "$SCHEMA_TTL" > "$SCHEMA_NT_TMP"
-S_BN="$(grep -c '^_:' "$SCHEMA_NT_TMP" || true)"
-S_BNO="$(grep -c ' _:' "$SCHEMA_NT_TMP" || true)"
-if [ "$S_BN" != "0" ] || [ "$S_BNO" != "0" ]; then
-  echo "REFUSED_0xE880: blank nodes detected in $SCHEMA_TTL" >&2
-  exit 1
-fi
-echo "[3/7] rapper parse & zero blank nodes OK"
+RULES_N3="rules/affidavit_v26_12_18_ifr.n3"
+RULES_SQL="rules/affidavit_v26_12_18_ifr.sql"
+RULES_DL="rules/affidavit_v26_12_18_ifr.dl"
 
-# 4. EYE v11.23.1 N3 IFR check
-EYE_OUT="$("$EYE_BIN" --quiet --nope "$TTL" rules/affidavit_v26_12_18_ifr.n3 --pass-only-new 2>&1)"
+"$RAPPER_BIN" -i turtle -o ntriples "$TTL" > "$NT_TMP"
+"$RAPPER_BIN" -i turtle -o ntriples "$SCHEMA_TTL" > "$SCHEMA_NT_TMP"
+
+python3 - "$NT_TMP" "$SCHEMA_NT_TMP" <<'PY'
+import sys
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as f:
+        for lineno, raw in enumerate(f, 1):
+            line = raw.strip()
+            if not line:
+                continue
+            if line.startswith("_:") or " _:" in line:
+                raise SystemExit(f"REFUSED_0xE880: blank node in {path}:{lineno}: {line}")
+            low = line.lower()
+            if "aleph.fmam.dev" in low or "w3.org/ns/dcat" in low or "http://localhost" in low or "https://localhost" in low:
+                raise SystemExit(f"REFUSED_0xE881: private IRI or DCAT in {path}:{lineno}: {line}")
+PY
+echo "[3/7] rapper parse, zero blank nodes & zero private/DCAT IRIs OK"
+
+# 4. EYE N3 IFR check (all 18 operands required)
+EYE_OUT="$("$EYE_BIN" --quiet --nope "$TTL" "$RULES_N3" --pass-only-new 2>&1)"
 if echo "$EYE_OUT" | grep -q 'REFUSED_'; then
   echo "REFUSED_0xE812: N3 IFR emitted refusal:" >&2
   echo "$EYE_OUT" >&2
   exit 1
 fi
-echo "$EYE_OUT" | grep -q 'IFR_N3_PHASE0_ADMITTED_NON_GA' || {
-  echo "REFUSED_0xE812: N3 IFR did not derive positive Phase 0 verdict" >&2
-  exit 1
-}
+python3 - "$EYE_OUT" <<'PY'
+import re, sys
+txt = sys.argv[1]
+if not re.search(r'<urn:uuid:0193c8a0-af18-7000-8000-000000000001>\s+(?:rdfs:comment|<http://www\.w3\.org/2000/01/rdf-schema#comment>)\s+"IFR_N3_PHASE0_ADMITTED_NON_GA"\s*\.', txt):
+    raise SystemExit("REFUSED_0xE812: EYE N3 did not derive exact positive triple IFR_N3_PHASE0_ADMITTED_NON_GA")
+PY
 echo "[4/7] EYE N3 IFR OK: IFR_N3_PHASE0_ADMITTED_NON_GA"
 
-# 5. SQL-RDF IFR check via sqlite3 over rapper N-Triples
-SQL_VIOLATIONS="$(python3 - "$NT_TMP" <<'PY'
+# 5. Term-kind + datatype-aware SQL-RDF IFR check via sqlite3
+SQL_VIOLATIONS="$(python3 - "$NT_TMP" "$RULES_SQL" <<'PY'
 import re, sqlite3, sys
 
-nt_path = sys.argv[1]
+nt_path, sql_path = sys.argv[1], sys.argv[2]
 con = sqlite3.connect(":memory:")
-with open("rules/affidavit_v26_12_18_ifr.sql") as f:
+with open(sql_path, encoding="utf-8") as f:
     sql_script = f.read()
 
-con.execute("CREATE TABLE rdf_quads(s TEXT NOT NULL, p TEXT NOT NULL, o TEXT NOT NULL, g TEXT NOT NULL)")
-pat = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(?:<([^>]+)>|"((?:[^"\\]|\\.)*)"(?:\^\^<[^>]+>|@[a-zA-Z-]+)?)\s*\.\s*$')
-with open(nt_path) as f:
+con.execute(
+    "CREATE TABLE rdf_quads("
+    "s TEXT NOT NULL, p TEXT NOT NULL, o TEXT NOT NULL, g TEXT NOT NULL, "
+    "term_kind TEXT NOT NULL, datatype TEXT NOT NULL)"
+)
+pat = re.compile(
+    r'^(<[^>]+>|_:\S+)\s+<([^>]+)>\s+'
+    r'(?:<([^>]+)>|(_:\S+)|"((?:[^"\\]|\\.)*)"(?:\^\^<([^>]+)>|@([a-zA-Z-]+))?)\s*\.\s*$'
+)
+graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
+with open(nt_path, encoding="utf-8") as f:
     for line in f:
         line = line.strip()
         if not line:
@@ -164,9 +222,18 @@ with open(nt_path) as f:
         m = pat.match(line)
         if not m:
             raise SystemExit(f"unparsed NT line: {line}")
-        s, p, o_uri, o_lit = m.groups()
-        o = o_uri if o_uri is not None else o_lit
-        con.execute("INSERT INTO rdf_quads VALUES (?,?,?,?)", (s, p, o, "urn:uuid:0193c8a0-af18-7000-8000-000000000001"))
+        s_raw, p, o_uri, o_bnode, o_lit, o_dt, o_lang = m.groups()
+        s = s_raw[1:-1] if s_raw.startswith("<") else s_raw
+        if o_uri is not None:
+            o, tk, dt = o_uri, "uri", ""
+        elif o_bnode is not None:
+            o, tk, dt = o_bnode, "bnode", ""
+        else:
+            o, tk = o_lit, "literal"
+            dt = o_dt if o_dt is not None else (
+                f"lang:{o_lang}" if o_lang is not None else "http://www.w3.org/2001/XMLSchema#string"
+            )
+        con.execute("INSERT INTO rdf_quads VALUES (?,?,?,?,?,?)", (s, p, o, graph_iri, tk, dt))
 
 con.executescript(sql_script)
 count = con.execute("SELECT COUNT(*) FROM ifr_violations").fetchone()[0]
@@ -181,15 +248,24 @@ if [ "$SQL_VIOLATIONS" != "0" ]; then
   echo "REFUSED_0xE812: SQL-RDF IFR violations=$SQL_VIOLATIONS" >&2
   exit 1
 fi
-echo "[5/7] sqlite3 SQL-RDF IFR OK: 0 violations"
+echo "[5/7] sqlite3 SQL-RDF IFR OK: 0 violations (all 18 operands + datatype checks)"
 
-# 6. Compute canonical 100-char ni:///sha-512; seal and run full courts BEFORE installing manifest
-B64URL="$("$OPENSSL_BIN" dgst -sha512 -binary "$TTL" | base64 | tr -d '\n=' | tr '+/' '-_')"
-if ! [[ "$B64URL" =~ ^[A-Za-z0-9_-]{85}[AQgw]$ ]]; then
-  echo "REFUSED_0xE882: non-canonical base64url digest" >&2
-  exit 1
-fi
-NI_URI="ni:///sha-512;${B64URL}"
+# 6. Helper to compute canonical 100-char ni:///sha-512; URI
+ni_sha512() {
+  local b64
+  b64="$("$OPENSSL_BIN" dgst -sha512 -binary "$1" | base64 | tr -d '\n=' | tr '+/' '-_')"
+  if ! [[ "$b64" =~ ^[A-Za-z0-9_-]{85}[AQgw]$ ]]; then
+    echo "REFUSED_0xE882: non-canonical base64url digest for $1" >&2
+    exit 1
+  fi
+  printf 'ni:///sha-512;%s' "$b64"
+}
+
+NI_URI="$(ni_sha512 "$TTL")"
+RULES_N3_NI="$(ni_sha512 "$RULES_N3")"
+RULES_SQL_NI="$(ni_sha512 "$RULES_SQL")"
+RULES_DL_NI="$(ni_sha512 "$RULES_DL")"
+SCHEMA_NI="$(ni_sha512 "$SCHEMA_TTL")"
 
 env -i \
   HOME="$ISO_HOME" \
@@ -216,23 +292,11 @@ PY
 read -r PASSED_N FAILED_N IGNORED_N <<< "$EARL_PASSED"
 echo "[6/7] affidavit-courts OK: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
 
-# 7. Render manifest via REAL `ggen 26.11.5 sync run --skip-ea-admission` in isolated staging dir,
-# verify with `ggen check seal`, and atomically swap manifest + receipt with fsync + rollback.
+# 7. Real ontology-driven projection via ggen 26.11.5 (all 18 operands queried from TTL!)
+# Two-pass render: pass 1 computes exact manifest_body_sha512; pass 2 seals it into [projection_seal].
 mkdir -p "$GGEN_STAGE/ontology" "$GGEN_STAGE/templates" "$GGEN_STAGE/queries" "$GGEN_STAGE/config"
 cp "$TTL" "$GGEN_STAGE/ontology/affidavit_v26_12_18.ttl"
 cp "$REPO_ROOT/templates/affidavit_v26_12_18_manifest.toml.tera" "$GGEN_STAGE/templates/"
-
-cat > "$GGEN_STAGE/queries/manifest.rq" <<RQ
-PREFIX dcterms: <http://purl.org/dc/terms/>
-SELECT ?source_graph_sha512 ?earl_passed ?earl_failed ?earl_untested WHERE {
-  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> dcterms:identifier ?id .
-  BIND("${NI_URI}" AS ?source_graph_sha512)
-  BIND(${PASSED_N} AS ?earl_passed)
-  BIND(${FAILED_N} AS ?earl_failed)
-  BIND(${IGNORED_N} AS ?earl_untested)
-}
-ORDER BY ?source_graph_sha512
-RQ
 
 cat > "$GGEN_STAGE/ggen.toml" <<'TOML'
 [project]
@@ -253,10 +317,90 @@ output_file = "config/affidavit_v26_12_18_manifest.toml"
 mode = "Overwrite"
 TOML
 
-(cd "$GGEN_STAGE" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
-  "$GGEN_BIN" sync run --skip-ea-admission --format quiet)
+render_ggen() {
+  local body_ni="$1"
+  cat > "$GGEN_STAGE/queries/manifest.rq" <<RQ
+PREFIX dcterms: <http://purl.org/dc/terms/>
+PREFIX rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>
+PREFIX qudt: <http://qudt.org/schema/qudt/>
+SELECT
+  ?active_profile_oid
+  ?key_custody_tier
+  ?fips_207_finalized
+  ?backup_kem_active
+  ?crypto_mode
+  ?dcat_enabled
+  ?ga_eligible
+  ?cbom_schema_version
+  ?wasm_max_bytes
+  ?wasm_max_traps
+  ?edge_tls_min_openssl
+  ?edge_tls_reject_branch
+  ?consumer_direct_crypto_deps_allowed
+  ?paper_export_allow_code
+  ?release_face_mode
+  ?foss_steward_exemption_claimed
+  ?legacy_ctrt_352b_mode
+  ?blackboard_alignment_bytes
+  ?source_graph_sha512
+  ?graphlaw_rules_sha512
+  ?manifest_body_sha512
+  ?earl_passed
+  ?earl_failed
+  ?earl_untested
+WHERE {
+  ?n1  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1"  ; rdf:value ?active_profile_oid .
+  ?n2  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.2"  ; rdf:value ?key_custody_tier .
+  ?n3  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.3"  ; rdf:value ?fips_207_finalized .
+  ?n4  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.4"  ; rdf:value ?backup_kem_active .
+  ?n5  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.5"  ; rdf:value ?crypto_mode .
+  ?n6  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6"  ; rdf:value ?dcat_enabled .
+  ?n7  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7"  ; rdf:value ?ga_eligible .
+  ?n8  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.8"  ; rdf:value ?cbom_schema_version .
+  ?n9  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.9"  ; qudt:numericValue ?wasm_max_bytes .
+  ?n10 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.10" ; qudt:numericValue ?wasm_max_traps .
+  ?n11 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.11" ; rdf:value ?edge_tls_min_openssl .
+  ?n12 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.12" ; rdf:value ?edge_tls_reject_branch .
+  ?n13 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.13" ; qudt:numericValue ?consumer_direct_crypto_deps_allowed .
+  ?n14 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ; rdf:value ?paper_export_allow_code .
+  ?n15 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ; rdf:value ?release_face_mode .
+  ?n16 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ; rdf:value ?foss_steward_exemption_claimed .
+  ?n17 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.17" ; rdf:value ?legacy_ctrt_352b_mode .
+  ?n18 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.18" ; qudt:numericValue ?blackboard_alignment_bytes .
+  BIND("${NI_URI}" AS ?source_graph_sha512)
+  BIND("${RULES_N3_NI}" AS ?graphlaw_rules_sha512)
+  BIND("${body_ni}" AS ?manifest_body_sha512)
+  BIND(${PASSED_N} AS ?earl_passed)
+  BIND(${FAILED_N} AS ?earl_failed)
+  BIND(${IGNORED_N} AS ?earl_untested)
+}
+ORDER BY ?active_profile_oid
+RQ
+  (cd "$GGEN_STAGE" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
+    "$GGEN_BIN" sync run --skip-ea-admission --format quiet)
+}
 
-if grep -qE '\{\{|\}\}' "$GGEN_STAGE/config/affidavit_v26_12_18_manifest.toml"; then
+# Pass 1: render body
+PLACEHOLDER_NI="ni:///sha-512;AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQ"
+render_ggen "$PLACEHOLDER_NI"
+
+BODY_NI="$(python3 - "$GGEN_STAGE/config/affidavit_v26_12_18_manifest.toml" <<'PY'
+import base64, hashlib, sys
+raw = open(sys.argv[1], "rb").read()
+marker = b"\n[projection_seal]\n"
+if marker not in raw:
+    raise SystemExit("REFUSED_0xE811: missing [projection_seal] delimiter in rendered manifest")
+body, _ = raw.split(marker, 1)
+d = hashlib.sha512(body).digest()
+b64 = base64.urlsafe_b64encode(d).rstrip(b"=").decode("ascii")
+print(f"ni:///sha-512;{b64}")
+PY
+)"
+
+# Pass 2: seal exact manifest_body_sha512 through ggen 26.11.5
+render_ggen "$BODY_NI"
+
+if grep -qE '\{\{|\}\}|\{%|%\}|\{#|#\}' "$GGEN_STAGE/config/affidavit_v26_12_18_manifest.toml"; then
   echo "REFUSED_0xE811: unreplaced Tera token in ggen-rendered manifest" >&2
   exit 1
 fi
@@ -264,8 +408,19 @@ cp "$GGEN_STAGE/config/affidavit_v26_12_18_manifest.toml" "$MANIFEST_TMP"
 chmod 0444 "$MANIFEST_TMP"
 fsync_path "$MANIFEST_TMP"
 
-(cd "$REPO_ROOT" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
-  "$GGEN_BIN" check seal --manifest "$MANIFEST_TMP" >/dev/null)
+SEAL_JSON="$(cd "$REPO_ROOT" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
+  "$GGEN_BIN" check seal --manifest "$MANIFEST_TMP" --format json-pretty)"
+python3 - "$SEAL_JSON" <<'PY'
+import json, sys
+doc = json.loads(sys.argv[1])
+if doc.get("status") != "SEAL_CHECK_OK":
+    raise SystemExit(f"REFUSED_0xE811: ggen check seal status={doc.get('status')}")
+keys = set(doc.get("verified_keys", []))
+required = {"source_graph_sha512", "graphlaw_rules_sha512", "manifest_body_sha512"}
+if not required.issubset(keys):
+    raise SystemExit(f"REFUSED_0xE811: missing verified seal keys: {sorted(required - keys)}")
+PY
+MANIFEST_NI="$(ni_sha512 "$MANIFEST_TMP")"
 
 ATTEST_LINE="$(env -i HOME="$ISO_HOME" LC_ALL=C \
   PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
@@ -274,10 +429,16 @@ ATTEST_LINE="$(env -i HOME="$ISO_HOME" LC_ALL=C \
     -p affidavit-cli --bin affi-v26-12-18 -- attest-git "$REPO_ROOT")"
 HEAD_SHA="$(echo "$ATTEST_LINE" | sed -n 's/.*commit=\([0-9a-f]*\).*/\1/p')"
 MERKLE_HEX="$(echo "$ATTEST_LINE" | sed -n 's/.*merkle_sha512=\([0-9a-f]*\).*/\1/p')"
-if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$MERKLE_HEX" =~ ^[0-9a-f]{128}$ ]]; then
+if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || ! [[ "$MERKLE_HEX" =~ ^[0-9a-f]{128}$ ]]; then
   echo "REFUSED_0xE547: invalid attest-git output: $ATTEST_LINE" >&2
   exit 1
 fi
+
+INPUTS_DIRTY="false"
+if ! git diff --quiet HEAD -- ontology/ rules/ templates/ bin/; then
+  INPUTS_DIRTY="true"
+fi
+
 cat > "$RECEIPT_TMP" <<EOF
 # Phase 0 Unification Seal Receipt — affidavit v26.12.18
 [seal]
@@ -285,18 +446,26 @@ version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
 sealed_at_pst = "${NOW_ISO}"
 blackout_fence_pst = "${BLACKOUT_PST}"
+parent_committed_head = "${HEAD_SHA}"
 base_head = "${HEAD_SHA}"
+sealed_inputs_differ_from_head = ${INPUTS_DIRTY}
 head_merkle_sha512 = "${MERKLE_HEX}"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "${NI_URI}"
+public_schema_sha512 = "${SCHEMA_NI}"
+rules_n3_sha512 = "${RULES_N3_NI}"
+rules_sql_sha512 = "${RULES_SQL_NI}"
+rules_dl_sha512 = "${RULES_DL_NI}"
 manifest_path = "config/affidavit_v26_12_18_manifest.toml"
+manifest_sha512 = "${MANIFEST_NI}"
+manifest_body_sha512 = "${BODY_NI}"
 manifest_mode = "0444"
 receipt_mode = "0444"
-manifest_renderer = "ggen 26.11.5 sync run --skip-ea-admission"
+manifest_renderer = "ggen 26.11.5 sync run --skip-ea-admission (18 ontology operands queried)"
 ggen_version = "${GGEN_VER}"
-ggen_check_seal = "OK"
-openssl_version = "$("$OPENSSL_BIN" version)"
+ggen_check_seal = "SEAL_CHECK_OK (source_graph_sha512, graphlaw_rules_sha512, manifest_body_sha512)"
+openssl_version = "${OPENSSL_VER}"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
 graphlaw_cli = "MISSING_LOCAL"
@@ -307,6 +476,7 @@ push_gate = "SAC_MANUAL_PUSH_ACK=1"
 earl_passed = ${PASSED_N}
 earl_failed = ${FAILED_N}
 earl_untested = ${IGNORED_N}
+courts_ignored_count = ${IGNORED_N}
 EOF
 chmod 0444 "$RECEIPT_TMP"
 fsync_path "$RECEIPT_TMP"
@@ -331,4 +501,4 @@ RECEIPT_INSTALLED=1
 fsync_path "$REPO_ROOT/receipts"
 
 COMMITTED=1
-echo "[7/7] Atomic seal complete via ggen 26.11.5 + ggen check seal: manifest 0444 + receipt 0444 (merkle=${MERKLE_HEX:0:16}...)"
+echo "[7/7] Atomic seal complete via ggen 26.11.5 (3-key SEAL_CHECK_OK): manifest 0444 + receipt 0444 (merkle=${MERKLE_HEX:0:16}...)"

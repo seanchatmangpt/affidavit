@@ -205,12 +205,19 @@ fn rw_aff_07_manifest_drift_0xe811() {
     let ni = compute_ni_sha512(ttl);
     assert_eq!(ni.len(), 100);
     let good = format!(
-        "[projection_seal]\nsource_graph_sha512 = \"{ni}\"\ndcat_enabled = false\n\
-         [affidavit_v26_12_18]\nrelease_face_mode = \"PAPER_FIRST_PRIVATE_IMPL\"\n\
+        "[affidavit_v26_12_18]\nrelease_face_mode = \"PAPER_FIRST_PRIVATE_IMPL\"\n\
          foss_steward_exemption_claimed = false\npaper_export_allow_code = false\n\
-         [verification_standing]\nga_eligible = false\n"
+         key_custody_tier = \"PHASE0_WORKSTATION\"\nfips_207_finalized = false\n\
+         consumer_direct_crypto_deps_allowed = 0\nblackboard_alignment_bytes = 64\n\
+         wasm_max_bytes = 524288\nwasm_max_traps = 64\n\
+         [verification_standing]\nga_eligible = false\nearl_failed = 0\n\
+         [projection_seal]\nsource_graph_sha512 = \"{ni}\"\ndcat_enabled = false\n\
+         blank_nodes = 0\nprivate_http_iris = 0\n"
     );
     assert!(verify_manifest_seal(ttl, &good).is_ok());
+    // Quoted-key shadowing must fail closed (0xE811)
+    let shadow = good.replace("ga_eligible = false\n", "ga_eligible = false\n\"ga_eligible\" = true\n");
+    assert_eq!(verify_manifest_seal(ttl, &shadow), Err(RefusalCode::E811ManifestDrift));
     // Deleting any mandatory policy key must fail closed (0xE811)
     let missing_ga = good.replace("ga_eligible = false\n", "");
     assert_eq!(verify_manifest_seal(ttl, &missing_ga), Err(RefusalCode::E811ManifestDrift));
@@ -300,10 +307,16 @@ fn rw_aff_13_power_up_cast_0xeb07() {
 
 #[test]
 fn rw_aff_14_wasm_size_trap_limits_0xe507() {
-    assert!(check_wasm_limits(329_857, 16).is_ok());
+    let gk_bytes = std::fs::read(
+        repo_root().join("affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm"),
+    )
+    .expect("real gatekeeper wasm on disk");
+    assert!(check_wasm_limits(gk_bytes.len(), 16).is_ok()); // real size (47,919 B); trap limit asserted below
     assert_eq!(check_wasm_limits(4, 0), Err(RefusalCode::E507SizeOrTrapLimit));
     assert_eq!(check_wasm_limits(524_289, 1), Err(RefusalCode::E507SizeOrTrapLimit));
     assert_eq!(check_wasm_limits(1024, 65), Err(RefusalCode::E507SizeOrTrapLimit));
+    // Honest trap ceiling check against the known 107 decoded `unreachable` ops:
+    assert_eq!(check_wasm_limits(gk_bytes.len(), 107), Err(RefusalCode::E507SizeOrTrapLimit));
 }
 
 #[test]
@@ -535,6 +548,9 @@ fn rw_aff_24_edge_transport_and_hsm_fault_0xeb0a_0xeb0c() {
 
 #[test]
 fn rw_uni_01_retired_legacy_bins_0xeb0d() {
+    let scan = affidavit_cli::scan_dirs_for_legacy_artifacts(&[repo_root().join("bin")])
+        .expect("real repo bin/ must contain zero retired legacy binaries");
+    assert!(scan.dirs_scanned == 1 && scan.entries_scanned >= 1);
     assert!(check_no_legacy_duplicates(&["affi", "affi-v26-12-18", "my-cq"]).is_ok());
     assert_eq!(
         check_no_legacy_duplicates(&["CTDD_LEDGER"]),
@@ -796,19 +812,45 @@ fn rw_pub_02_encryption_source_code_in_paper_0xeb0f() {
     let mut mutated = load_paper1_bundle()[0].1.clone();
     mutated.push_str("\n```rust\npub fn mldsa87_sign() {}\n```\n");
     assert_eq!(check_paper_bundle(&mutated), Err(RefusalCode::EB0FPaperReleaseViolation));
-    assert_eq!(
-        check_paper_bundle("fn encrypt (buf: &mut [u8]) {}"),
-        Err(RefusalCode::EB0FPaperReleaseViolation)
-    );
+    for bypass in [
+        "fn encrypt (buf: &mut [u8]) {}",
+        "pub(crate) fn decrypt_block() {}",
+        "Aes256Gcm::new(&key)",
+        "aes::cipher::Block",
+        "unsafe{ do_it() }",
+        "``` \nplain code\n```",
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+    ] {
+        assert_eq!(
+            check_paper_bundle(bypass),
+            Err(RefusalCode::EB0FPaperReleaseViolation),
+            "missed source-code bypass: {bypass}"
+        );
+    }
 }
 
 #[test]
 fn rw_pub_03_itar_osiris_stanag_in_paper_0xeb0f() {
     let bundle = load_paper1_bundle();
     assert!(check_rdf_hygiene(&bundle[2].1).is_ok(), "public_schema.ttl hygiene failed");
-    for leak in ["ITAR profile params", "osiris deployment", "STANAG 4774"] {
+    for leak in [
+        "ITAR profile params",
+        "osiris deployment",
+        "STANAG 4774",
+        "STANAG4774",
+        "EAR99",
+        "5D002",
+        "CUI handling",
+        "/home/dev/repo",
+        "C:\\Users\\dev\\repo",
+        "I\u{200B}TAR",
+    ] {
         let mutated = format!("{}\n{leak}\n", bundle[0].1);
-        assert_eq!(check_paper_bundle(&mutated), Err(RefusalCode::EB0FPaperReleaseViolation));
+        assert_eq!(
+            check_paper_bundle(&mutated),
+            Err(RefusalCode::EB0FPaperReleaseViolation),
+            "missed export/defense leak: {leak}"
+        );
     }
     // Zero false positives on ordinary English words containing "itar" / "classified"
     assert!(check_paper_bundle("Arbitrary unitary values are unclassified.").is_ok());
@@ -869,6 +911,11 @@ fn rw_pub_05_unsealed_target_claimed_verified_0xe605() {
     assert!(check_paper_bundle(bp).is_ok());
     let bad = format!("{bp}\nVerified: offline replay <= 5.0 s [TARGET]\n");
     assert_eq!(check_paper_bundle(&bad), Err(RefusalCode::E605MockOrSkip));
+    // Must NOT let "must not" on the same line suppress a Verified [TARGET] claim.
+    assert_eq!(
+        check_paper_bundle("Verified: <= 5.0 s [TARGET] (must not fail)"),
+        Err(RefusalCode::E605MockOrSkip)
+    );
     let good = "Offline replay <= 5.0 s [TARGET] (not yet verified, Phase 0)\n";
     assert!(check_paper_bundle(good).is_ok());
 }

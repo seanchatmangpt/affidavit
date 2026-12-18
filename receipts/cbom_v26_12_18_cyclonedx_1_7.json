@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:e29f0f97-ae90-8c1e-89b3-fd2aeb13bb44",
+  "serialNumber": "urn:uuid:a54c9fb1-b4c0-8e4d-81a4-5e52ec208cd1",
   "version": 1,
   "metadata": {
     "properties": [
@@ -37,7 +37,7 @@
       ]
     },
     {
-      "type": "library",
+      "type": "application",
       "bom-ref": "pkg:cargo/affidavit-cli",
       "name": "affidavit-cli",
       "hashes": [{"alg": "SHA-512", "content": "0a4deb2160d8d70a751f7f041a7f09e87242694d45f68e5e79c86e6a60babd48ef389af18fdcd02fe9b91700e1c204158622ff165f6c6755c4bdff185dceea64"}],
@@ -53,9 +53,10 @@
       "name": "affidavit-core",
       "hashes": [{"alg": "SHA-512", "content": "3d396ccfcfd84ce13e560ba3d16f40fc06c00a20c8d011f404518e168a1fe379e40440bbec755109ef0a788c1ff53963152594f356875eb079da8f929886c81c"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
-        {"name": "affidavit:crypto-posture", "value": "crypto"}
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:default-feature-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.1"}
       ]
     },
     {
@@ -66,7 +67,8 @@
       "properties": [
         {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
-        {"name": "affidavit:crypto-posture", "value": "test-only"}
+        {"name": "affidavit:crypto-posture", "value": "test-only"},
+        {"name": "affidavit:active-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.2"}
       ]
     },
     {
@@ -86,20 +88,22 @@
       "name": "affidavit-crypto-core",
       "hashes": [{"alg": "SHA-512", "content": "1a7a688408fb28e17a1fdc9c6cc5d2d6b60bf64dbe9e7b596483fb940e103ca64abb4346cf4ca30b34e13651259eb46e78644fb9f1539ee615f135586fff4f34"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
-        {"name": "affidavit:crypto-posture", "value": "crypto"}
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:default-feature-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.1"}
       ]
     },
     {
       "type": "library",
       "bom-ref": "pkg:cargo/affidavit-ffi-wasm",
       "name": "affidavit-ffi-wasm",
-      "hashes": [{"alg": "SHA-512", "content": "ffe430da1620e527a5525d09e96652f3999aa0455e3919e16a714e466da7c7105817f01099b18d6ea0d3762ccc97ef99b295e8c0be75671a2a7dc8b8e0fa0495"}],
+      "hashes": [{"alg": "SHA-512", "content": "23ad31dd948763008e63c99ebb6ffe2408e21080802ddaeb1322f9a73b0cb4985bde403598477abdde67abfe641b313876b3a9d15a2e4fd26b685599db4cd5c6"}],
       "properties": [
         {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
-        {"name": "affidavit:crypto-posture", "value": "policy-only (no crypto)"}
+        {"name": "affidavit:crypto-posture", "value": "policy-only (no crypto)"},
+        {"name": "affidavit:stub-status", "value": "alignment-constants-only"}
       ]
     },
     {
@@ -118,11 +122,13 @@
       "type": "library",
       "bom-ref": "pkg:cargo/affidavit-gatekeeper-wasm",
       "name": "affidavit-gatekeeper-wasm",
-      "hashes": [{"alg": "SHA-512", "content": "93b1f6468865e2e736e549928f52e44d75ff254cce6163beddabdc55e7afd945ae6f2a232a1ad6005c1307cf2d7b5aae1d7961c717f4e35ece920d547b7f2257"}],
+      "hashes": [{"alg": "SHA-512", "content": "61167caabd88ecbc5f0666fc26a638dd89058a7de4d26ccda66e820847281d6a9a5ed8ab9b0f7c90f79dc691024a20957dfe2188f5e514438daae9b7accc21c1"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
-        {"name": "affidavit:crypto-posture", "value": "crypto"}
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:mldsa-usage", "value": "verify-only"},
+        {"name": "affidavit:default-feature-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.1"}
       ]
     },
     {
@@ -187,9 +193,10 @@
       "name": "affidavit-wasm",
       "hashes": [{"alg": "SHA-512", "content": "4b1e90161f6d777927f89134d66582824e6f399ec0252d0b6ce6a773a8bd20abf5251da2f478501fab723cfbefa83cb3fdb743ce858eebdc0024189ffb96b33f"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
-        {"name": "affidavit:crypto-posture", "value": "crypto"}
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:default-feature-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.1"}
       ]
     },
     {
@@ -209,10 +216,21 @@
       "name": "affidavit_gatekeeper_verify_witness.wasm",
       "hashes": [{"alg": "SHA-512", "content": "62d2e329fe8affd474e5c90fd1d4796d854afbd7917c052f95f54e3922492eb68ce0bade1c172cb58281fb0f498b0deb179e7d863f66d564cdd4d49feb096c34"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "wasm-artifact"},
-        {"name": "affidavit:crypto-posture", "value": "crypto"}
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:mldsa-usage", "value": "verify-only"}
       ]
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/aes-256-gcm",
+      "name": "AES-256-GCM",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "ae", "mode": "gcm", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["encrypt", "decrypt", "tag"]},
+        "oid": "2.16.840.1.101.3.4.1.46"
+      }
     },
     {
       "type": "cryptographic-asset",
@@ -220,7 +238,7 @@
       "name": "AES-256-GMAC",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "mac", "mode": "gcm", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 1, "cryptoFunctions": ["tag"]},
+        "algorithmProperties": {"primitive": "mac", "mode": "gcm", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["tag"]},
         "oid": "2.16.840.1.101.3.4.1.46"
       }
     },
@@ -230,7 +248,7 @@
       "name": "HKDF-SHA-512",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "kdf", "parameterSetIdentifier": "HKDF-SHA-512", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["keyderive"]},
+        "algorithmProperties": {"primitive": "kdf", "parameterSetIdentifier": "512", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keyderive"]},
         "oid": "1.2.840.113549.1.9.16.3.30"
       }
     },
@@ -240,7 +258,7 @@
       "name": "HMAC-SHA-512",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "mac", "parameterSetIdentifier": "HMAC-SHA-512", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["tag"]},
+        "algorithmProperties": {"primitive": "mac", "parameterSetIdentifier": "512", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["tag"]},
         "oid": "1.2.840.113549.2.11"
       }
     },
@@ -250,7 +268,17 @@
       "name": "LMS_SHA256_M24",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "LMS_SHA256_M24", "nistQuantumSecurityLevel": 3, "cryptoFunctions": ["verify"]},
+        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "M24", "nistQuantumSecurityLevel": 3, "cryptoFunctions": ["verify"]},
+        "oid": "1.2.840.113549.1.9.16.3.17"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/lms-sha256-m32",
+      "name": "LMS_SHA256_M32",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "M32", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["verify"]},
         "oid": "1.2.840.113549.1.9.16.3.17"
       }
     },
@@ -260,7 +288,7 @@
       "name": "ML-DSA-87",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "ML-DSA-87", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keygen", "sign", "verify"]},
+        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "87", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keygen", "sign", "verify"]},
         "oid": "2.16.840.1.101.3.4.3.19"
       }
     },
@@ -270,7 +298,7 @@
       "name": "ML-KEM-1024",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "kem", "parameterSetIdentifier": "ML-KEM-1024", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"]},
+        "algorithmProperties": {"primitive": "kem", "parameterSetIdentifier": "1024", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"]},
         "oid": "2.16.840.1.101.3.4.4.3"
       }
     },
@@ -280,7 +308,7 @@
       "name": "SHA-256",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "SHA-256", "nistQuantumSecurityLevel": 1, "cryptoFunctions": ["digest"]},
+        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["digest"]},
         "oid": "2.16.840.1.101.3.4.2.1"
       }
     },
@@ -290,8 +318,48 @@
       "name": "SHA-512",
       "cryptoProperties": {
         "assetType": "algorithm",
-        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "SHA-512", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["digest"]},
+        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "512", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["digest"]},
         "oid": "2.16.840.1.101.3.4.2.3"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/sha3-256",
+      "name": "SHA3-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["digest"]},
+        "oid": "2.16.840.1.101.3.4.2.8"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/sha3-512",
+      "name": "SHA3-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "512", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["digest"]},
+        "oid": "2.16.840.1.101.3.4.2.10"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/shake-128",
+      "name": "SHAKE128",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "xof", "parameterSetIdentifier": "128", "nistQuantumSecurityLevel": 1, "cryptoFunctions": ["digest"]},
+        "oid": "2.16.840.1.101.3.4.2.11"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/shake-256",
+      "name": "SHAKE256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "xof", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 3, "cryptoFunctions": ["digest"]},
+        "oid": "2.16.840.1.101.3.4.2.12"
       }
     }
   ],
@@ -299,20 +367,20 @@
     {"ref": "pkg:cargo/affidavit", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
     {"ref": "pkg:cargo/affidavit-cbom", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
     {"ref": "pkg:cargo/affidavit-cli", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-cbom", "pkg:cargo/affidavit-crypto-agility", "pkg:cargo/affidavit-ffi-wasm", "pkg:cargo/affidavit-fips-selftest", "pkg:cargo/affidavit-git", "pkg:cargo/affidavit-hsm-pkcs11", "pkg:cargo/affidavit-ring0", "pkg:cargo/affidavit-transport-gate", "pkg:cargo/affidavit-wire"]},
-    {"ref": "pkg:cargo/affidavit-core", "dependsOn": ["crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/ml-kem-1024", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512"]},
+    {"ref": "pkg:cargo/affidavit-core", "dependsOn": ["crypto/algorithm/aes-256-gcm", "crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/hmac-sha-512", "crypto/algorithm/lms-sha256-m24", "crypto/algorithm/lms-sha256-m32", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/ml-kem-1024", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "crypto/algorithm/sha3-256", "crypto/algorithm/sha3-512", "crypto/algorithm/shake-128", "crypto/algorithm/shake-256"]},
     {"ref": "pkg:cargo/affidavit-courts", "dependsOn": ["pkg:cargo/affidavit-cbom", "pkg:cargo/affidavit-cli", "pkg:cargo/affidavit-crypto-agility", "pkg:cargo/affidavit-crypto-core", "pkg:cargo/affidavit-ffi-wasm", "pkg:cargo/affidavit-fips-selftest", "pkg:cargo/affidavit-git", "pkg:cargo/affidavit-hsm-pkcs11", "pkg:cargo/affidavit-lifecycle", "pkg:cargo/affidavit-ring0", "pkg:cargo/affidavit-transport-gate", "pkg:cargo/affidavit-wire"]},
-    {"ref": "pkg:cargo/affidavit-crypto-agility", "dependsOn": ["crypto/algorithm/hkdf-sha-512", "pkg:cargo/affidavit-ring0"]},
-    {"ref": "pkg:cargo/affidavit-crypto-core", "dependsOn": ["crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/hmac-sha-512", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/ml-kem-1024", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-crypto-agility", "dependsOn": ["crypto/algorithm/hkdf-sha-512", "crypto/algorithm/hmac-sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-crypto-core", "dependsOn": ["crypto/algorithm/aes-256-gcm", "crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/hmac-sha-512", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/ml-kem-1024", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core", "pkg:cargo/affidavit-ring0"]},
     {"ref": "pkg:cargo/affidavit-ffi-wasm", "dependsOn": ["pkg:cargo/affidavit-ring0", "pkg:cargo/affidavit-wire"]},
-    {"ref": "pkg:cargo/affidavit-fips-selftest", "dependsOn": ["crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
-    {"ref": "pkg:cargo/affidavit-gatekeeper-wasm", "dependsOn": ["crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
+    {"ref": "pkg:cargo/affidavit-fips-selftest", "dependsOn": ["crypto/algorithm/hkdf-sha-512", "crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-gatekeeper-wasm", "dependsOn": ["crypto/algorithm/lms-sha256-m24", "crypto/algorithm/lms-sha256-m32", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
     {"ref": "pkg:cargo/affidavit-git", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
     {"ref": "pkg:cargo/affidavit-hsm-pkcs11", "dependsOn": ["pkg:cargo/affidavit-ring0"]},
     {"ref": "pkg:cargo/affidavit-lifecycle", "dependsOn": ["crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
     {"ref": "pkg:cargo/affidavit-ring0", "dependsOn": ["crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512"]},
     {"ref": "pkg:cargo/affidavit-transport-gate", "dependsOn": ["pkg:cargo/affidavit-ring0"]},
-    {"ref": "pkg:cargo/affidavit-wasm", "dependsOn": ["crypto/algorithm/hkdf-sha-512", "crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
+    {"ref": "pkg:cargo/affidavit-wasm", "dependsOn": ["crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/lms-sha256-m24", "crypto/algorithm/lms-sha256-m32", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
     {"ref": "pkg:cargo/affidavit-wire", "dependsOn": ["pkg:cargo/affidavit-ring0"]},
-    {"ref": "artifact:affidavit_gatekeeper_verify_witness.wasm", "dependsOn": ["crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-gatekeeper-wasm"]}
+    {"ref": "artifact:affidavit_gatekeeper_verify_witness.wasm", "dependsOn": ["crypto/algorithm/lms-sha256-m24", "crypto/algorithm/lms-sha256-m32", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-gatekeeper-wasm"]}
   ]
 }
