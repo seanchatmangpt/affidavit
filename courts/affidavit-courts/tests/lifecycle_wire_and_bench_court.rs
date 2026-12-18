@@ -5,11 +5,15 @@
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
-use affidavit_lifecycle::{
-    batch_countersign_expiring, check_archive_resign_coverage, recover_escrow_gf256,
-    recover_escrow_xor, split_escrow_gf256, ArchiveRecord, EscrowShare, ManagedKey, SignedErl,
+use affidavit_lifecycle::shamir_escrow::{
+    canonical_share_sign_bytes, reconstruct_secret, split_secret, EscrowCryptoHooks,
+    EscrowKeyClass, KeyLifecycleState, ShamirShare, MAX_CUSTODIAN_ID_BYTES,
 };
-use affidavit_ring0::{sha512_digest, RefusalCode};
+use affidavit_lifecycle::{
+    batch_countersign_expiring, check_archive_resign_coverage, recover_escrow_xor, ArchiveRecord,
+    EscrowShare, ManagedKey, SignedErl,
+};
+use affidavit_ring0::{hmac_sha512, sha512_digest, RefusalCode};
 use affidavit_wire::{Aoq1Header192, Iv96, VerifierMode, FLAG_ARROW_SLAB};
 use std::time::Instant;
 
@@ -40,26 +44,62 @@ fn signed_erl_chain_monotonicity_and_tamper_refusal() {
 
 #[test]
 fn gf256_shamir_3_of_5_recovery_and_fault_tolerance() {
+    struct BenchHmacHooks {
+        mac_key: [u8; 64],
+    }
+    impl EscrowCryptoHooks for BenchHmacHooks {
+        fn secret_commitment(&self, k: &[u8; 32], e: u64, s: &[u8; 32], sec: &[u8]) -> [u8; 64] {
+            let mut buf = Vec::with_capacity(32 + 8 + 32 + sec.len());
+            buf.extend_from_slice(k);
+            buf.extend_from_slice(&e.to_be_bytes());
+            buf.extend_from_slice(s);
+            buf.extend_from_slice(sec);
+            *sha512_digest(&buf).as_bytes()
+        }
+        fn verify_dealer_share_sig(&self, share: &ShamirShare, sig: &[u8]) -> bool {
+            let msg = canonical_share_sign_bytes(share);
+            sig == hmac_sha512(&self.mac_key, msg.as_ref()).as_bytes()
+        }
+        fn is_authorized_custodian(&self, id: &[u8; MAX_CUSTODIAN_ID_BYTES]) -> bool {
+            (1..=5).contains(&id[0])
+        }
+    }
+    let hooks = BenchHmacHooks { mac_key: ERL_KEY };
+    let key_id: [u8; 32] = core::array::from_fn(|i| (i as u8) + 1);
     let secret = [0xA5u8; 32];
-    let mut entropy = [[0x13u8; 32], [0x7Fu8; 32]];
-    let shares = split_escrow_gf256(42, &secret, 3, 5, &mut entropy).unwrap();
-    assert_eq!(shares.len(), 5);
-    // Caller entropy MUST be zeroized after split
-    assert!(entropy.iter().all(|c| c.iter().all(|&b| b == 0)));
+    let entropy: [u8; 64] = core::array::from_fn(|i| (i as u8).wrapping_mul(13).wrapping_add(7));
+    let salt: [u8; 32] = core::array::from_fn(|i| (i as u8).wrapping_mul(29).wrapping_add(3));
+    let mut custs = [[0u8; MAX_CUSTODIAN_ID_BYTES]; 5];
+    for (i, c) in custs.iter_mut().enumerate() {
+        c[0] = (i as u8) + 1;
+    }
+    let mut shares: [ShamirShare; 5] = core::array::from_fn(|_| ShamirShare::default());
+    let hdr = split_secret(
+        &hooks, key_id, 42, EscrowKeyClass::ConfidentialityDek, &secret, 3, 5, &custs, &entropy,
+        salt, &mut shares,
+    )
+    .unwrap();
+    let sigs: Vec<[u8; 64]> = shares
+        .iter()
+        .map(|s| *hmac_sha512(&ERL_KEY, canonical_share_sign_bytes(s).as_ref()).as_bytes())
+        .collect();
 
     // 2 shares insufficient (0xE550)
-    assert!(recover_escrow_gf256(42, 3, 5, &shares[..2]).is_err());
+    assert!(reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 42, false, &shares[..2], &[&sigs[0], &sigs[1]]).is_err());
 
-    // Any 3 shares (even losing shares 0 and 2!) recover exact secret!
-    let rec_first3 = recover_escrow_gf256(42, 3, 5, &shares[0..3]).unwrap();
-    assert_eq!(rec_first3.as_bytes(), &secret);
-    let rec_last3 = recover_escrow_gf256(42, 3, 5, &shares[2..5]).unwrap();
-    assert_eq!(rec_last3.as_bytes(), &secret);
-    let rec_mid3 = recover_escrow_gf256(42, 3, 5, &shares[1..4]).unwrap();
-    assert_eq!(rec_mid3.as_bytes(), &secret);
+    // Any 3 contiguous shares recover exact secret!
+    for start in 0..=2 {
+        let rec = reconstruct_secret(
+            &hooks, &hdr, KeyLifecycleState::Active, 42, false,
+            &shares[start..start + 3],
+            &[&sigs[start], &sigs[start + 1], &sigs[start + 2]],
+        )
+        .unwrap();
+        assert_eq!(rec.expose_for_epoch(42).unwrap(), &secret);
+    }
 
-    // Wrong epoch rejected (0xE550)
-    assert!(recover_escrow_gf256(99, 3, 5, &shares[0..3]).is_err());
+    // Wrong current epoch rejected (0xE546)
+    assert!(reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 41, false, &shares[0..3], &[&sigs[0], &sigs[1], &sigs[2]]).is_err());
 }
 
 #[test]

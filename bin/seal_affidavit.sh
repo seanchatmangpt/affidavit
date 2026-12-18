@@ -18,16 +18,76 @@ if [ ! -x "$OPENSSL_BIN" ]; then
   echo "REFUSED_0xEB0A: required Homebrew OpenSSL >= 3.5.6 missing" >&2
   exit 1
 fi
+# Save caller paths BEFORE isolating HOME for subprocesses
+CALLER_CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+CALLER_RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
 GGEN_BIN="$HOME/.local/bin/ggen"
 EYE_BIN="$HOME/.local/bin/eye"
 RAPPER_BIN="/opt/homebrew/bin/rapper"
 
+MANIFEST="$REPO_ROOT/config/affidavit_v26_12_18_manifest.toml"
+RECEIPT="$REPO_ROOT/receipts/affidavit_v26_12_18_phase0_seal.toml"
+LOCKDIR="$REPO_ROOT/.seal_affidavit.lock"
+
+if ! mkdir "$LOCKDIR" 2>/dev/null; then
+  echo "REFUSED_0xE551: another seal_affidavit.sh holds $LOCKDIR" >&2
+  exit 1
+fi
+printf '%s\n' "$$" > "$LOCKDIR/pid"
+
+ISO_HOME=""
+GGEN_STAGE=""
 NT_TMP=""
 SCHEMA_NT_TMP=""
 MANIFEST_TMP=""
 RECEIPT_TMP=""
+MANIFEST_BAK=""
+RECEIPT_BAK=""
 COURT_LOG=""
-trap 'rm -f "${NT_TMP:-}" "${SCHEMA_NT_TMP:-}" "${MANIFEST_TMP:-}" "${RECEIPT_TMP:-}" "${COURT_LOG:-}"' EXIT
+MANIFEST_INSTALLED=0
+RECEIPT_INSTALLED=0
+COMMITTED=0
+
+fsync_path() {
+  python3 - "$1" <<'PY'
+import os, sys
+fd = os.open(sys.argv[1], os.O_RDONLY)
+try:
+    os.fsync(fd)
+finally:
+    os.close(fd)
+PY
+}
+
+cleanup() {
+  rc=$?
+  if [ "$COMMITTED" -ne 1 ]; then
+    if [ "$RECEIPT_INSTALLED" -eq 1 ]; then
+      if [ -n "${RECEIPT_BAK:-}" ] && [ -e "$RECEIPT_BAK" ]; then
+        mv -f "$RECEIPT_BAK" "$RECEIPT" || true
+      else
+        rm -f "$RECEIPT" || true
+      fi
+      fsync_path "$(dirname "$RECEIPT")" || true
+    fi
+    if [ "$MANIFEST_INSTALLED" -eq 1 ]; then
+      if [ -n "${MANIFEST_BAK:-}" ] && [ -e "$MANIFEST_BAK" ]; then
+        mv -f "$MANIFEST_BAK" "$MANIFEST" || true
+      else
+        rm -f "$MANIFEST" || true
+      fi
+      fsync_path "$(dirname "$MANIFEST")" || true
+    fi
+  fi
+  rm -f "${NT_TMP:-}" "${SCHEMA_NT_TMP:-}" "${MANIFEST_TMP:-}" "${RECEIPT_TMP:-}" \
+        "${MANIFEST_BAK:-}" "${RECEIPT_BAK:-}" "${COURT_LOG:-}"
+  rm -rf "${GGEN_STAGE:-}" "${ISO_HOME:-}" "$LOCKDIR"
+  exit "$rc"
+}
+trap cleanup EXIT INT TERM
+
+ISO_HOME="$(mktemp -d)"
+GGEN_STAGE="$(mktemp -d)"
 NT_TMP="$(mktemp)"
 SCHEMA_NT_TMP="$(mktemp)"
 MANIFEST_TMP="$(mktemp "$REPO_ROOT/config/.manifest.XXXXXX")"
@@ -132,11 +192,11 @@ fi
 NI_URI="ni:///sha-512;${B64URL}"
 
 env -i \
-  HOME=/tmp \
+  HOME="$ISO_HOME" \
   LC_ALL=C \
-  PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin" \
-  CARGO_HOME="$HOME/.cargo" \
-  RUSTUP_HOME="$HOME/.rustup" \
+  PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
+  CARGO_HOME="$CALLER_CARGO_HOME" \
+  RUSTUP_HOME="$CALLER_RUSTUP_HOME" \
   cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked | tee "$COURT_LOG"
 
 EARL_PASSED="$(python3 - "$COURT_LOG" <<'PY'
@@ -156,26 +216,62 @@ PY
 read -r PASSED_N FAILED_N IGNORED_N <<< "$EARL_PASSED"
 echo "[6/7] affidavit-courts OK: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
 
-# 7. Atomically render (python3 template substitution; ggen 26.11.5 version-pinned only) & install 0444 manifest + 0444 receipt
-MANIFEST="config/affidavit_v26_12_18_manifest.toml"
-python3 - "$NI_URI" "$PASSED_N" "$FAILED_N" "$IGNORED_N" "$MANIFEST_TMP" <<'PY'
-import sys
-ni, passed, failed, ignored, out_path = sys.argv[1:6]
-tpl = open("templates/affidavit_v26_12_18_manifest.toml.tera").read()
-rendered = (
-    tpl.replace("{{ source_graph_sha512 }}", ni)
-       .replace("{{ earl_passed }}", passed)
-       .replace("{{ earl_failed }}", failed)
-       .replace("{{ earl_untested }}", ignored)
-)
-if "{{" in rendered or "}}" in rendered:
-    raise SystemExit("unreplaced template token")
-open(out_path, "w").write(rendered)
-PY
-chmod 0444 "$MANIFEST_TMP"
-mv -f "$MANIFEST_TMP" "$MANIFEST"
+# 7. Render manifest via REAL `ggen 26.11.5 sync run --skip-ea-admission` in isolated staging dir,
+# verify with `ggen check seal`, and atomically swap manifest + receipt with fsync + rollback.
+mkdir -p "$GGEN_STAGE/ontology" "$GGEN_STAGE/templates" "$GGEN_STAGE/queries" "$GGEN_STAGE/config"
+cp "$TTL" "$GGEN_STAGE/ontology/affidavit_v26_12_18.ttl"
+cp "$REPO_ROOT/templates/affidavit_v26_12_18_manifest.toml.tera" "$GGEN_STAGE/templates/"
 
-ATTEST_LINE="$(cargo run --quiet --manifest-path "$REPO_ROOT/Cargo.toml" --locked -p affidavit-cli --bin affi-v26-12-18 -- attest-git "$REPO_ROOT")"
+cat > "$GGEN_STAGE/queries/manifest.rq" <<RQ
+PREFIX dcterms: <http://purl.org/dc/terms/>
+SELECT ?source_graph_sha512 ?earl_passed ?earl_failed ?earl_untested WHERE {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> dcterms:identifier ?id .
+  BIND("${NI_URI}" AS ?source_graph_sha512)
+  BIND(${PASSED_N} AS ?earl_passed)
+  BIND(${FAILED_N} AS ?earl_failed)
+  BIND(${IGNORED_N} AS ?earl_untested)
+}
+ORDER BY ?source_graph_sha512
+RQ
+
+cat > "$GGEN_STAGE/ggen.toml" <<'TOML'
+[project]
+name = "affidavit-phase0-seal"
+version = "26.12.18"
+
+[ontology]
+source = "ontology/affidavit_v26_12_18.ttl"
+
+[generation]
+output_dir = "."
+
+[[generation.rules]]
+name = "phase0-manifest"
+query = { file = "queries/manifest.rq" }
+template = { file = "templates/affidavit_v26_12_18_manifest.toml.tera" }
+output_file = "config/affidavit_v26_12_18_manifest.toml"
+mode = "Overwrite"
+TOML
+
+(cd "$GGEN_STAGE" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
+  "$GGEN_BIN" sync run --skip-ea-admission --format quiet)
+
+if grep -qE '\{\{|\}\}' "$GGEN_STAGE/config/affidavit_v26_12_18_manifest.toml"; then
+  echo "REFUSED_0xE811: unreplaced Tera token in ggen-rendered manifest" >&2
+  exit 1
+fi
+cp "$GGEN_STAGE/config/affidavit_v26_12_18_manifest.toml" "$MANIFEST_TMP"
+chmod 0444 "$MANIFEST_TMP"
+fsync_path "$MANIFEST_TMP"
+
+(cd "$REPO_ROOT" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
+  "$GGEN_BIN" check seal --manifest "$MANIFEST_TMP" >/dev/null)
+
+ATTEST_LINE="$(env -i HOME="$ISO_HOME" LC_ALL=C \
+  PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
+  CARGO_HOME="$CALLER_CARGO_HOME" RUSTUP_HOME="$CALLER_RUSTUP_HOME" \
+  cargo run --quiet --manifest-path "$REPO_ROOT/Cargo.toml" --locked \
+    -p affidavit-cli --bin affi-v26-12-18 -- attest-git "$REPO_ROOT")"
 HEAD_SHA="$(echo "$ATTEST_LINE" | sed -n 's/.*commit=\([0-9a-f]*\).*/\1/p')"
 MERKLE_HEX="$(echo "$ATTEST_LINE" | sed -n 's/.*merkle_sha512=\([0-9a-f]*\).*/\1/p')"
 if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || ! [[ "$MERKLE_HEX" =~ ^[0-9a-f]{128}$ ]]; then
@@ -194,11 +290,12 @@ head_merkle_sha512 = "${MERKLE_HEX}"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "${NI_URI}"
-manifest_path = "${MANIFEST}"
+manifest_path = "config/affidavit_v26_12_18_manifest.toml"
 manifest_mode = "0444"
 receipt_mode = "0444"
-manifest_renderer = "python3-placeholder-replace (ggen 26.11.5 version-pinned)"
+manifest_renderer = "ggen 26.11.5 sync run --skip-ea-admission"
 ggen_version = "${GGEN_VER}"
+ggen_check_seal = "OK"
 openssl_version = "$("$OPENSSL_BIN" version)"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
@@ -212,5 +309,26 @@ earl_failed = ${FAILED_N}
 earl_untested = ${IGNORED_N}
 EOF
 chmod 0444 "$RECEIPT_TMP"
-mv -f "$RECEIPT_TMP" receipts/affidavit_v26_12_18_phase0_seal.toml
-echo "[7/7] Atomic seal complete: manifest 0444 + receipt 0444 written (merkle=${MERKLE_HEX:0:16}...)"
+fsync_path "$RECEIPT_TMP"
+
+if [ -e "$MANIFEST" ]; then
+  MANIFEST_BAK="$(mktemp "$REPO_ROOT/config/.manifest.bak.XXXXXX")"
+  cp -p "$MANIFEST" "$MANIFEST_BAK"
+  fsync_path "$MANIFEST_BAK"
+fi
+if [ -e "$RECEIPT" ]; then
+  RECEIPT_BAK="$(mktemp "$REPO_ROOT/receipts/.receipt.bak.XXXXXX")"
+  cp -p "$RECEIPT" "$RECEIPT_BAK"
+  fsync_path "$RECEIPT_BAK"
+fi
+
+mv -f "$MANIFEST_TMP" "$MANIFEST"
+MANIFEST_INSTALLED=1
+fsync_path "$REPO_ROOT/config"
+
+mv -f "$RECEIPT_TMP" "$RECEIPT"
+RECEIPT_INSTALLED=1
+fsync_path "$REPO_ROOT/receipts"
+
+COMMITTED=1
+echo "[7/7] Atomic seal complete via ggen 26.11.5 + ggen check seal: manifest 0444 + receipt 0444 (merkle=${MERKLE_HEX:0:16}...)"

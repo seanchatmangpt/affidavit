@@ -44,7 +44,11 @@ const HDR_LEN: usize = 64;
 const CTL_LEN: usize = 64;
 const DIGEST_OFF: usize = 0x80;
 
-/// AoQ1 v4 header fields (checksum is computed, not supplied).
+/// Legacy `v26.12.8` little-endian `AoQ1 v4` 64-byte header sub-struct (paired with
+/// 64-byte `LOUP v2` control + 64-byte SHA-512 digest = 192-byte prefix; `fnv1a32` checksum).
+///
+/// NOT wire-compatible with [`crate::aoq1_v4_rfc::Aoq1V4Prefix`] (BE, `AOQ1-V4-RFC-0001`)
+/// or `affidavit_wire::Aoq1Header192` (BE, `PQC-CLM-RFC-0001` / Paper 1 v3 vectors).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Aoq1Header {
     /// Mode selector.
@@ -60,6 +64,9 @@ pub struct Aoq1Header {
     /// GMAC IV (12 bytes).
     pub gmac_iv: [u8; 12],
 }
+
+/// Unambiguous alias for the legacy LE `LOUP v2` header.
+pub type Aoq1LoupV2HeaderLe = Aoq1Header;
 
 /// LOUP v2 control fields.
 #[derive(Clone, Copy, PartialEq, Eq)]

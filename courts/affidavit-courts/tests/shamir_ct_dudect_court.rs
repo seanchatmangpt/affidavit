@@ -334,7 +334,7 @@ fn link_retention_anchor() {
     let rec = reconstruct_secret(
         &hooks, &hdr, KeyLifecycleState::Active, 1, false, &shares[..2], &[&sig, &sig],
     ).unwrap();
-    assert_eq!(rec.as_slice(), &sec);
+    assert_eq!(rec.expose_for_epoch(1).unwrap(), &sec);
 }
 
 #[test]

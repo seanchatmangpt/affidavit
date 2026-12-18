@@ -14,7 +14,9 @@ use affidavit_crypto_agility::{
     SecretRole,
 };
 use affidavit_crypto_core::{
-    admit, mldsa87_keygen, mldsa87_sign, mldsa87_verify, Profile, ProfileRefusal, SignMode,
+    admit, mldsa87_keygen, mldsa87_sign, mldsa87_verify, mlkem1024_decaps, mlkem1024_encaps,
+    mlkem1024_keygen, Profile, ProfileRefusal, SignMode, MLDSA87_SIG_LEN, MLKEM1024_CT_LEN,
+    MLKEM1024_SS_LEN,
 };
 use affidavit_ffi_wasm::{check_wasm_limits, refuse_secret_in_wasm, ArrowSlabHeader};
 use affidavit_fips_selftest::{
@@ -43,6 +45,20 @@ use affidavit_wire::{
 use std::process::Command;
 
 const ERL_KEY: [u8; 64] = [0x5Au8; 64];
+
+fn repo_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn load_paper1_bundle() -> [(&'static str, String); 4] {
+    let dir = repo_root().join("papers/pqc-clm-rfc-0001");
+    [
+        ("PAPER_1_DRAFT.md", std::fs::read_to_string(dir.join("PAPER_1_DRAFT.md")).unwrap()),
+        ("benchmark_protocol.md", std::fs::read_to_string(dir.join("benchmark_protocol.md")).unwrap()),
+        ("public_schema.ttl", std::fs::read_to_string(dir.join("public_schema.ttl")).unwrap()),
+        ("test_vectors.json", std::fs::read_to_string(dir.join("test_vectors.json")).unwrap()),
+    ]
+}
 
 #[test]
 fn rw_aff_01_bad_envelope_0xe501() {
@@ -74,7 +90,7 @@ fn rw_aff_02_invalid_signature_pct_0xe502_0xeb07() {
     assert_eq!(err.code(), 0xE517, "expected BadSignature (0xE517), got {err:?}");
 
     // PCT check using real ML-DSA-87 sign/verify (0xEB07 on broken verifier).
-    let mut pct_buf = [0u8; 4627];
+    let mut pct_buf = [0u8; MLDSA87_SIG_LEN];
     let r = pct_sign_verify(
         |m, out| {
             let s = mldsa87_sign(&sk, m, b"PCT", SignMode::Deterministic).ok()?;
@@ -87,18 +103,20 @@ fn rw_aff_02_invalid_signature_pct_0xe502_0xeb07() {
         &mut pct_buf,
     );
     assert!(r.is_ok());
-    // Verifier ignoring wrong_msg must fail closed (0xEB07).
+    // Real ML-DSA-87 sign + broken verifier ignoring wrong_msg must fail closed (0xEB07).
     let r_bad = pct_sign_verify(
-        |_m, out| {
-            out.copy_from_slice(&[0xAAu8; 4627]);
-            Some(4627)
+        |m, out| {
+            let s = mldsa87_sign(&sk, m, b"PCT", SignMode::Deterministic).ok()?;
+            out.copy_from_slice(&s);
+            Some(s.len())
         },
-        |_m, s| s[0] == 0xAA,
+        |_m, s| mldsa87_verify(&pk, b"good-msg", b"PCT", s).is_ok(),
         b"good-msg",
         b"wrong-msg",
         &mut pct_buf,
     );
     assert_eq!(r_bad, Err(RefusalCode::EB07SelfTestFailure));
+    assert!(pct_buf.iter().all(|&b| b == 0));
 }
 
 #[test]
@@ -276,7 +294,7 @@ fn rw_aff_12_banned_crypto_0xe820() {
 #[test]
 fn rw_aff_13_power_up_cast_0xeb07() {
     let w = run_power_up_casts().unwrap();
-    assert_eq!(w.checks_passed(), 5);
+    assert_eq!(w.checks_passed(), 6);
     assert_eq!(cast_sha512_against(&[0u8; 64]), Err(RefusalCode::EB07SelfTestFailure));
 }
 
@@ -603,22 +621,21 @@ fn rw_uni_07_zeroize_ops_and_kem_pct_wipe() {
     assert_eq!(w.bytes_cleared(), 64);
     assert!(buf.iter().all(|&b| b == 0));
 
-    let mut ct = [0u8; 32];
-    let mut ss_e = [0x11u8; 32];
-    let mut ss_d = [0x22u8; 32];
+    let (sk, pk) = mlkem1024_keygen(&[0x5Au8; 64]);
+    let mut ct = [0u8; MLKEM1024_CT_LEN];
+    let mut ss_e = [0x11u8; MLKEM1024_SS_LEN];
+    let mut ss_d = [0x22u8; MLKEM1024_SS_LEN];
     let r = pct_kem(
         |c, s| {
-            c.fill(0xAA);
-            s.copy_from_slice(&[0x77u8; 32]);
-            Some((32, 32))
+            let (ct_arr, ss) = mlkem1024_encaps(&pk, &[0x2Au8; 32]).ok()?;
+            c.copy_from_slice(&ct_arr);
+            s.copy_from_slice(ss.as_ref());
+            Some((ct_arr.len(), ss.len()))
         },
         |c, s| {
-            if c[0] == 0xAA {
-                s.copy_from_slice(&[0x77u8; 32]);
-            } else {
-                s.copy_from_slice(&[0x99u8; 32]);
-            }
-            Some(32)
+            let ss = mlkem1024_decaps(&sk, c).ok()?;
+            s.copy_from_slice(ss.as_ref());
+            Some(ss.len())
         },
         &mut ct,
         &mut ss_e,
@@ -629,15 +646,40 @@ fn rw_uni_07_zeroize_ops_and_kem_pct_wipe() {
     assert!(ss_e.iter().all(|&b| b == 0));
     assert!(ss_d.iter().all(|&b| b == 0));
 
-    // Zero-length ciphertext must fail closed!
+    // Real mismatched key pair must fail closed (0xEB07) and wipe buffers.
+    let (sk_wrong, _pk_wrong) = mlkem1024_keygen(&[0xA5u8; 64]);
+    let r_mismatch = pct_kem(
+        |c, s| {
+            let (ct_arr, ss) = mlkem1024_encaps(&pk, &[0x2Au8; 32]).ok()?;
+            c.copy_from_slice(&ct_arr);
+            s.copy_from_slice(ss.as_ref());
+            Some((ct_arr.len(), ss.len()))
+        },
+        |c, s| {
+            let ss = mlkem1024_decaps(&sk_wrong, c).ok()?;
+            s.copy_from_slice(ss.as_ref());
+            Some(ss.len())
+        },
+        &mut ct,
+        &mut ss_e,
+        &mut ss_d,
+    );
+    assert_eq!(r_mismatch, Err(RefusalCode::EB07SelfTestFailure));
+    assert!(ct.iter().all(|&b| b == 0));
+    assert!(ss_e.iter().all(|&b| b == 0));
+    assert!(ss_d.iter().all(|&b| b == 0));
+
+    // Zero-length ciphertext must fail closed (0xEB07).
     let r_zero = pct_kem(
         |_c, s| {
-            s.fill(0x77);
-            Some((0, 32))
+            let (_ct_arr, ss) = mlkem1024_encaps(&pk, &[0x2Au8; 32]).ok()?;
+            s.copy_from_slice(ss.as_ref());
+            Some((0, ss.len()))
         },
-        |_c, s| {
-            s.fill(0x77);
-            Some(32)
+        |c, s| {
+            let ss = mlkem1024_decaps(&sk, c).ok()?;
+            s.copy_from_slice(ss.as_ref());
+            Some(ss.len())
         },
         &mut ct,
         &mut ss_e,
@@ -733,6 +775,12 @@ fn rw_uni_10_sealed_repo_ontology_and_manifest_pass() {
 
 #[test]
 fn rw_pub_01_foss_steward_exemption_0xeb0f() {
+    for (name, content) in load_paper1_bundle() {
+        assert!(check_paper_bundle(&content).is_ok(), "real Paper 1 file failed: {name}");
+    }
+    let mut mutated = load_paper1_bundle()[0].1.clone();
+    mutated.push_str("\nfoss_steward_exemption_claimed = true\n");
+    assert_eq!(check_paper_bundle(&mutated), Err(RefusalCode::EB0FPaperReleaseViolation));
     assert_eq!(
         check_paper_bundle("license: Apache-2.0\nfoss_steward_exemption_claimed = true"),
         Err(RefusalCode::EB0FPaperReleaseViolation)
@@ -745,8 +793,9 @@ fn rw_pub_01_foss_steward_exemption_0xeb0f() {
 
 #[test]
 fn rw_pub_02_encryption_source_code_in_paper_0xeb0f() {
-    let bad = "Section 3\n```rust\npub fn mldsa87_sign() {}\n```\n";
-    assert_eq!(check_paper_bundle(bad), Err(RefusalCode::EB0FPaperReleaseViolation));
+    let mut mutated = load_paper1_bundle()[0].1.clone();
+    mutated.push_str("\n```rust\npub fn mldsa87_sign() {}\n```\n");
+    assert_eq!(check_paper_bundle(&mutated), Err(RefusalCode::EB0FPaperReleaseViolation));
     assert_eq!(
         check_paper_bundle("fn encrypt (buf: &mut [u8]) {}"),
         Err(RefusalCode::EB0FPaperReleaseViolation)
@@ -755,8 +804,11 @@ fn rw_pub_02_encryption_source_code_in_paper_0xeb0f() {
 
 #[test]
 fn rw_pub_03_itar_osiris_stanag_in_paper_0xeb0f() {
+    let bundle = load_paper1_bundle();
+    assert!(check_rdf_hygiene(&bundle[2].1).is_ok(), "public_schema.ttl hygiene failed");
     for leak in ["ITAR profile params", "osiris deployment", "STANAG 4774"] {
-        assert_eq!(check_paper_bundle(leak), Err(RefusalCode::EB0FPaperReleaseViolation));
+        let mutated = format!("{}\n{leak}\n", bundle[0].1);
+        assert_eq!(check_paper_bundle(&mutated), Err(RefusalCode::EB0FPaperReleaseViolation));
     }
     // Zero false positives on ordinary English words containing "itar" / "classified"
     assert!(check_paper_bundle("Arbitrary unitary values are unclassified.").is_ok());
@@ -801,26 +853,63 @@ fn rw_pub_04_blackboard_alignment_and_flag_0xeb10() {
     };
     let wire = hdr.to_le_bytes();
     assert_eq!(ArrowSlabHeader::from_le_bytes(&wire).unwrap(), hdr);
+    assert!(hdr.validate().is_ok());
+    assert_eq!(ArrowSlabHeader { magic: *b"NOPE", ..hdr }.validate(), Err(RefusalCode::EB10BlackboardAlignment));
+    assert_eq!(ArrowSlabHeader { offset_bytes: 65, ..hdr }.validate(), Err(RefusalCode::EB10BlackboardAlignment));
+    assert_eq!(ArrowSlabHeader { alignment_bytes: 32, ..hdr }.validate(), Err(RefusalCode::EB10BlackboardAlignment));
+    assert_eq!(ArrowSlabHeader { payload_len: 0, ..hdr }.validate(), Err(RefusalCode::EB10BlackboardAlignment));
+    let mut bad_wire = wire;
+    bad_wire[63] = 0x01;
+    assert_eq!(ArrowSlabHeader::from_le_bytes(&bad_wire), Err(RefusalCode::EB10BlackboardAlignment));
 }
 
 #[test]
 fn rw_pub_05_unsealed_target_claimed_verified_0xe605() {
-    let bad = "Verified: offline replay <= 5.0 s [TARGET]\n";
-    assert_eq!(check_paper_bundle(bad), Err(RefusalCode::E605MockOrSkip));
+    let bp = &load_paper1_bundle()[1].1;
+    assert!(check_paper_bundle(bp).is_ok());
+    let bad = format!("{bp}\nVerified: offline replay <= 5.0 s [TARGET]\n");
+    assert_eq!(check_paper_bundle(&bad), Err(RefusalCode::E605MockOrSkip));
     let good = "Offline replay <= 5.0 s [TARGET] (not yet verified, Phase 0)\n";
     assert!(check_paper_bundle(good).is_ok());
 }
 
 #[test]
 fn rw_pub_06_wasm_strip_does_not_hide_secret_0xe549() {
-    let fake_stripped_wasm = b"\0asm\x01\0\0\0data:PRIVATE_PROPRIETARY_KEY_SEED";
+    let wasm_path =
+        repo_root().join("affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm");
+    let real_wasm = std::fs::read(&wasm_path).expect("compiled gatekeeper wasm on disk");
+    assert!(real_wasm.starts_with(b"\0asm\x01\0\0\0"));
+    assert!(real_wasm.len() > 1024);
+    assert!(refuse_secret_in_wasm(
+        &real_wasm,
+        &[b"PRIVATE_PROPRIETARY_KEY_SEED", b"BEGIN PRIVATE KEY"]
+    )
+    .is_ok());
+
+    let mut poisoned = real_wasm.clone();
+    let name = b"secret";
+    let payload = b"PRIVATE_PROPRIETARY_KEY_SEED";
+    poisoned.push(0x00);
+    poisoned.push((1 + name.len() + payload.len()) as u8);
+    poisoned.push(name.len() as u8);
+    poisoned.extend_from_slice(name);
+    poisoned.extend_from_slice(payload);
+
+    let dir = tempfile::tempdir().unwrap();
+    let tmp_wasm = dir.path().join("mutated_secret.wasm");
+    std::fs::write(&tmp_wasm, &poisoned).unwrap();
+    let read_back = std::fs::read(&tmp_wasm).unwrap();
+
     assert_eq!(
-        refuse_secret_in_wasm(fake_stripped_wasm, &[b"private_proprietary_key_seed"]),
+        refuse_secret_in_wasm(&read_back, &[b"private_proprietary_key_seed"]),
         Err(RefusalCode::E549SecretSpill)
     );
     assert_eq!(
-        refuse_secret_in_wasm(fake_stripped_wasm, &[]),
+        refuse_secret_in_wasm(&read_back, &[]),
         Err(RefusalCode::E501BadEnvelope)
     );
-    assert!(refuse_secret_in_wasm(b"\0asm\x01\0\0\0clean", &[b"PRIVATE_PROPRIETARY_KEY_SEED"]).is_ok());
+    assert_eq!(
+        refuse_secret_in_wasm(&read_back, &[b""]),
+        Err(RefusalCode::E501BadEnvelope)
+    );
 }

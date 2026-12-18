@@ -14,7 +14,8 @@
 
 #![allow(clippy::indexing_slicing)]
 
-use affidavit_ring0::ct_zeroize_bytes;
+use affidavit_ring0::{ct_zeroize_bytes, RefusalCode};
+use zeroize::Zeroizing;
 
 /// Maximum secret byte length supported by fixed stack buffers (`64 B`).
 pub const MAX_SECRET_BYTES: usize = 64;
@@ -24,33 +25,33 @@ pub const MAX_CUSTODIAN_ID_BYTES: usize = 32;
 pub const MAX_SIG_BYTES: usize = 4627;
 
 /// Refusal: malformed envelope or invalid parameters.
-pub const ERR_MALFORMED_ENVELOPE: u16 = 0xE501;
+pub const ERR_MALFORMED_ENVELOPE: u16 = RefusalCode::E501BadEnvelope as u16;
 /// Refusal: invalid dealer share signature.
-pub const ERR_SIGNATURE_INVALID: u16 = 0xE502;
+pub const ERR_SIGNATURE_INVALID: u16 = RefusalCode::E502InvalidSignature as u16;
 /// Refusal: reconstructed secret commitment mismatch.
-pub const ERR_DIGEST_MISMATCH: u16 = 0xE503;
+pub const ERR_DIGEST_MISMATCH: u16 = RefusalCode::E503DigestMismatch as u16;
 /// Refusal: secret length or buffer capacity exhausted.
-pub const ERR_CAPACITY_EXHAUSTED: u16 = 0xE507;
+pub const ERR_CAPACITY_EXHAUSTED: u16 = RefusalCode::E507SizeOrTrapLimit as u16;
 /// Refusal: unauthorized custodian.
-pub const ERR_UNAUTHORIZED_OPERATION: u16 = 0xE541;
+pub const ERR_UNAUTHORIZED_OPERATION: u16 = RefusalCode::E541UnauthorizedCaller as u16;
 /// Refusal: stale, zero, or mismatched key/share epoch.
-pub const ERR_STALE_LEASE_EPOCH: u16 = 0xE546;
+pub const ERR_STALE_LEASE_EPOCH: u16 = RefusalCode::E546StaleOrDestroyedEpoch as u16;
 /// Refusal: secret spill guard.
-pub const ERR_SECRET_SPILL: u16 = 0xE549;
+pub const ERR_SECRET_SPILL: u16 = RefusalCode::E549SecretSpill as u16;
 /// Refusal: quorum failure or blackout window active.
-pub const ERR_QUORUM_OR_BLACKOUT: u16 = 0xE550;
+pub const ERR_QUORUM_OR_BLACKOUT: u16 = RefusalCode::E550BlackoutOrQuorum as u16;
 /// Refusal: signing/stateful key escrow forbidden.
-pub const ERR_NON_HW_STATEFUL_KEY: u16 = 0xE822;
+pub const ERR_NON_HW_STATEFUL_KEY: u16 = RefusalCode::E822NonHsmLmsSigning as u16;
 /// Refusal: epoch PRK escrow forbidden.
-pub const ERR_PRK_EXPORT_FORBIDDEN: u16 = 0xEB02;
+pub const ERR_PRK_EXPORT_FORBIDDEN: u16 = RefusalCode::EB02HybridCombinerOrder as u16;
 /// Refusal: post-recovery rotation required or epoch exhausted.
-pub const ERR_ROTATE_REQUIRED: u16 = 0xEB03;
+pub const ERR_ROTATE_REQUIRED: u16 = RefusalCode::EB03RotationOrIvRekey as u16;
 /// Refusal: revoked or destroyed key.
-pub const ERR_REVOKED_OR_DESTROYED: u16 = 0xEB04;
+pub const ERR_REVOKED_OR_DESTROYED: u16 = RefusalCode::EB04RevokedKey as u16;
 /// Refusal: invalid, zeroed, or stuck-constant entropy/salt buffer.
-pub const ERR_SELFTEST_OR_ENTROPY: u16 = 0xEB07;
+pub const ERR_SELFTEST_OR_ENTROPY: u16 = RefusalCode::EB07SelfTestFailure as u16;
 /// Refusal: raw XOR mutation on active AEAD key forbidden.
-pub const ERR_RAW_KEY_XOR: u16 = 0xEB08;
+pub const ERR_RAW_KEY_XOR: u16 = RefusalCode::EB08CtrtXorDefect as u16;
 
 /// Key classification checked before any split or reconstruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,8 +98,7 @@ pub struct EscrowRefusal {
     pub reason: &'static str,
 }
 
-/// Fixed-size Shamir share buffer. Custom `Debug` redacts `y` (`0xE549`); `Drop` zeroizes `y` (`0xEB0B`).
-#[derive(Clone)]
+/// Fixed-size Shamir share buffer (no `Clone`/`Copy`). Custom `Debug` redacts `y` (`0xE549`); `Drop` zeroizes `y` (`0xEB0B`).
 pub struct ShamirShare {
     /// Key identifier.
     pub key_id: [u8; 32],
@@ -185,9 +185,9 @@ pub struct RecoveredDek {
 }
 
 impl RecoveredDek {
-    /// Borrow reconstructed secret bytes inside the controlled scope.
+    /// Internal view of reconstructed secret bytes (external callers must use [`Self::expose_for_epoch`]).
     #[must_use]
-    pub fn as_slice(&self) -> &[u8] {
+    fn as_slice(&self) -> &[u8] {
         &self.bytes[..self.len]
     }
 
@@ -405,9 +405,10 @@ pub fn lagrange_interpolate_core(
 }
 
 /// Encode exact 158-byte canonical share payload signed by the dealer (`ML-DSA-87`).
+/// Wrapped in `Zeroizing` so secret `share.y` bytes are wiped on drop (`0xEB0B`).
 #[must_use]
-pub fn canonical_share_sign_bytes(share: &ShamirShare) -> [u8; 158] {
-    let mut out = [0u8; 158];
+pub fn canonical_share_sign_bytes(share: &ShamirShare) -> Zeroizing<[u8; 158]> {
+    let mut out = Zeroizing::new([0u8; 158]);
     out[0..17].copy_from_slice(b"AFF-SHAMIR-SHR-V1");
     out[17..49].copy_from_slice(&share.key_id);
     out[49..81].copy_from_slice(&share.custodian_id);

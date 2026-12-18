@@ -6,7 +6,8 @@
 pub enum Refusal {
     /// `0xE501` input not aligned.
     Unaligned = 0xE501,
-    /// `0xE502` input truncated.
+    /// `0xE502` input truncated (legacy `v26.12.8` core band; distinct from
+    /// `affidavit_ring0::RefusalCode::E502InvalidSignature` in `v26.12.18`).
     Truncated = 0xE502,
     /// `0xE503` bad header sentinel.
     BadSentinel = 0xE503,
@@ -48,7 +49,9 @@ pub enum Refusal {
     BadAlgSuite = 0xE515,
     /// `0xE516` bad length.
     BadLength = 0xE516,
-    /// `0xE517` bad signature.
+    /// `0xE517` bad signature (legacy `v26.12.8` core band; maps to
+    /// `affidavit_ring0::RefusalCode::E502InvalidSignature` (`0xE502`) at the
+    /// `v26.12.18` Ring 0 / `PQC-CLM-RFC-0001` boundary).
     BadSignature = 0xE517,
     /// `0xE518` meter tamper.
     MeterTamper = 0xE518,

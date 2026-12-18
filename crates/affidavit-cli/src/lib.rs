@@ -201,6 +201,67 @@ pub fn check_no_legacy_duplicates(active_bins: &[&str]) -> Result<(), RefusalCod
     Ok(())
 }
 
+/// Summary counts from a real filesystem scan for [`RETIRED_LEGACY_ARTIFACTS`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LegacyScanReport {
+    /// Existing directories opened and scanned.
+    pub dirs_scanned: usize,
+    /// Directory entries inspected across all scanned directories.
+    pub entries_scanned: usize,
+    /// Candidate directories skipped because they did not exist or were not directories.
+    pub dirs_skipped: usize,
+}
+
+/// Scan `dirs` (non-recursively, inspecting entry names without following symlinks)
+/// for any artifact listed in [`RETIRED_LEGACY_ARTIFACTS`] (`0xEB0D`).
+pub fn scan_dirs_for_legacy_artifacts(
+    dirs: &[std::path::PathBuf],
+) -> Result<LegacyScanReport, (RefusalCode, String)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut report = LegacyScanReport {
+        dirs_scanned: 0,
+        entries_scanned: 0,
+        dirs_skipped: 0,
+    };
+    for dir in dirs {
+        if dir.as_os_str().is_empty() || !seen.insert(dir.clone()) {
+            continue;
+        }
+        let read = match std::fs::read_dir(dir) {
+            Ok(rd) => rd,
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    || e.kind() == std::io::ErrorKind::NotADirectory =>
+            {
+                report.dirs_skipped = report.dirs_skipped.saturating_add(1);
+                continue;
+            }
+            Err(e) => {
+                return Err((
+                    RefusalCode::EB0DLegacyDuplicateActive,
+                    format!("{}: {e}", dir.display()),
+                ));
+            }
+        };
+        report.dirs_scanned = report.dirs_scanned.saturating_add(1);
+        for entry in read {
+            let entry = entry.map_err(|e| {
+                (
+                    RefusalCode::EB0DLegacyDuplicateActive,
+                    format!("{}: {e}", dir.display()),
+                )
+            })?;
+            report.entries_scanned = report.entries_scanned.saturating_add(1);
+            let name = entry.file_name();
+            let lossy = name.to_string_lossy();
+            if let Err(code) = check_no_legacy_duplicates(&[lossy.as_ref()]) {
+                return Err((code, entry.path().display().to_string()));
+            }
+        }
+    }
+    Ok(report)
+}
+
 /// Reject fenced-out crates inside Ring 0 / production WASM dependency lists (`0xEB0E`).
 pub fn check_fenced_boundaries(deps: &[&str]) -> Result<(), RefusalCode> {
     for &d in deps {

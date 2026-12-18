@@ -1,6 +1,7 @@
 # Read-only projection (chmod 0444) generated via ggen 26.11.5 template.
 # Do not edit manually. Any byte drift triggers 0xE811.
 [projection_seal]
+source_graph = "../ontology/affidavit_v26_12_18.ttl"
 source_graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
 source_graph_sha512 = "{{ source_graph_sha512 }}"
 dcat_enabled = false

@@ -65,11 +65,18 @@ pub fn mldsa87_keygen(seed: &[u8; MLDSA87_SEED_LEN]) -> (MlDsa87Secret, [u8; MLD
     (secret, pk)
 }
 
-/// Pure ML-DSA-87 sign of `msg` under context `ctx` (at most 255 bytes).
+/// Pure ML-DSA-87 sign of `msg` under context `ctx` (at most 255 bytes) into caller stack buffer.
 ///
+/// Zero heap allocations when `ml-dsa/alloc` is disabled (workspace default).
 /// Refusals: `BadLength` (ctx too long or unexpected signature size),
 /// `BadSignature` (the crate refused to sign), `Unsupported` (hedged mode).
-pub fn mldsa87_sign(sk: &MlDsa87Secret, msg: &[u8], ctx: &[u8], mode: SignMode) -> Result<Vec<u8>> {
+pub fn mldsa87_sign_into(
+    sk: &MlDsa87Secret,
+    msg: &[u8],
+    ctx: &[u8],
+    mode: SignMode,
+    out: &mut [u8; MLDSA87_SIG_LEN],
+) -> Result<()> {
     if ctx.len() > 255 {
         return Err(Refusal::BadLength);
     }
@@ -80,13 +87,25 @@ pub fn mldsa87_sign(sk: &MlDsa87Secret, msg: &[u8], ctx: &[u8], mode: SignMode) 
             let sig = esk
                 .sign_deterministic(msg, ctx)
                 .map_err(|_| Refusal::BadSignature)?;
-            let out = sig.encode().as_slice().to_vec();
-            if out.len() != MLDSA87_SIG_LEN {
+            let enc = sig.encode();
+            let src = enc.as_slice();
+            if src.len() != MLDSA87_SIG_LEN {
                 return Err(Refusal::BadLength);
             }
-            Ok(out)
+            out.copy_from_slice(src);
+            Ok(())
         }
     }
+}
+
+/// Pure ML-DSA-87 sign of `msg` under context `ctx` (at most 255 bytes).
+///
+/// Refusals: `BadLength` (ctx too long or unexpected signature size),
+/// `BadSignature` (the crate refused to sign), `Unsupported` (hedged mode).
+pub fn mldsa87_sign(sk: &MlDsa87Secret, msg: &[u8], ctx: &[u8], mode: SignMode) -> Result<Vec<u8>> {
+    let mut out = [0u8; MLDSA87_SIG_LEN];
+    mldsa87_sign_into(sk, msg, ctx, mode, &mut out)?;
+    Ok(out.to_vec())
 }
 
 /// Pure ML-DSA-87 verify of `sig` over `msg` under context `ctx`.

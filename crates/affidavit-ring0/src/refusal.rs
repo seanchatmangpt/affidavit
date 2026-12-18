@@ -20,7 +20,8 @@ pub enum RefusalCode {
     Nominal = 0x0000_0000,
     /// Bad CBOR / wire envelope framing.
     E501BadEnvelope = 0xE501,
-    /// Invalid signature.
+    /// Invalid signature (`v26.12.18` Ring 0 / `PQC-CLM-RFC-0001` band; corresponds to
+    /// `affidavit_core::Refusal::BadSignature` (`0xE517`), NOT `Refusal::Truncated` (`0xE502`)).
     E502InvalidSignature = 0xE502,
     /// Digest mismatch.
     E503DigestMismatch = 0xE503,

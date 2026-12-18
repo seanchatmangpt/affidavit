@@ -43,26 +43,51 @@ mod rt {
     // SAFETY: allocations are carved from disjoint ranges of the static arena.
     unsafe impl GlobalAlloc for Bump {
         unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+            let size = layout.size();
+            if size == 0 {
+                return core::ptr::null_mut();
+            }
             let align = layout.align().max(1);
             let cur = self.off.load(Ordering::Relaxed);
             let base = self.arena.0.get() as usize;
-            let start = match (base + cur).checked_add(align - 1) {
-                Some(v) => v & !(align - 1),
-                None => return core::ptr::null_mut(),
+            let Some(arena_end) = base.checked_add(ARENA) else {
+                return core::ptr::null_mut();
             };
-            let end = match start.checked_add(layout.size()) {
-                Some(v) => v,
-                None => return core::ptr::null_mut(),
+            let Some(cur_addr) = base.checked_add(cur) else {
+                return core::ptr::null_mut();
             };
-            if end > base + ARENA {
+            let Some(aligned) = cur_addr.checked_add(align - 1) else {
+                return core::ptr::null_mut();
+            };
+            let start = aligned & !(align - 1);
+            let Some(end) = start.checked_add(size) else {
+                return core::ptr::null_mut();
+            };
+            if end > arena_end {
                 return core::ptr::null_mut();
             }
-            self.off.store(end - base, Ordering::Relaxed);
-            self.live.fetch_add(1, Ordering::Relaxed);
+            let Some(next_off) = end.checked_sub(base) else {
+                return core::ptr::null_mut();
+            };
+            let live = self.live.load(Ordering::Relaxed);
+            let Some(next_live) = live.checked_add(1) else {
+                return core::ptr::null_mut();
+            };
+            self.off.store(next_off, Ordering::Relaxed);
+            self.live.store(next_live, Ordering::Relaxed);
             start as *mut u8
         }
-        unsafe fn dealloc(&self, _ptr: *mut u8, _layout: Layout) {
-            if self.live.fetch_sub(1, Ordering::Relaxed) == 1 {
+        unsafe fn dealloc(&self, _ptr: *mut u8, layout: Layout) {
+            if layout.size() == 0 {
+                return;
+            }
+            let live = self.live.load(Ordering::Relaxed);
+            if live == 0 {
+                return;
+            }
+            let next = live - 1;
+            self.live.store(next, Ordering::Relaxed);
+            if next == 0 {
                 self.off.store(0, Ordering::Relaxed);
             }
         }
@@ -172,11 +197,11 @@ pub unsafe extern "C" fn verify_foundry_pqc2(
     }
 }
 
-/// Export: strict low-s P-256 presence verify.
+/// Export: retired P-256 presence verify (always refuses with `0xE820` downgrade).
 ///
 /// # Safety
-/// `public_key` valid for `public_key_len` bytes (SEC1, 33 or 65);
-/// `prehash` valid for 32 bytes; `signature` valid for 64 bytes (r||s).
+/// Pointer arguments are never dereferenced. Non-null arguments return
+/// `ALGORITHM_DOWNGRADE` (`-0xE820`); null or zero-length `public_key` returns `NULL_PTR`.
 #[no_mangle]
 #[allow(unsafe_code)]
 pub unsafe extern "C" fn verify_presence_es256(
@@ -188,15 +213,7 @@ pub unsafe extern "C" fn verify_presence_es256(
     if public_key.is_null() || prehash.is_null() || signature.is_null() || public_key_len == 0 {
         return NULL_PTR;
     }
-    let pk = core::slice::from_raw_parts(public_key, public_key_len);
-    let mut h = [0u8; 32];
-    let mut s = [0u8; 64];
-    h.copy_from_slice(core::slice::from_raw_parts(prehash, 32));
-    s.copy_from_slice(core::slice::from_raw_parts(signature, 64));
-    match verify_presence_strict(pk, &h, &s) {
-        Ok(()) => VERIFY_OK,
-        Err(code) => code,
-    }
+    ALGORITHM_DOWNGRADE
 }
 
 /// ABI revision for host capability negotiation.

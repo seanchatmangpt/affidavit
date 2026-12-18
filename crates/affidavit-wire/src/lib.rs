@@ -123,7 +123,11 @@ impl Iv96 {
     }
 }
 
-/// Canonical 192-byte (`3 × 64 B`) `AoQ1 v4` wire header codec.
+/// `PQC-CLM-RFC-0001` (Paper 1 `test_vectors.json` v3) 192-byte (`3 × 64 B`)
+/// big-endian wire header (`mode`/`slot`/`flags`/`payload_len`/`epoch`/`chain_sha512`/`reserved[104]`).
+///
+/// NOT wire-compatible with `affidavit_core::aoq1_v4::Aoq1Header` (LE, `LOUP v2`)
+/// or `affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix` (BE, `AOQ1-V4-RFC-0001`).
 #[repr(C, align(64))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Aoq1Header192 {

@@ -1,8 +1,9 @@
-//! `affidavit-ffi-wasm` — Single C-ABI / `wasm32-wasip1` facade (`cdylib` + `rlib`).
+//! `affidavit-ffi-wasm` — C-ABI / `wasm32-wasip1` alignment-constant stub (`cdylib` + `rlib`).
 //!
-//! Defines the 64-byte cache-line-aligned Arrow Blackboard C-ABI header and
-//! enforces WASM size (`8..=524,288 B`), trap ceiling (`<= 64`), and zero-secret
-//! rules. `wasm-strip` / `wasm-opt -Oz` are density tools ONLY, never IP secrecy.
+//! Honest scope: exports ABI version (`2`), Blackboard alignment (`64`), and a 4-integer
+//! `validate_blackboard_slab` wrapper — NOT a linked crypto facade (does not depend on
+//! `affidavit-core` or `affidavit-gatekeeper-wasm`). Also hosts `ArrowSlabHeader` and
+//! static limit/marker helpers. `wasm-strip` / `wasm-opt -Oz` are density tools ONLY, never IP secrecy.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
@@ -15,10 +16,11 @@ use affidavit_wire::{validate_blackboard_slab, BlackboardSlabDesc, BLACKBOARD_AL
 pub const WASM_MAX_BYTES: usize = 524_288;
 /// Minimum valid WASM module header size (`\0asm\x01\0\0\0`).
 pub const WASM_MIN_BYTES: usize = 8;
-/// Maximum allowed WebAssembly trap instructions (`[TARGET]`).
+/// Static policy threshold for WebAssembly trap instructions (`<= 64`; NOT measured on
+/// any binary by this crate — `affidavit-gatekeeper-wasm` currently has `107` decoded traps).
 pub const WASM_MAX_TRAPS: usize = 64;
 
-/// C-ABI exported facade version (`2`).
+/// C-ABI exported stub header version (`2`).
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn affidavit_ffi_abi_version() -> u32 {

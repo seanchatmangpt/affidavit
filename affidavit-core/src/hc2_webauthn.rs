@@ -120,7 +120,8 @@ fn eq(a: &[u8], b: &[u8]) -> bool {
     bool::from(a.ct_eq(b))
 }
 
-// Standalone SHA-256 retired (0xE820 ALGORITHM_DOWNGRADE).
+// Standalone SHA-256 helper retired (policy class 0xE820 ALGORITHM_DOWNGRADE;
+// this module collapses all runtime verification refusals to Refusal::Hc2Refused / 0xE51C).
 
 fn b64url_first32(c: &[u8; 64]) -> [u8; 43] {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -676,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn refuses_es256_retired_0xe820() {
+    fn refuses_es256_retired_as_hc2_refused_0xe51c() {
         let f = build(FLAG_UP | FLAG_UV, 10, false);
         assert_eq!(hc2_verify(&f.env, &pol(&f)), Err(Refusal::Hc2Refused));
         assert_eq!(hc2_verify_counted(&f.env, &pol(&f)), Err(Refusal::Hc2Refused));

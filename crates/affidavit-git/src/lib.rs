@@ -14,12 +14,17 @@
 use affidavit_ring0::{sha512_digest, RefusalCode};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::JoinHandle;
 
 const DOMAIN_LEAF: &[u8] = b"AFF-GIT-LEAF-V2\0";
 const DOMAIN_NODE: &[u8] = b"AFF-GIT-NODE-V2\0";
 const DOMAIN_ROOT: &[u8] = b"AFF-GIT-ROOT-V2\0";
 const MAX_BLOB_BYTES: usize = 64 * 1024 * 1024;
+const MAX_LS_TREE_BYTES: usize = 64 * 1024 * 1024;
+const MAX_HEADER_LINE_BYTES: usize = 256;
+const MAX_STDERR_BYTES: usize = 16 * 1024;
+const SAFE_GIT_PATHS: &[&str] = &["/usr/bin/git", "/bin/git"];
 
 /// One attested committed tree entry from `HEAD`.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -121,30 +126,22 @@ pub fn compute_merkle_root(mut leaves: Vec<MerkleLeaf>) -> Result<[u8; 64], Refu
     Ok(*sha512_digest(&final_buf).as_bytes())
 }
 
-fn hardened_git(repo: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    for var in [
-        "GIT_DIR",
-        "GIT_WORK_TREE",
-        "GIT_COMMON_DIR",
-        "GIT_OBJECT_DIRECTORY",
-        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-        "GIT_INDEX_FILE",
-        "GIT_REPLACE_REF_BASE",
-        "GIT_CONFIG",
-        "GIT_CONFIG_GLOBAL",
-        "GIT_CONFIG_SYSTEM",
-        "GIT_CONFIG_COUNT",
-        "GIT_CONFIG_PARAMETERS",
-        "GIT_EXEC_PATH",
-        "GIT_GRAFT_FILE",
-        "GIT_SHALLOW_FILE",
-        "GIT_NAMESPACE",
-        "GIT_PREFIX",
-    ] {
-        cmd.env_remove(var);
+fn resolve_git_bin() -> Result<&'static Path, RefusalCode> {
+    for p in SAFE_GIT_PATHS {
+        let candidate = Path::new(p);
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
     }
-    cmd.env("LC_ALL", "C")
+    Err(RefusalCode::E547BrokenCausalLink)
+}
+
+fn hardened_git(repo: &Path) -> Result<Command, RefusalCode> {
+    let git_bin = resolve_git_bin()?;
+    let mut cmd = Command::new(git_bin);
+    cmd.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("LC_ALL", "C")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_SYSTEM", "/dev/null")
@@ -169,7 +166,7 @@ fn hardened_git(repo: &Path) -> Command {
         .arg("safe.bareRepository=explicit")
         .arg("-C")
         .arg(repo);
-    cmd
+    Ok(cmd)
 }
 
 fn is_valid_oid(s: &str) -> bool {
@@ -178,11 +175,137 @@ fn is_valid_oid(s: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-fn run_git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, RefusalCode> {
-    let out = hardened_git(repo)
-        .args(args)
-        .output()
+struct GitOutput {
+    status: ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn read_bounded<R: Read>(mut reader: R, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if out.len() < max_bytes {
+            let take = (max_bytes - out.len()).min(n);
+            if let Some(chunk) = buf.get(..take) {
+                out.extend_from_slice(chunk);
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn read_line_bounded<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> Result<usize, RefusalCode> {
+    buf.clear();
+    let cap = (max_bytes as u64).saturating_add(1);
+    let n = reader
+        .take(cap)
+        .read_until(b'\n', buf)
         .map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    if n == 0 {
+        return Ok(0);
+    }
+    if buf.len() > max_bytes {
+        return Err(RefusalCode::E507SizeOrTrapLimit);
+    }
+    if !buf.ends_with(b"\n") {
+        return Err(RefusalCode::E503DigestMismatch);
+    }
+    Ok(n)
+}
+
+struct ChildGuard {
+    child: Option<Child>,
+    writer: Option<JoinHandle<std::io::Result<()>>>,
+    stderr_reader: Option<JoinHandle<std::io::Result<Vec<u8>>>>,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self {
+            child: Some(child),
+            writer: None,
+            stderr_reader: None,
+        }
+    }
+
+    fn finish(mut self) -> Result<(ExitStatus, Vec<u8>, std::io::Result<()>), RefusalCode> {
+        let write_res = match self.writer.take() {
+            Some(h) => h.join().map_err(|_| RefusalCode::E547BrokenCausalLink)?,
+            None => Ok(()),
+        };
+        let stderr = match self.stderr_reader.take() {
+            Some(h) => h
+                .join()
+                .map_err(|_| RefusalCode::E547BrokenCausalLink)?
+                .map_err(|_| RefusalCode::E547BrokenCausalLink)?,
+            None => Vec::new(),
+        };
+        let mut child = self.child.take().ok_or(RefusalCode::E547BrokenCausalLink)?;
+        let status = child.wait().map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+        Ok((status, stderr, write_res))
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(h) = self.writer.take() {
+            let _ = h.join();
+        }
+        if let Some(h) = self.stderr_reader.take() {
+            let _ = h.join();
+        }
+    }
+}
+
+fn run_git_output(repo: &Path, args: &[&str], max_stdout: usize) -> Result<GitOutput, RefusalCode> {
+    let child = hardened_git(repo)?
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    let mut guard = ChildGuard::new(child);
+    let stdout_pipe = guard
+        .child
+        .as_mut()
+        .and_then(|c| c.stdout.take())
+        .ok_or(RefusalCode::E547BrokenCausalLink)?;
+    let stderr_pipe = guard
+        .child
+        .as_mut()
+        .and_then(|c| c.stderr.take())
+        .ok_or(RefusalCode::E547BrokenCausalLink)?;
+    guard.stderr_reader = Some(std::thread::spawn(move || {
+        read_bounded(stderr_pipe, MAX_STDERR_BYTES)
+    }));
+    let stdout =
+        read_bounded(stdout_pipe, max_stdout).map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    let (status, stderr, _) = guard.finish()?;
+    Ok(GitOutput {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+fn run_git_bytes(repo: &Path, args: &[&str], max_stdout: usize) -> Result<Vec<u8>, RefusalCode> {
+    let out = run_git_output(repo, args, max_stdout)?;
     if !out.status.success() {
         return Err(RefusalCode::E547BrokenCausalLink);
     }
@@ -191,25 +314,36 @@ fn run_git_bytes(repo: &Path, args: &[&str]) -> Result<Vec<u8>, RefusalCode> {
 
 /// Attest the immutable committed `HEAD` tree of `repo` using `git ls-tree` + `git cat-file --batch`.
 pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
-    let oid_bytes = run_git_bytes(repo, &["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"])?;
+    let oid_bytes = run_git_bytes(
+        repo,
+        &["rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"],
+        128,
+    )?;
     let oid_raw = String::from_utf8(oid_bytes).map_err(|_| RefusalCode::E547BrokenCausalLink)?;
     let commit_oid = oid_raw.strip_suffix('\n').unwrap_or(&oid_raw).to_string();
     if !is_valid_oid(&commit_oid) {
         return Err(RefusalCode::E547BrokenCausalLink);
     }
 
-    let branch = match hardened_git(repo)
-        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .output()
-    {
-        Ok(o) if o.status.success() => {
-            let s = String::from_utf8(o.stdout).map_err(|_| RefusalCode::E501BadEnvelope)?;
-            s.strip_suffix('\n').unwrap_or(&s).to_string()
+    let sym = run_git_output(repo, &["symbolic-ref", "--quiet", "--short", "--", "HEAD"], 4096)?;
+    let branch = if sym.status.success() {
+        let s = String::from_utf8(sym.stdout).map_err(|_| RefusalCode::E501BadEnvelope)?;
+        let b = s.strip_suffix('\n').unwrap_or(&s);
+        if b.is_empty() || b.contains(['\0', '\r', '\n']) {
+            return Err(RefusalCode::E501BadEnvelope);
         }
-        _ => "HEAD".to_string(),
+        b.to_string()
+    } else if sym.status.code() == Some(1) && sym.stdout.is_empty() && sym.stderr.is_empty() {
+        "HEAD".to_string()
+    } else {
+        return Err(RefusalCode::E547BrokenCausalLink);
     };
 
-    let tree_raw = run_git_bytes(repo, &["ls-tree", "-r", "-z", "--full-tree", &commit_oid])?;
+    let tree_raw = run_git_bytes(
+        repo,
+        &["ls-tree", "-r", "-z", "--full-tree", "--end-of-options", &commit_oid],
+        MAX_LS_TREE_BYTES,
+    )?;
     let mut entries: Vec<(u32, String, String)> = Vec::new();
     let mut blob_oids: Vec<String> = Vec::new();
 
@@ -247,42 +381,59 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
     }
 
     // Read all committed blobs in one `git cat-file --batch` subprocess.
+    // Note: `git cat-file --batch` rejects `--end-of-options` (exit 129) and takes no positional args.
     let mut leaves = Vec::with_capacity(entries.len());
-    let mut child = hardened_git(repo)
+    let child = hardened_git(repo)?
         .args(["cat-file", "--batch"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    let mut guard = ChildGuard::new(child);
+    let stdin = guard
+        .child
+        .as_mut()
+        .and_then(|c| c.stdin.take())
+        .ok_or(RefusalCode::E547BrokenCausalLink)?;
+    let stdout = guard
+        .child
+        .as_mut()
+        .and_then(|c| c.stdout.take())
+        .ok_or(RefusalCode::E547BrokenCausalLink)?;
+    let stderr = guard
+        .child
+        .as_mut()
+        .and_then(|c| c.stderr.take())
+        .ok_or(RefusalCode::E547BrokenCausalLink)?;
 
-    let stdin = child.stdin.take().ok_or(RefusalCode::E547BrokenCausalLink)?;
-    let stdout = child.stdout.take().ok_or(RefusalCode::E547BrokenCausalLink)?;
-    let writer = std::thread::spawn(move || -> std::io::Result<()> {
+    guard.stderr_reader = Some(std::thread::spawn(move || {
+        read_bounded(stderr, MAX_STDERR_BYTES)
+    }));
+    guard.writer = Some(std::thread::spawn(move || -> std::io::Result<()> {
         let mut w = stdin;
         for oid in &blob_oids {
             w.write_all(oid.as_bytes())?;
             w.write_all(b"\n")?;
         }
         w.flush()
-    });
+    }));
 
     let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
+    let mut line = Vec::with_capacity(MAX_HEADER_LINE_BYTES);
     for (mode, path, obj_oid) in entries {
         if mode == 0o160000 {
             let digest = *sha512_digest(obj_oid.as_bytes()).as_bytes();
             leaves.push(MerkleLeaf { mode, path, sha512: digest });
             continue;
         }
-        line.clear();
-        let n = reader
-            .read_line(&mut line)
-            .map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+        let n = read_line_bounded(&mut reader, &mut line, MAX_HEADER_LINE_BYTES)?;
         if n == 0 {
             return Err(RefusalCode::E547BrokenCausalLink);
         }
-        let header = line.strip_suffix('\n').ok_or(RefusalCode::E503DigestMismatch)?;
+        let header_bytes = line.strip_suffix(b"\n").ok_or(RefusalCode::E503DigestMismatch)?;
+        let header =
+            std::str::from_utf8(header_bytes).map_err(|_| RefusalCode::E503DigestMismatch)?;
         let mut hp = header.split(' ');
         let ret_oid = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
         let ret_type = hp.next().ok_or(RefusalCode::E503DigestMismatch)?;
@@ -309,9 +460,16 @@ pub fn attest_repo(repo: &Path) -> Result<GitAttestation, RefusalCode> {
         leaves.push(MerkleLeaf { mode, path, sha512: digest });
     }
 
-    let join_res = writer.join().map_err(|_| RefusalCode::E547BrokenCausalLink)?;
-    join_res.map_err(|_| RefusalCode::E547BrokenCausalLink)?;
-    let status = child.wait().map_err(|_| RefusalCode::E547BrokenCausalLink)?;
+    // Verify clean EOF after last blob (reject unexpected trailing bytes).
+    let mut trailing = [0u8; 1];
+    match reader.read_exact(&mut trailing) {
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {}
+        Ok(()) => return Err(RefusalCode::E503DigestMismatch),
+        Err(_) => return Err(RefusalCode::E547BrokenCausalLink),
+    }
+
+    let (status, _stderr, write_res) = guard.finish()?;
+    write_res.map_err(|_| RefusalCode::E547BrokenCausalLink)?;
     if !status.success() {
         return Err(RefusalCode::E547BrokenCausalLink);
     }

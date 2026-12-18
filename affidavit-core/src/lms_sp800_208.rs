@@ -111,16 +111,17 @@ fn head(a: &[u8; 32], n: usize) -> Result<&[u8]> {
     a.get(..n).ok_or(Refusal::LmsFail)
 }
 
-/// RFC 8554 coef(S, i, w) over Q || checksum.
+/// RFC 8554 coef(S, i, w) over Q || checksum (for w in {1, 2, 4, 8}; branchless/div-free).
 fn coef(q: &[u8], ck: &[u8; 2], i: usize, w: u32) -> u32 {
-    let bit = i * (w as usize);
-    let idx = bit / 8;
+    let w_usize = w as usize;
+    let bit = i.saturating_mul(w_usize);
+    let idx = bit >> 3;
     let byte = if idx < q.len() {
         q.get(idx).copied().unwrap_or(0)
     } else {
-        ck.get(idx - q.len()).copied().unwrap_or(0)
+        ck.get(idx.saturating_sub(q.len())).copied().unwrap_or(0)
     };
-    let shift = 8 - (w as usize * ((bit / (w as usize)) % (8 / w as usize)) + w as usize);
+    let shift = 8usize.saturating_sub((bit & 7).saturating_add(w_usize));
     (u32::from(byte) >> shift) & ((1u32 << w) - 1)
 }
 

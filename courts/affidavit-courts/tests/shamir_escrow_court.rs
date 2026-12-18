@@ -48,7 +48,7 @@ impl EscrowCryptoHooks for RealMlDsaHooks {
         }
         let msg = canonical_share_sign_bytes(share);
         let sig_arr: [u8; MLDSA87_SIG_LEN] = sig.try_into().unwrap();
-        mldsa87_verify(&self.dealer_pk, &msg, b"AFF-SHAMIR-ESCROW", &sig_arr).is_ok()
+        mldsa87_verify(&self.dealer_pk, msg.as_ref(), b"AFF-SHAMIR-ESCROW", &sig_arr).is_ok()
     }
 
     fn is_authorized_custodian(&self, custodian_id: &[u8; MAX_CUSTODIAN_ID_BYTES]) -> bool {
@@ -88,9 +88,23 @@ fn fixture() -> (RealMlDsaHooks, MlDsa87Secret, [[u8; MAX_CUSTODIAN_ID_BYTES]; 5
     (RealMlDsaHooks { dealer_pk: pk, authorized: custs }, sk, custs)
 }
 
+fn dup_share(s: &ShamirShare) -> ShamirShare {
+    ShamirShare {
+        key_id: s.key_id,
+        custodian_id: s.custodian_id,
+        epoch: s.epoch,
+        threshold: s.threshold,
+        total_shares: s.total_shares,
+        secret_len: s.secret_len,
+        key_class: s.key_class,
+        x: s.x,
+        y: s.y,
+    }
+}
+
 fn sign_share(sk: &MlDsa87Secret, s: &ShamirShare) -> [u8; MLDSA87_SIG_LEN] {
     let msg = canonical_share_sign_bytes(s);
-    mldsa87_sign(sk, &msg, b"AFF-SHAMIR-ESCROW", SignMode::Deterministic)
+    mldsa87_sign(sk, msg.as_ref(), b"AFF-SHAMIR-ESCROW", SignMode::Deterministic)
         .unwrap()
         .try_into()
         .unwrap()
@@ -156,7 +170,7 @@ fn deadbeef_3_of_5_all_c53_and_c52_kat() {
     for a in 0..5 {
         for b in (a + 1)..5 {
             for c in (b + 1)..5 {
-                let subset = [out[a].clone(), out[b].clone(), out[c].clone()];
+                let subset = [dup_share(&out[a]), dup_share(&out[b]), dup_share(&out[c])];
                 let sig_refs: [&[u8]; 3] = [&sigs[a], &sigs[b], &sigs[c]];
                 let rec = reconstruct_secret(
                     &hooks,
@@ -181,7 +195,7 @@ fn deadbeef_3_of_5_all_c53_and_c52_kat() {
     let mut c52 = 0usize;
     for a in 0..5 {
         for b in (a + 1)..5 {
-            let pair = [out[a].clone(), out[b].clone()];
+            let pair = [dup_share(&out[a]), dup_share(&out[b])];
             let mut bad = [0u8; 64];
             lagrange_interpolate_core(&pair, 2, 4, &mut bad);
             assert_ne!(&bad[..4], &secret, "C(5,2) pair ({},{}) matched secret", a + 1, b + 1);
@@ -206,11 +220,11 @@ fn rw_esc_01_to_13_all_negative_controls() {
     let secret = varied_bytes::<32>(0x55);
     let entropy = varied_bytes::<64>(0x33);
     let salt = varied_bytes::<32>(0x77);
-    let mut shares = vec![ShamirShare::default(); 5];
+    let mut shares: Vec<ShamirShare> = (0..5).map(|_| ShamirShare::default()).collect();
 
     // RW-ESC-01: M=1, M=0, M=4>N=3 -> 0xE501
     for (m, n) in [(1, 3), (0, 3), (4, 3)] {
-        let mut s_exact = vec![ShamirShare::default(); n as usize];
+        let mut s_exact: Vec<ShamirShare> = (0..n).map(|_| ShamirShare::default()).collect();
         let e = split_secret(
             &hooks, key_id, 1, EscrowKeyClass::ConfidentialityDek,
             &secret, m, n, &custs[..n as usize], &entropy, salt, &mut s_exact,
@@ -280,14 +294,14 @@ fn rw_esc_01_to_13_all_negative_controls() {
     );
 
     // RW-ESC-07: duplicate x AND explicit x = 0 -> 0xE501
-    let mut bad_x = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    let mut bad_x = [dup_share(&shares[0]), dup_share(&shares[1]), dup_share(&shares[2])];
     bad_x[2].x = bad_x[1].x;
     let bx2 = sign_share(&sk, &bad_x[2]);
     assert_eq!(
         reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &bad_x, &[&s0, &s1, &bx2]).unwrap_err().code,
         ERR_MALFORMED_ENVELOPE
     );
-    let mut zero_x = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    let mut zero_x = [dup_share(&shares[0]), dup_share(&shares[1]), dup_share(&shares[2])];
     zero_x[0].x = 0;
     let zx0 = sign_share(&sk, &zero_x[0]);
     assert_eq!(
@@ -296,14 +310,14 @@ fn rw_esc_01_to_13_all_negative_controls() {
     );
 
     // RW-ESC-08: duplicate custodian -> 0xE550; unauthorized -> 0xE541
-    let mut dup_c = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    let mut dup_c = [dup_share(&shares[0]), dup_share(&shares[1]), dup_share(&shares[2])];
     dup_c[2].custodian_id = dup_c[0].custodian_id;
     let dc2 = sign_share(&sk, &dup_c[2]);
     assert_eq!(
         reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &dup_c, &[&s0, &s1, &dc2]).unwrap_err().code,
         ERR_QUORUM_OR_BLACKOUT
     );
-    let mut unauth = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    let mut unauth = [dup_share(&shares[0]), dup_share(&shares[1]), dup_share(&shares[2])];
     unauth[2].custodian_id = [0xEEu8; MAX_CUSTODIAN_ID_BYTES];
     let ua2 = sign_share(&sk, &unauth[2]);
     assert_eq!(
@@ -324,7 +338,7 @@ fn rw_esc_01_to_13_all_negative_controls() {
     );
 
     // RW-ESC-10: bypass dealer sig + flip share byte -> 0xE503 commitment mismatch
-    let mut flipped_y = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    let mut flipped_y = [dup_share(&shares[0]), dup_share(&shares[1]), dup_share(&shares[2])];
     flipped_y[1].y[0] ^= 0x01;
     let bypass = BypassSigHooks(RealMlDsaHooks { dealer_pk: hooks.dealer_pk, authorized: hooks.authorized });
     assert_eq!(
@@ -333,7 +347,7 @@ fn rw_esc_01_to_13_all_negative_controls() {
     );
 
     // RW-ESC-11: stale share epoch, future header epoch, VerifyOnly, Revoked, Destroyed
-    let mut stale = [shares[0].clone(), shares[1].clone(), shares[2].clone()];
+    let mut stale = [dup_share(&shares[0]), dup_share(&shares[1]), dup_share(&shares[2])];
     stale[0].epoch = 4;
     let st0 = sign_share(&sk, &stale[0]);
     assert_eq!(
@@ -369,8 +383,9 @@ fn rw_esc_01_to_13_all_negative_controls() {
     let rec = reconstruct_secret(&hooks, &hdr, KeyLifecycleState::Active, 5, false, &shares[..3], &[&s0, &s1, &s2]).unwrap();
     let rec_dbg = format!("{rec:?}");
     assert!(rec_dbg.contains("bytes: \"[REDACTED]\""));
-    let secret_hex_lo: String = rec.as_slice().iter().map(|b| format!("{b:02x}")).collect();
-    let secret_hex_hi: String = rec.as_slice().iter().map(|b| format!("{b:02X}")).collect();
+    let exposed = rec.expose_for_epoch(5).unwrap();
+    let secret_hex_lo: String = exposed.iter().map(|b| format!("{b:02x}")).collect();
+    let secret_hex_hi: String = exposed.iter().map(|b| format!("{b:02X}")).collect();
     assert!(!rec_dbg.contains(&secret_hex_lo));
     assert!(!rec_dbg.contains(&secret_hex_hi));
 }

@@ -2,9 +2,10 @@
 
 #![forbid(unsafe_code)]
 
-use affidavit_cbom::{export_cbom, CbomAsset};
+use affidavit_cbom::{export_cbom_v2, CbomAsset, CbomComponentSpec};
 use affidavit_cli::{
-    check_paper_bundle, check_rdf_hygiene, compute_ni_sha512, verify_manifest_seal,
+    check_paper_bundle, check_rdf_hygiene, compute_ni_sha512, scan_dirs_for_legacy_artifacts,
+    verify_manifest_seal,
 };
 use affidavit_fips_selftest::run_power_up_casts;
 use affidavit_git::{attest_repo, hex128};
@@ -20,6 +21,8 @@ fn probe_local_openssl() -> Result<String, u32> {
     ] {
         if Path::new(path).exists() {
             let out = Command::new(path)
+                .env_clear()
+                .env("LC_ALL", "C")
                 .arg("version")
                 .output()
                 .map_err(|_| 0xEB0Au32)?;
@@ -54,27 +57,79 @@ const EXPECTED_CBOM_COMPONENTS: &[&str] = &[
     "affidavit_gatekeeper_verify_witness.wasm",
 ];
 
+struct ComponentMeta {
+    ctype: &'static str,
+    posture: &'static str,
+    ws_deps: &'static [&'static str],
+    alg_ids: &'static [&'static str],
+    extra: &'static [(&'static str, &'static str)],
+}
+
+fn component_meta(name: &str) -> ComponentMeta {
+    let (ctype, posture, ws_deps, alg_ids, extra) = match name {
+        "affidavit" => ("application", "crypto", &["affidavit-core"][..], &["sha-512"][..], &[][..]),
+        "affidavit-core" => ("library", "crypto", &[][..], &["ml-dsa-87", "ml-kem-1024", "aes-256-gmac", "hkdf-sha-512", "sha-512", "lms-sha256-m24", "sha-256"][..], &[][..]),
+        "affidavit-wasm" => ("library", "crypto", &["affidavit-core"][..], &["sha-512", "ml-dsa-87", "hkdf-sha-512", "lms-sha256-m24"][..], &[][..]),
+        "affidavit-gatekeeper-wasm" => ("library", "crypto", &["affidavit-core"][..], &["ml-dsa-87", "lms-sha256-m24", "sha-512", "sha-256"][..], &[][..]),
+        "affidavit-ring0" => ("library", "crypto", &[][..], &["sha-512", "hmac-sha-512"][..], &[][..]),
+        "affidavit-crypto-core" => ("library", "crypto", &["affidavit-ring0", "affidavit-core"][..], &["sha-512", "hmac-sha-512", "hkdf-sha-512", "aes-256-gmac", "ml-dsa-87", "ml-kem-1024"][..], &[][..]),
+        "affidavit-crypto-agility" => ("library", "crypto", &["affidavit-ring0"][..], &["hkdf-sha-512"][..], &[][..]),
+        "affidavit-wire" => ("library", "policy-only (no crypto)", &["affidavit-ring0"][..], &[][..], &[][..]),
+        "affidavit-git" => ("library", "crypto", &["affidavit-ring0"][..], &["sha-512"][..], &[][..]),
+        "affidavit-lifecycle" => ("library", "crypto", &["affidavit-ring0"][..], &["sha-512", "hmac-sha-512"][..], &[("affidavit:threshold-scheme", "Shamir-GF256-0x11B")][..]),
+        "affidavit-cbom" => ("library", "crypto", &["affidavit-ring0"][..], &["sha-512"][..], &[][..]),
+        "affidavit-fips-selftest" => ("library", "crypto", &["affidavit-ring0"][..], &["sha-512", "hmac-sha-512"][..], &[("affidavit:selftest-scope", "sha512/hmac/hkdf-only")][..]),
+        "affidavit-hsm-pkcs11" => ("library", "policy-only (no crypto)", &["affidavit-ring0"][..], &[][..], &[][..]),
+        "affidavit-transport-gate" => ("library", "policy-only (no crypto)", &["affidavit-ring0"][..], &[][..], &[][..]),
+        "affidavit-ffi-wasm" => ("library", "policy-only (no crypto)", &["affidavit-ring0", "affidavit-wire"][..], &[][..], &[][..]),
+        "affidavit-cli" => ("library", "crypto", &["affidavit-ring0", "affidavit-wire", "affidavit-crypto-agility", "affidavit-git", "affidavit-cbom", "affidavit-fips-selftest", "affidavit-hsm-pkcs11", "affidavit-transport-gate", "affidavit-ffi-wasm"][..], &["sha-512"][..], &[][..]),
+        "affidavit-courts" => ("library", "test-only", &["affidavit-ring0", "affidavit-crypto-core", "affidavit-crypto-agility", "affidavit-wire", "affidavit-git", "affidavit-lifecycle", "affidavit-cbom", "affidavit-fips-selftest", "affidavit-hsm-pkcs11", "affidavit-transport-gate", "affidavit-ffi-wasm", "affidavit-cli"][..], &[][..], &[][..]),
+        "affidavit_gatekeeper_verify_witness.wasm" => ("file", "crypto", &["affidavit-gatekeeper-wasm"][..], &["ml-dsa-87", "lms-sha256-m24", "sha-512", "sha-256"][..], &[][..]),
+        _ => ("library", "policy-only (no crypto)", &[][..], &[][..], &[][..]),
+    };
+    ComponentMeta { ctype, posture, ws_deps, alg_ids, extra }
+}
+
+fn bom_ref_for(name: &str) -> String {
+    if name.ends_with(".wasm") {
+        format!("artifact:{name}")
+    } else {
+        format!("pkg:cargo/{name}")
+    }
+}
+
 fn push_manifest_asset(
     manifest: &Path,
     name: &str,
-    assets: &mut Vec<CbomAsset>,
+    assets: &mut Vec<CbomComponentSpec>,
 ) -> Result<(), u32> {
     if !manifest.is_file() {
         return Err(0xEB06u32);
     }
     let bytes = std::fs::read(manifest).map_err(|_| 0xEB06u32)?;
     let digest = hex128(sha512_digest(&bytes).as_bytes());
-    assets.push(CbomAsset {
-        name: name.to_string(),
-        algorithm: "SHA-512".to_string(),
-        sha512_hex: digest,
-        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
-        has_conflict: false,
+    let m = component_meta(name);
+    let alg_label = m.alg_ids.first().copied().unwrap_or("none");
+    assets.push(CbomComponentSpec {
+        asset: CbomAsset {
+            name: name.to_string(),
+            algorithm: alg_label.to_string(),
+            sha512_hex: digest,
+            profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
+            has_conflict: false,
+        },
+        component_type: m.ctype,
+        bom_ref: bom_ref_for(name),
+        hash_scope: "Cargo.toml",
+        crypto_posture: m.posture,
+        workspace_deps: m.ws_deps.iter().map(|d| bom_ref_for(d)).collect(),
+        algorithm_ids: m.alg_ids.to_vec(),
+        extra_properties: m.extra.to_vec(),
     });
     Ok(())
 }
 
-fn collect_workspace_cbom_assets(repo: &Path) -> Result<Vec<CbomAsset>, u32> {
+fn collect_workspace_cbom_assets(repo: &Path) -> Result<Vec<CbomComponentSpec>, u32> {
     let mut assets = Vec::new();
     push_manifest_asset(&repo.join("Cargo.toml"), "affidavit", &mut assets)?;
     for pkg in ["affidavit-core", "affidavit-wasm", "affidavit-gatekeeper-wasm"] {
@@ -103,15 +158,26 @@ fn collect_workspace_cbom_assets(repo: &Path) -> Result<Vec<CbomAsset>, u32> {
     if gk.is_file() {
         let bytes = std::fs::read(&gk).map_err(|_| 0xEB06u32)?;
         let digest = hex128(sha512_digest(&bytes).as_bytes());
-        assets.push(CbomAsset {
-            name: "affidavit_gatekeeper_verify_witness.wasm".to_string(),
-            algorithm: "ML-DSA-87+SHA-512".to_string(),
-            sha512_hex: digest,
-            profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
-            has_conflict: false,
+        let name = "affidavit_gatekeeper_verify_witness.wasm";
+        let m = component_meta(name);
+        assets.push(CbomComponentSpec {
+            asset: CbomAsset {
+                name: name.to_string(),
+                algorithm: "ml-dsa-87".to_string(),
+                sha512_hex: digest,
+                profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
+                has_conflict: false,
+            },
+            component_type: m.ctype,
+            bom_ref: bom_ref_for(name),
+            hash_scope: "wasm-artifact",
+            crypto_posture: m.posture,
+            workspace_deps: m.ws_deps.iter().map(|d| bom_ref_for(d)).collect(),
+            algorithm_ids: m.alg_ids.to_vec(),
+            extra_properties: m.extra.to_vec(),
         });
     }
-    assets.sort_by(|a, b| a.name.cmp(&b.name));
+    assets.sort_by(|a, b| a.asset.name.cmp(&b.asset.name));
     Ok(assets)
 }
 
@@ -176,18 +242,36 @@ fn run() -> Result<(), u32> {
             Ok(())
         }
         "selftest" => {
+            let repo = Path::new(args.get(2).map(String::as_str).unwrap_or("."));
             let w = run_power_up_casts().map_err(|r| r.code())?;
             let ssl_ver = probe_local_openssl()?;
+            let mut scan_dirs: Vec<std::path::PathBuf> = std::env::var_os("PATH")
+                .map(|p| std::env::split_paths(&p).collect())
+                .unwrap_or_default();
+            scan_dirs.push(repo.join("target/release"));
+            scan_dirs.push(repo.join("bin"));
+            let scan = scan_dirs_for_legacy_artifacts(&scan_dirs).map_err(|(code, detail)| {
+                eprintln!("legacy scan refused: {detail}");
+                code.code()
+            })?;
             println!(
-                "OK: CAST checks={} (sha512/hmac/hkdf only; aead/ml-kem/ml-dsa=not-run) openssl=\"{ssl_ver}\" legacy_scan=not-run",
-                w.checks_passed()
+                "OK: CAST checks={} (sha512/hmac/hkdf-single+multi only; aead/ml-kem/ml-dsa=not-run) openssl=\"{ssl_ver}\" legacy_scan=clean(dirs={} entries={} skipped={})",
+                w.checks_passed(),
+                scan.dirs_scanned,
+                scan.entries_scanned,
+                scan.dirs_skipped,
             );
             Ok(())
         }
         "cbom" => {
             let repo = args.get(2).map(String::as_str).unwrap_or(".");
+            let spec = if args.get(3).map(String::as_str) == Some("--spec") {
+                args.get(4).map(String::as_str).ok_or(0xE501u32)?
+            } else {
+                "1.7"
+            };
             let assets = collect_workspace_cbom_assets(Path::new(repo))?;
-            let exp = export_cbom("1.7", EXPECTED_CBOM_COMPONENTS, &assets).map_err(|r| r.code())?;
+            let exp = export_cbom_v2(spec, EXPECTED_CBOM_COMPONENTS, &assets).map_err(|r| r.code())?;
             print!("{}", exp.json);
             Ok(())
         }

@@ -69,5 +69,7 @@ pub use lms_sp800_208::{lms_verify, verify_foundry_pqc2};
 pub use meter::UsageMeterStateV2;
 pub use pccf::PccfV2;
 pub use phi_lease::{LeaseTable, PhiLeaseV2, ReplayWindow};
-pub use pqc::{mldsa87_keygen, mldsa87_sign, mldsa87_verify, MlDsa87Secret, SignMode};
+pub use pqc::{
+    mldsa87_keygen, mldsa87_sign, mldsa87_sign_into, mldsa87_verify, MlDsa87Secret, SignMode,
+};
 pub use refuse::{Refusal, Result};

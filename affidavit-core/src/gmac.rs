@@ -4,7 +4,6 @@
 use crate::refuse::{Refusal, Result};
 use aes_gcm::aead::{AeadInPlace, KeyInit};
 use aes_gcm::{Aes256Gcm, Nonce};
-use alloc::vec::Vec;
 use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use hkdf::Hkdf;
 use sha2::{Digest, Sha512};
@@ -46,29 +45,30 @@ pub fn derive_epoch_key(
     key_id: u64,
     info: &[u8],
 ) -> Gmac256Key {
-    let zero = [0u8; 32];
-    let orthog = ss_orthog.unwrap_or(&zero);
-    let mut ikm: Vec<u8> = Vec::with_capacity(65);
-    ikm.push(u8::from(ss_orthog.is_some()));
-    ikm.extend_from_slice(ss_a);
-    ikm.extend_from_slice(orthog);
-    let mut salt: Vec<u8> = Vec::with_capacity(28);
-    salt.extend_from_slice(instance_nonce);
-    salt.extend_from_slice(&epoch_id.to_be_bytes());
-    salt.extend_from_slice(&key_id.to_be_bytes());
+    let mut ikm = [0u8; 65];
+    let (mode_slot, rest) = ikm.split_at_mut(1);
+    mode_slot.copy_from_slice(&[u8::from(ss_orthog.is_some())]);
+    let (a_slot, o_slot) = rest.split_at_mut(32);
+    a_slot.copy_from_slice(ss_a);
+    if let Some(orthog) = ss_orthog {
+        o_slot.copy_from_slice(orthog);
+    }
+
+    let mut salt = [0u8; 28];
+    let (nonce_slot, rest) = salt.split_at_mut(16);
+    nonce_slot.copy_from_slice(instance_nonce);
+    let (epoch_slot, key_slot) = rest.split_at_mut(4);
+    epoch_slot.copy_from_slice(&epoch_id.to_be_bytes());
+    key_slot.copy_from_slice(&key_id.to_be_bytes());
 
     let hk = Hkdf::<Sha512>::new(Some(&salt), &ikm);
     // Expand straight into the zeroize-on-drop key: no intermediate okm copy remains.
     let mut key = Gmac256Key([0u8; 32]);
-    // 32 <= 255 * 64, so expand cannot fail; on the impossible error the key stays
-    // all-zero (a public constant, never a secret-derived value).
-    let mut full_info: Vec<u8> = Vec::with_capacity(GMAC_KDF_LABEL.len() + info.len());
-    full_info.extend_from_slice(GMAC_KDF_LABEL);
-    full_info.extend_from_slice(info);
-    let _ = hk.expand(&full_info, &mut key.0);
+    // 32 <= 255 * 64, so expand_multi_info cannot fail; handles arbitrary `info.len()`
+    // with zero heap allocation and exact RFC 5869 equivalence to label || info.
+    let _ = hk.expand_multi_info(&[GMAC_KDF_LABEL, info], &mut key.0);
     ikm.zeroize();
     salt.zeroize();
-    full_info.zeroize();
     key
 }
 
@@ -332,6 +332,62 @@ mod tests {
             0x73, 0x8b,
         ];
         assert_eq!(tag, want);
+    }
+
+    #[test]
+    fn wycheproof_aes256_gmac_tc92_nonempty_aad() {
+        let key = [
+            0x29, 0xd3, 0xa4, 0x4f, 0x87, 0x23, 0xdc, 0x64, 0x02, 0x39, 0x10, 0x0c, 0x36, 0x54,
+            0x23, 0xa3, 0x12, 0x93, 0x4a, 0xc8, 0x02, 0x39, 0x21, 0x2a, 0xc3, 0xdf, 0x34, 0x21,
+            0xa2, 0x09, 0x81, 0x23,
+        ];
+        let iv = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb];
+        let aad = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
+        let want = [
+            0x2a, 0x7d, 0x77, 0xfa, 0x52, 0x6b, 0x82, 0x50, 0xcb, 0x29, 0x60, 0x78, 0x92, 0x6b,
+            0x50, 0x20,
+        ];
+        let k = Gmac256Key::from_raw(key);
+        let tag = gmac_tag(&k, &iv, &aad);
+        assert_eq!(tag, want);
+        assert!(gmac_verify(&k, &iv, &aad, &want).is_ok());
+        let mut bad = want;
+        bad[0] ^= 0x01;
+        assert!(gmac_verify(&k, &iv, &aad, &bad).is_err());
+    }
+
+    #[test]
+    fn wycheproof_aes256_gcm_tc91_nonempty_pt_aad() {
+        let key = [
+            0x92, 0xac, 0xe3, 0xe3, 0x48, 0xcd, 0x82, 0x10, 0x92, 0xcd, 0x92, 0x1a, 0xa3, 0x54,
+            0x63, 0x74, 0x29, 0x9a, 0xb4, 0x62, 0x09, 0x69, 0x1b, 0xc2, 0x8b, 0x87, 0x52, 0xd1,
+            0x7f, 0x12, 0x3c, 0x20,
+        ];
+        let iv = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb];
+        let aad = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
+        let msg = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09];
+        let want_ct = [0xe2, 0x7a, 0xbd, 0xd2, 0xd2, 0xa5, 0x3d, 0x2f, 0x13, 0x6b];
+        let want_tag = [
+            0x9a, 0x4a, 0x25, 0x79, 0x52, 0x93, 0x01, 0xbc, 0xfb, 0x71, 0xc7, 0x8d, 0x40, 0x60,
+            0xf5, 0x2c,
+        ];
+        let cipher = Aes256Gcm::new_from_slice(&key).expect("key");
+        let nonce = Nonce::from_slice(&iv);
+        let mut buf = msg;
+        let tag = cipher
+            .encrypt_in_place_detached(nonce, &aad, &mut buf)
+            .expect("encrypt");
+        assert_eq!(buf, want_ct);
+        assert_eq!(tag.as_slice(), want_tag.as_slice());
+        cipher
+            .decrypt_in_place_detached(nonce, &aad, &mut buf, &tag)
+            .expect("decrypt");
+        assert_eq!(buf, msg);
+        let mut bad_aad = aad;
+        bad_aad[0] ^= 0x01;
+        assert!(cipher
+            .decrypt_in_place_detached(nonce, &bad_aad, &mut buf.clone(), &tag)
+            .is_err());
     }
 
     #[test]

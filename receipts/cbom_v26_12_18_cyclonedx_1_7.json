@@ -1,256 +1,318 @@
 {
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
+  "serialNumber": "urn:uuid:e29f0f97-ae90-8c1e-89b3-fd2aeb13bb44",
   "version": 1,
   "metadata": {
-    "craTechnicalFileRetentionYears": 10,
-    "craArt14ActiveSince": "2026-09-11",
-    "craMainEnforcement": "2027-12-11",
-    "fossStewardExemptionClaimed": false,
-    "gaEligible": false,
-    "edgeTlsProbes": {
-      "system_libressl": {
-        "path": "/usr/bin/openssl",
-        "version": "LibreSSL 3.3.6"
-      },
-      "brew_openssl_3_5": {
-        "path": "/opt/homebrew/opt/openssl@3.5/bin/openssl",
-        "version": "OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)"
-      },
-      "brew_openssl_3_6": {
-        "path": "/opt/homebrew/opt/openssl@3.6/bin/openssl",
-        "version": "OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)"
-      },
-      "brew_openssl_4": {
-        "path": "/opt/homebrew/opt/openssl@4/bin/openssl",
-        "version": "OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)"
-      }
-    }
+    "properties": [
+      {"name": "cra:technical-file-retention-years", "value": "10"},
+      {"name": "cra:art14-active-since", "value": "2026-09-11"},
+      {"name": "cra:main-enforcement", "value": "2027-12-11"},
+      {"name": "cra:foss-steward-exemption-claimed", "value": "false"},
+      {"name": "affidavit:ga-eligible", "value": "false"}
+    ]
   },
   "components": [
     {
-      "type": "cryptographic-asset",
-      "name": "affidavit-courts",
-      "bom-ref": "pkg:cargo/affidavit-courts@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "1aba27e2e55b5bb59ec29a641f2a8144ec349a5119d771c8c817a4994d9bda34097b4a0d18a110304eb3078600820b7ad73ab4bece019aca1e3d8c0dc66a6dea"
-        }
+      "type": "application",
+      "bom-ref": "pkg:cargo/affidavit",
+      "name": "affidavit",
+      "hashes": [{"alg": "SHA-512", "content": "4f1d5966473b20deac25f9e5b00fb71e298308b558710e2ddb11760a4a3f076fb650eae8627e85fd630d5900c274486d7e3ed57c61e1ead4c7e5b43ad86494ab"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-cbom",
       "name": "affidavit-cbom",
-      "bom-ref": "pkg:cargo/affidavit-cbom@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "0dabafe6977ba3165b4ff9523fb61b1924944f0d95c7be68dfb4e3ad3164d43e199fb24321243288f59531aa933cb0da3b146d25bfab36cb0cee8d936807d87f"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "0dabafe6977ba3165b4ff9523fb61b1924944f0d95c7be68dfb4e3ad3164d43e199fb24321243288f59531aa933cb0da3b146d25bfab36cb0cee8d936807d87f"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-cli",
       "name": "affidavit-cli",
-      "bom-ref": "pkg:cargo/affidavit-cli@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "0a4deb2160d8d70a751f7f041a7f09e87242694d45f68e5e79c86e6a60babd48ef389af18fdcd02fe9b91700e1c204158622ff165f6c6755c4bdff185dceea64"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "0a4deb2160d8d70a751f7f041a7f09e87242694d45f68e5e79c86e6a60babd48ef389af18fdcd02fe9b91700e1c204158622ff165f6c6755c4bdff185dceea64"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-core",
+      "name": "affidavit-core",
+      "hashes": [{"alg": "SHA-512", "content": "3d396ccfcfd84ce13e560ba3d16f40fc06c00a20c8d011f404518e168a1fe379e40440bbec755109ef0a788c1ff53963152594f356875eb079da8f929886c81c"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-courts",
+      "name": "affidavit-courts",
+      "hashes": [{"alg": "SHA-512", "content": "1aba27e2e55b5bb59ec29a641f2a8144ec349a5119d771c8c817a4994d9bda34097b4a0d18a110304eb3078600820b7ad73ab4bece019aca1e3d8c0dc66a6dea"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "test-only"}
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-crypto-agility",
       "name": "affidavit-crypto-agility",
-      "bom-ref": "pkg:cargo/affidavit-crypto-agility@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "39e5aa1e570aef54d70860e08efede5a5d083e2f57b1d899eb44d35435a3fd65071e74212f50b29dd8ddca4204a498df96d8792164e750efa8db8386f19011a8"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "39e5aa1e570aef54d70860e08efede5a5d083e2f57b1d899eb44d35435a3fd65071e74212f50b29dd8ddca4204a498df96d8792164e750efa8db8386f19011a8"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-crypto-core",
       "name": "affidavit-crypto-core",
-      "bom-ref": "pkg:cargo/affidavit-crypto-core@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "1a7a688408fb28e17a1fdc9c6cc5d2d6b60bf64dbe9e7b596483fb940e103ca64abb4346cf4ca30b34e13651259eb46e78644fb9f1539ee615f135586fff4f34"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "1a7a688408fb28e17a1fdc9c6cc5d2d6b60bf64dbe9e7b596483fb940e103ca64abb4346cf4ca30b34e13651259eb46e78644fb9f1539ee615f135586fff4f34"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-ffi-wasm",
       "name": "affidavit-ffi-wasm",
-      "bom-ref": "pkg:cargo/affidavit-ffi-wasm@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "fa21507e281bab327666aaaeb0887467085660ef1333ed775b96c9db0b516cee18b2d1cfdd2e6a41f796dcc4eecb3d794bc99932163406b383076e8b91e76866"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "ffe430da1620e527a5525d09e96652f3999aa0455e3919e16a714e466da7c7105817f01099b18d6ea0d3762ccc97ef99b295e8c0be75671a2a7dc8b8e0fa0495"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "policy-only (no crypto)"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-fips-selftest",
       "name": "affidavit-fips-selftest",
-      "bom-ref": "pkg:cargo/affidavit-fips-selftest@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "38a3529f6510f9663acc8ca25788ac02d5417a650ab4121ba4176f5b676a0162510efe8ce1c378ec786eeb096f0f8e3db91c390c32aaeca32fecc21a673a9492"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "38a3529f6510f9663acc8ca25788ac02d5417a650ab4121ba4176f5b676a0162510efe8ce1c378ec786eeb096f0f8e3db91c390c32aaeca32fecc21a673a9492"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:selftest-scope", "value": "sha512/hmac/hkdf-only"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-gatekeeper-wasm",
+      "name": "affidavit-gatekeeper-wasm",
+      "hashes": [{"alg": "SHA-512", "content": "93b1f6468865e2e736e549928f52e44d75ff254cce6163beddabdc55e7afd945ae6f2a232a1ad6005c1307cf2d7b5aae1d7961c717f4e35ece920d547b7f2257"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-git",
       "name": "affidavit-git",
-      "bom-ref": "pkg:cargo/affidavit-git@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "8a39c64b7e213523de436b3497a339d2a535433f047232ddaaac8eeaf8d453018af4ef963acc83a7e9a5c421eb186a9eabbe8c45a811871a33ac2d013aea3a1a"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "8a39c64b7e213523de436b3497a339d2a535433f047232ddaaac8eeaf8d453018af4ef963acc83a7e9a5c421eb186a9eabbe8c45a811871a33ac2d013aea3a1a"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-hsm-pkcs11",
       "name": "affidavit-hsm-pkcs11",
-      "bom-ref": "pkg:cargo/affidavit-hsm-pkcs11@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "997750dd0017f4e9c16f098c07db94172fce7b28adb24cae077ad01216e90f3223d1bb71a19e2197788c1760376f7fdfb430df4e22c5d4bdbd1b49bd0dba38a9"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "997750dd0017f4e9c16f098c07db94172fce7b28adb24cae077ad01216e90f3223d1bb71a19e2197788c1760376f7fdfb430df4e22c5d4bdbd1b49bd0dba38a9"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "policy-only (no crypto)"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-lifecycle",
       "name": "affidavit-lifecycle",
-      "bom-ref": "pkg:cargo/affidavit-lifecycle@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "10d59037d5ad4480006dcbbc84cf46026dd6e58b0eb4e3626e63be7923437acb6e79c2917a86002cf561838d76d0271cfa12fcbbdb7da690bed164ee92189b16"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "10d59037d5ad4480006dcbbc84cf46026dd6e58b0eb4e3626e63be7923437acb6e79c2917a86002cf561838d76d0271cfa12fcbbdb7da690bed164ee92189b16"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"},
+        {"name": "affidavit:threshold-scheme", "value": "Shamir-GF256-0x11B"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-ring0",
       "name": "affidavit-ring0",
-      "bom-ref": "pkg:cargo/affidavit-ring0@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "048357d2733d40ee355696d0ced21eafe8751f2e89353d471cf63fd4a517c55cfb11395cb530ab2de8c021aef4b2eacecfdda082dd4d5e86f2ef08b164e448d3"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "048357d2733d40ee355696d0ced21eafe8751f2e89353d471cf63fd4a517c55cfb11395cb530ab2de8c021aef4b2eacecfdda082dd4d5e86f2ef08b164e448d3"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-transport-gate",
       "name": "affidavit-transport-gate",
-      "bom-ref": "pkg:cargo/affidavit-transport-gate@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "781de7288beb7d47d9d87c30f7fe4348d488474bfa67d5d849510f2b887b58fe01ec615309431d49891880a4807b3c5b3b244d6cf6e619a2dee32b5208c489b5"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "781de7288beb7d47d9d87c30f7fe4348d488474bfa67d5d849510f2b887b58fe01ec615309431d49891880a4807b3c5b3b244d6cf6e619a2dee32b5208c489b5"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "policy-only (no crypto)"}
       ]
     },
     {
-      "type": "cryptographic-asset",
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-wasm",
+      "name": "affidavit-wasm",
+      "hashes": [{"alg": "SHA-512", "content": "4b1e90161f6d777927f89134d66582824e6f399ec0252d0b6ce6a773a8bd20abf5251da2f478501fab723cfbefa83cb3fdb743ce858eebdc0024189ffb96b33f"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
+      ]
+    },
+    {
+      "type": "library",
+      "bom-ref": "pkg:cargo/affidavit-wire",
       "name": "affidavit-wire",
-      "bom-ref": "pkg:cargo/affidavit-wire@26.12.8",
-      "cryptoProperties": {
-        "assetType": "library",
-        "profileOid": "urn:oid:1.3.6.1.4.1.0.20.2",
-        "privateImplementation": true
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "57db7b6f4cff7e20d246f779a1c6646c02ca7b09e8f1a907528f8edad41222f1f86f3e4f013262bd70b08709ce77e4d46d97ea1beac97b413e877ab6c12a16b6"
-        }
+      "hashes": [{"alg": "SHA-512", "content": "57db7b6f4cff7e20d246f779a1c6646c02ca7b09e8f1a907528f8edad41222f1f86f3e4f013262bd70b08709ce77e4d46d97ea1beac97b413e877ab6c12a16b6"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
+        {"name": "affidavit:crypto-posture", "value": "policy-only (no crypto)"}
+      ]
+    },
+    {
+      "type": "file",
+      "bom-ref": "artifact:affidavit_gatekeeper_verify_witness.wasm",
+      "name": "affidavit_gatekeeper_verify_witness.wasm",
+      "hashes": [{"alg": "SHA-512", "content": "62d2e329fe8affd474e5c90fd1d4796d854afbd7917c052f95f54e3922492eb68ce0bade1c172cb58281fb0f498b0deb179e7d863f66d564cdd4d49feb096c34"}],
+      "properties": [
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:hash-scope", "value": "wasm-artifact"},
+        {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
     },
     {
       "type": "cryptographic-asset",
-      "name": "affidavit_gatekeeper_verify_witness.wasm",
-      "bom-ref": "urn:affidavit:wasm:gatekeeper",
+      "bom-ref": "crypto/algorithm/aes-256-gmac",
+      "name": "AES-256-GMAC",
       "cryptoProperties": {
-        "assetType": "artifact",
-        "bytes": 47919,
-        "maxBytes": 256000
-      },
-      "hashes": [
-        {
-          "alg": "SHA-512",
-          "content": "62d2e329fe8affd474e5c90fd1d4796d854afbd7917c052f95f54e3922492eb68ce0bade1c172cb58281fb0f498b0deb179e7d863f66d564cdd4d49feb096c34"
-        }
-      ]
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "mac", "mode": "gcm", "parameterSetIdentifier": "256", "nistQuantumSecurityLevel": 1, "cryptoFunctions": ["tag"]},
+        "oid": "2.16.840.1.101.3.4.1.46"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/hkdf-sha-512",
+      "name": "HKDF-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "kdf", "parameterSetIdentifier": "HKDF-SHA-512", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["keyderive"]},
+        "oid": "1.2.840.113549.1.9.16.3.30"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/hmac-sha-512",
+      "name": "HMAC-SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "mac", "parameterSetIdentifier": "HMAC-SHA-512", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["tag"]},
+        "oid": "1.2.840.113549.2.11"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/lms-sha256-m24",
+      "name": "LMS_SHA256_M24",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "LMS_SHA256_M24", "nistQuantumSecurityLevel": 3, "cryptoFunctions": ["verify"]},
+        "oid": "1.2.840.113549.1.9.16.3.17"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/ml-dsa-87",
+      "name": "ML-DSA-87",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "signature", "parameterSetIdentifier": "ML-DSA-87", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keygen", "sign", "verify"]},
+        "oid": "2.16.840.1.101.3.4.3.19"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/ml-kem-1024",
+      "name": "ML-KEM-1024",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "kem", "parameterSetIdentifier": "ML-KEM-1024", "nistQuantumSecurityLevel": 5, "cryptoFunctions": ["keygen", "encapsulate", "decapsulate"]},
+        "oid": "2.16.840.1.101.3.4.4.3"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/sha-256",
+      "name": "SHA-256",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "SHA-256", "nistQuantumSecurityLevel": 1, "cryptoFunctions": ["digest"]},
+        "oid": "2.16.840.1.101.3.4.2.1"
+      }
+    },
+    {
+      "type": "cryptographic-asset",
+      "bom-ref": "crypto/algorithm/sha-512",
+      "name": "SHA-512",
+      "cryptoProperties": {
+        "assetType": "algorithm",
+        "algorithmProperties": {"primitive": "hash", "parameterSetIdentifier": "SHA-512", "nistQuantumSecurityLevel": 2, "cryptoFunctions": ["digest"]},
+        "oid": "2.16.840.1.101.3.4.2.3"
+      }
     }
+  ],
+  "dependencies": [
+    {"ref": "pkg:cargo/affidavit", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
+    {"ref": "pkg:cargo/affidavit-cbom", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-cli", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-cbom", "pkg:cargo/affidavit-crypto-agility", "pkg:cargo/affidavit-ffi-wasm", "pkg:cargo/affidavit-fips-selftest", "pkg:cargo/affidavit-git", "pkg:cargo/affidavit-hsm-pkcs11", "pkg:cargo/affidavit-ring0", "pkg:cargo/affidavit-transport-gate", "pkg:cargo/affidavit-wire"]},
+    {"ref": "pkg:cargo/affidavit-core", "dependsOn": ["crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/ml-kem-1024", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512"]},
+    {"ref": "pkg:cargo/affidavit-courts", "dependsOn": ["pkg:cargo/affidavit-cbom", "pkg:cargo/affidavit-cli", "pkg:cargo/affidavit-crypto-agility", "pkg:cargo/affidavit-crypto-core", "pkg:cargo/affidavit-ffi-wasm", "pkg:cargo/affidavit-fips-selftest", "pkg:cargo/affidavit-git", "pkg:cargo/affidavit-hsm-pkcs11", "pkg:cargo/affidavit-lifecycle", "pkg:cargo/affidavit-ring0", "pkg:cargo/affidavit-transport-gate", "pkg:cargo/affidavit-wire"]},
+    {"ref": "pkg:cargo/affidavit-crypto-agility", "dependsOn": ["crypto/algorithm/hkdf-sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-crypto-core", "dependsOn": ["crypto/algorithm/aes-256-gmac", "crypto/algorithm/hkdf-sha-512", "crypto/algorithm/hmac-sha-512", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/ml-kem-1024", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-ffi-wasm", "dependsOn": ["pkg:cargo/affidavit-ring0", "pkg:cargo/affidavit-wire"]},
+    {"ref": "pkg:cargo/affidavit-fips-selftest", "dependsOn": ["crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-gatekeeper-wasm", "dependsOn": ["crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
+    {"ref": "pkg:cargo/affidavit-git", "dependsOn": ["crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-hsm-pkcs11", "dependsOn": ["pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-lifecycle", "dependsOn": ["crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-ring0", "dependsOn": ["crypto/algorithm/hmac-sha-512", "crypto/algorithm/sha-512"]},
+    {"ref": "pkg:cargo/affidavit-transport-gate", "dependsOn": ["pkg:cargo/affidavit-ring0"]},
+    {"ref": "pkg:cargo/affidavit-wasm", "dependsOn": ["crypto/algorithm/hkdf-sha-512", "crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-core"]},
+    {"ref": "pkg:cargo/affidavit-wire", "dependsOn": ["pkg:cargo/affidavit-ring0"]},
+    {"ref": "artifact:affidavit_gatekeeper_verify_witness.wasm", "dependsOn": ["crypto/algorithm/lms-sha256-m24", "crypto/algorithm/ml-dsa-87", "crypto/algorithm/sha-256", "crypto/algorithm/sha-512", "pkg:cargo/affidavit-gatekeeper-wasm"]}
   ]
 }

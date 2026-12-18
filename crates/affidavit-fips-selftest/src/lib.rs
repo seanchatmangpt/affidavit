@@ -21,6 +21,11 @@ const HMAC_RFC4231_CASE1_HEX: &str = "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce
 const HMAC_RFC4231_CASE6_HEX: &str = "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598";
 /// HKDF-SHA-512 (`salt=0..13`, `ikm=22×0x0b`, `info=0xf0..0xfa`, `L=42`).
 const HKDF_SHA512_OKM42_HEX: &str = "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb";
+/// Wycheproof `hkdf_sha512_test.json` `tcId: 71` multi-block (`L=120`, 2 HMAC blocks).
+const HKDF_SHA512_TC71_IKM_HEX: &str = "c132ac861d00e8aa82470baf3be3851c9f77f96b19cc2c3eb5558c20915ad16cb45c50db9b230c5279bf7b38fbf50ce68b60d7b230530f3a5f4016883f217168";
+const HKDF_SHA512_TC71_SALT_HEX: &str = "4c3582c867fab84ca075da5aef6b78b8db982ee4fe33fb4500294659aad63dd7677f2f256bf719c6796ea8fdf12c46863064875a529aeef9318f344335610f82";
+const HKDF_SHA512_TC71_INFO: [u8; 8] = [0x75, 0x73, 0xb9, 0x5f, 0x1d, 0x8e, 0xe5, 0xd0];
+const HKDF_SHA512_TC71_OKM120_HEX: &str = "d93663825963a4a2328a6e56ee7d108de95b7c981c3e62dc8df40105e4995137ca8cfa91cbffb447ffd80b0b901578aaabc6c56b3aa66734fbe98b95c1125990e14533e13d049f025880fb2834c8e5e2bbc8719deb3b207429397c19beb0160f46441f95f8b11ab2ead32c64c12d9f46d6aaa58f9e685771";
 
 /// Sealed witness proving power-up CASTs executed and matched.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,7 +119,45 @@ pub fn run_power_up_casts() -> Result<CastWitness, RefusalCode> {
         return Err(RefusalCode::EB07SelfTestFailure);
     }
 
-    Ok(CastWitness { checks_passed: 5 })
+    // Check 6: Multi-block HKDF-SHA-512 (Wycheproof tcId 71, L = 120 = T(1) || T(2)[..56])
+    let mut ikm64 = [0u8; 64];
+    let mut salt64 = [0u8; 64];
+    let mut exp120 = [0u8; 120];
+    unhex_into(HKDF_SHA512_TC71_IKM_HEX, &mut ikm64).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    unhex_into(HKDF_SHA512_TC71_SALT_HEX, &mut salt64).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    unhex_into(HKDF_SHA512_TC71_OKM120_HEX, &mut exp120).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    let prk71 = hmac_sha512(&salt64, &ikm64);
+    let mut ex1 = [0u8; 9];
+    if let Some(d) = ex1.get_mut(..8) {
+        d.copy_from_slice(&HKDF_SHA512_TC71_INFO);
+    }
+    if let Some(d) = ex1.get_mut(8) {
+        *d = 0x01;
+    }
+    let b1 = hmac_sha512(prk71.as_bytes(), &ex1);
+    let mut ex2 = [0u8; 73];
+    if let Some(d) = ex2.get_mut(..64) {
+        d.copy_from_slice(b1.as_bytes());
+    }
+    if let Some(d) = ex2.get_mut(64..72) {
+        d.copy_from_slice(&HKDF_SHA512_TC71_INFO);
+    }
+    if let Some(d) = ex2.get_mut(72) {
+        *d = 0x02;
+    }
+    let b2 = hmac_sha512(prk71.as_bytes(), &ex2);
+    let mut got120 = [0u8; 120];
+    if let Some(d) = got120.get_mut(..64) {
+        d.copy_from_slice(b1.as_bytes());
+    }
+    if let (Some(d), Some(s)) = (got120.get_mut(64..120), b2.as_bytes().get(..56)) {
+        d.copy_from_slice(s);
+    }
+    if !ct_eq_slice(&got120, &exp120).is_all() {
+        return Err(RefusalCode::EB07SelfTestFailure);
+    }
+
+    Ok(CastWitness { checks_passed: 6 })
 }
 
 /// Verify `SHA-512("abc")` against a caller-supplied expectation.

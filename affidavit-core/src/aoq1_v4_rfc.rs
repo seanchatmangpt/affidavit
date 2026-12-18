@@ -438,7 +438,10 @@ fn put(buf: &mut [u8], off: usize, src: &[u8]) -> RfcResult<()> {
     Ok(())
 }
 
-/// Canonical 192-byte (`3 x 64B`) big-endian `AoQ1 v4` wire prefix (§7.1).
+/// `AOQ1-V4-RFC-0001` 192-byte (`3 x 64B`) big-endian wire prefix (§7.1).
+///
+/// NOT wire-compatible with legacy [`crate::aoq1_v4::Aoq1Header`] (LE, `LOUP v2`)
+/// or `affidavit_wire::Aoq1Header192` (BE, `mode`/`slot`/`chain_sha512`/`reserved[104]`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Aoq1V4Prefix {
     /// Fixed ASCII magic `AOQ1`.
