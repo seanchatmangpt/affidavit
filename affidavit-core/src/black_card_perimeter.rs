@@ -77,13 +77,10 @@ pub const KAPPA_REQUIRED_MASK: u8 = 0x7F;
 #[inline(never)]
 pub fn ct_neq64(a: &[u8; 64], b: &[u8; 64]) -> u16 {
     let mut acc: u8 = 0;
-    let mut i = 0usize;
-    while i < 64 {
-        acc |= a[i] ^ b[i];
-        i += 1;
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        acc |= x ^ y;
     }
-    let nz = ((acc as u16) | ((acc as u16).wrapping_neg())) >> 15;
-    nz
+    ((acc as u16) | ((acc as u16).wrapping_neg())) >> 15
 }
 
 /// Constant-time branchless selector: returns `if_one` when `flag == 1`, else `if_zero`.

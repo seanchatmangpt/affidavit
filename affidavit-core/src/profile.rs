@@ -160,7 +160,7 @@ const EU_SIG_COMPANIONS: &[&str] = &[
 const EU_KEM_COMPANIONS: &[&str] = &["ECDH-P384", "BrainpoolP384r1"];
 
 fn has(list: &[&str], name: &str) -> bool {
-    list.iter().any(|x| *x == name)
+    list.contains(&name)
 }
 
 fn has_any(algs: &[&str], set: &[&str]) -> bool {
