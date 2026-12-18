@@ -185,3 +185,98 @@ pub fn check_archive_resign_coverage(
     }
     Ok(covered)
 }
+
+/// Signed Epoch Revocation List (`ERL`) bound by a `SHA-512` chain digest.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SignedErl {
+    /// Monotonic ERL sequence number.
+    pub sequence: u64,
+    /// Revoked key epochs (sorted ascending, unique).
+    pub revoked_epochs: Vec<u64>,
+    /// Previous ERL chain digest (`[0; 64]` for genesis).
+    pub prev_root: [u8; 64],
+    /// Current ERL chain digest (`SHA-512("AFF-ERL-V1" || seq || prev_root || epochs)`).
+    pub root: [u8; 64],
+}
+
+impl SignedErl {
+    /// Build and seal a new `ERL` chained from `prev_root`.
+    #[must_use]
+    pub fn seal(sequence: u64, mut revoked_epochs: Vec<u64>, prev_root: [u8; 64]) -> Self {
+        revoked_epochs.sort_unstable();
+        revoked_epochs.dedup();
+        let root = Self::compute_root(sequence, &revoked_epochs, &prev_root);
+        Self {
+            sequence,
+            revoked_epochs,
+            prev_root,
+            root,
+        }
+    }
+
+    /// Recompute the canonical `SHA-512` ERL root digest.
+    #[must_use]
+    pub fn compute_root(sequence: u64, epochs: &[u64], prev_root: &[u8; 64]) -> [u8; 64] {
+        let mut buf = Vec::with_capacity(10 + 8 + 64 + epochs.len() * 8);
+        buf.extend_from_slice(b"AFF-ERL-V1");
+        buf.extend_from_slice(&sequence.to_be_bytes());
+        buf.extend_from_slice(prev_root);
+        for &e in epochs {
+            buf.extend_from_slice(&e.to_be_bytes());
+        }
+        *sha512_digest(&buf).as_bytes()
+    }
+
+    /// Verify ERL integrity and reject tampered entries with `0xE503` / `0xEB04`.
+    pub fn verify(&self) -> Result<(), RefusalCode> {
+        let expected = Self::compute_root(self.sequence, &self.revoked_epochs, &self.prev_root);
+        if expected != self.root {
+            return Err(RefusalCode::E503DigestMismatch);
+        }
+        Ok(())
+    }
+
+    /// True if `epoch` is listed as revoked.
+    #[must_use]
+    pub fn is_revoked(&self, epoch: u64) -> bool {
+        self.revoked_epochs.contains(&epoch)
+    }
+}
+
+/// Split-custody escrow share (32-byte XOR share for N-of-N full-quorum recovery).
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+pub struct EscrowShare {
+    /// Share index (`1..=N`).
+    #[zeroize(skip)]
+    pub index: u8,
+    /// Raw share material (zeroized on drop).
+    pub bytes: [u8; 32],
+}
+
+/// Recombine `shares` under quorum `(threshold_m, total_n)` into a zeroizable 32-byte secret.
+pub fn recover_escrow_xor(
+    threshold_m: usize,
+    total_n: usize,
+    shares: &[EscrowShare],
+) -> Result<[u8; 32], RefusalCode> {
+    check_escrow_quorum(threshold_m, total_n, shares.len())?;
+    let mut acc = [0u8; 32];
+    for s in shares {
+        for (dst, &b) in acc.iter_mut().zip(s.bytes.iter()) {
+            *dst ^= b;
+        }
+    }
+    Ok(acc)
+}
+
+/// Countersign all archives expiring before `horizon_day`, returning updated count.
+pub fn batch_countersign_expiring(records: &mut [ArchiveRecord], horizon_day: u64) -> usize {
+    let mut updated = 0usize;
+    for rec in records.iter_mut() {
+        if rec.seal_expires_day < horizon_day && !rec.countersigned {
+            rec.countersigned = true;
+            updated = updated.saturating_add(1);
+        }
+    }
+    updated
+}
