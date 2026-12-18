@@ -5,7 +5,7 @@
 use affidavit_cbom::{export_cbom_v2, CbomAsset, CbomComponentSpec};
 use affidavit_cli::{
     check_paper_bundle, check_rdf_hygiene, compute_ni_sha512, scan_dirs_for_legacy_artifacts,
-    verify_manifest_seal,
+    verify_manifest_seal_with_rules,
 };
 use affidavit_fips_selftest::run_power_up_casts;
 use affidavit_git::{attest_repo, hex128};
@@ -232,20 +232,25 @@ fn run() -> Result<(), u32> {
     let cmd = args.get(1).map(String::as_str).unwrap_or("help");
     match cmd {
         "ni-sha512" => {
+            if args.len() != 3 {
+                return Err(0xE501u32);
+            }
             let path = args.get(2).ok_or(0xE501u32)?;
             let bytes = std::fs::read(path).map_err(|_| 0xE503u32)?;
             println!("{}", compute_ni_sha512(&bytes));
             Ok(())
         }
         "verify-manifest" => {
-            if args.len() != 4 {
+            if args.len() != 4 && args.len() != 5 {
                 return Err(0xE501u32);
             }
             let ttl = args.get(2).ok_or(0xE501u32)?;
             let toml = args.get(3).ok_or(0xE501u32)?;
+            let rules_path = args.get(4).map(String::as_str).unwrap_or("rules/affidavit_v26_12_18_ifr.n3");
             let ttl_bytes = std::fs::read(ttl).map_err(|_| 0xE503u32)?;
             let ttl_str = std::str::from_utf8(&ttl_bytes).map_err(|_| 0xE501u32)?;
             check_rdf_hygiene(ttl_str).map_err(|r| r.code())?;
+            let rules_bytes = std::fs::read(rules_path).map_err(|_| 0xE811u32)?;
             let mut toml_file = std::fs::OpenOptions::new()
                 .read(true)
                 .open(toml)
@@ -264,8 +269,9 @@ fn run() -> Result<(), u32> {
             }
             let mut toml_str = String::new();
             std::io::Read::read_to_string(&mut toml_file, &mut toml_str).map_err(|_| 0xE811u32)?;
-            verify_manifest_seal(&ttl_bytes, &toml_str).map_err(|r| r.code())?;
-            println!("OK: manifest seal verified");
+            verify_manifest_seal_with_rules(&ttl_bytes, Some(&rules_bytes), &toml_str)
+                .map_err(|r| r.code())?;
+            println!("OK: manifest seal verified (source_graph + graphlaw_rules + manifest_body)");
             Ok(())
         }
         "paper-check" => {
@@ -324,6 +330,9 @@ fn run() -> Result<(), u32> {
             Ok(())
         }
         "selftest" => {
+            if args.len() > 3 {
+                return Err(0xE501u32);
+            }
             let repo = Path::new(args.get(2).map(String::as_str).unwrap_or("."));
             let w = run_power_up_casts().map_err(|r| r.code())?;
             let (ssl_ver, ssl_resolved) = probe_local_openssl()?;
@@ -348,12 +357,14 @@ fn run() -> Result<(), u32> {
             Ok(())
         }
         "cbom" => {
-            let repo = args.get(2).map(String::as_str).unwrap_or(".");
-            let spec = if args.get(3).map(String::as_str) == Some("--spec") {
-                args.get(4).map(String::as_str).ok_or(0xE501u32)?
-            } else {
-                "1.7"
+            let spec = match args.len() {
+                2 | 3 => "1.7",
+                5 if args.get(3).map(String::as_str) == Some("--spec") => {
+                    args.get(4).map(String::as_str).ok_or(0xE501u32)?
+                }
+                _ => return Err(0xE501u32),
             };
+            let repo = args.get(2).map(String::as_str).unwrap_or(".");
             let assets = collect_workspace_cbom_assets(Path::new(repo))?;
             let exp = export_cbom_v2(spec, EXPECTED_CBOM_COMPONENTS, &assets).map_err(|r| r.code())?;
             print!("{}", exp.json);

@@ -1,6 +1,7 @@
-//! Phase 1 real-artifact court: verifies `deny.toml` bans, zero `blake3` /
-//! `ml-dsa-65` / `ed25519-dalek` in `Cargo.lock`, real on-disk WASM pins and
-//! SHA-512 digests, and zero `unsafe` in all Ring 0 / unification crates.
+//! Phase 1 real-artifact court: verifies parsed `deny.toml` bans, zero `blake3` /
+//! `ml-dsa-65` / `ed25519-dalek` in parsed `Cargo.lock`, on-disk gatekeeper WASM pin
+//! (fat WASM registry pin-text ceiling only; 329,857 B binary absent on disk), and
+//! zero `unsafe` in all Ring 0 / unification crates.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -16,36 +17,62 @@ fn repo_root() -> &'static Path {
 #[test]
 fn deny_toml_blocks_banned_crypto_crates() {
     let deny = std::fs::read_to_string(repo_root().join("deny.toml")).unwrap();
-    for banned in [
-        "crate = \"blake3\"",
-        "crate = \"ring\"",
-        "crate = \"aws-lc-sys\"",
-        "crate = \"openssl-sys\"",
-        "crate = \"md5\"",
-        "crate = \"sha1\"",
-    ] {
-        assert!(deny.contains(banned), "missing deny.toml ban: {banned}");
+    let mut in_deny = false;
+    let mut denied_crates = Vec::new();
+    for raw in deny.lines() {
+        let t = raw.split('#').next().unwrap_or("").trim();
+        if t.starts_with("deny = [") {
+            in_deny = true;
+            continue;
+        }
+        if in_deny && t.starts_with(']') {
+            in_deny = false;
+            continue;
+        }
+        if in_deny && t.starts_with('{') {
+            if let Some(after) = t.strip_prefix('{').map(str::trim_start).and_then(|s| s.strip_prefix("crate = \"")) {
+                if let Some((name, _)) = after.split_once('"') {
+                    denied_crates.push(name.to_string());
+                }
+            }
+        }
+    }
+    for banned in ["blake3", "ring", "aws-lc-sys", "openssl-sys", "md5", "sha1"] {
+        assert!(
+            denied_crates.iter().any(|c| c == banned),
+            "missing parsed deny.toml ban: {banned} (found: {denied_crates:?})"
+        );
     }
 }
 
 #[test]
 fn cargo_lock_has_zero_banned_crypto_packages() {
     let lock = std::fs::read_to_string(repo_root().join("Cargo.lock")).unwrap();
+    let pkg_names: Vec<String> = lock
+        .lines()
+        .filter_map(|l| {
+            let t = l.trim();
+            t.strip_prefix("name = \"")?.strip_suffix('"').map(str::to_string)
+        })
+        .collect();
     for banned in [
-        "name = \"blake3\"",
-        "name = \"ed25519-dalek\"",
-        "name = \"ml-dsa-65\"",
-        "name = \"bulletproofs\"",
-        "name = \"frozen-duckdb\"",
-        "name = \"duckdb\"",
-        "name = \"parquet\"",
-        "name = \"ring\"",
-        "name = \"aws-lc-sys\"",
-        "name = \"openssl-sys\"",
-        "name = \"md5\"",
-        "name = \"sha1\"",
+        "blake3",
+        "ed25519-dalek",
+        "ml-dsa-65",
+        "bulletproofs",
+        "frozen-duckdb",
+        "duckdb",
+        "parquet",
+        "ring",
+        "aws-lc-sys",
+        "openssl-sys",
+        "md5",
+        "sha1",
     ] {
-        assert!(!lock.contains(banned), "banned crate present in Cargo.lock: {banned}");
+        assert!(
+            !pkg_names.iter().any(|n| n == banned),
+            "banned crate present in Cargo.lock: {banned}"
+        );
     }
 }
 
@@ -154,6 +181,9 @@ fn strip_comments_and_strings(text: &str) -> String {
         }
         if in_dq {
             if b == b'\\' {
+                if next == b'\n' {
+                    out.push('\n');
+                }
                 i += 2;
                 continue;
             }
@@ -176,8 +206,10 @@ fn strip_comments_and_strings(text: &str) -> String {
             i += 2;
             continue;
         }
-        // Raw string literal: r"...", r#"..."#, br#"..."#
-        if b == b'r' || (b == b'b' && next == b'r') {
+        // Raw string literal: r"...", r#"..."#, br#"..."# (not preceded by ident char)
+        let prev_is_ident = i > 0
+            && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+        if !prev_is_ident && (b == b'r' || (b == b'b' && next == b'r')) {
             let start = if b == b'b' { i + 2 } else { i + 1 };
             let mut j = start;
             while bytes.get(j) == Some(&b'#') {
@@ -195,12 +227,15 @@ fn strip_comments_and_strings(text: &str) -> String {
             continue;
         }
         // Char literal ONLY (do NOT swallow Rust lifetimes like `'a` or `'static`!):
-        // Matches `'x'` or `'\...'`.
+        // Matches `'x'` or `'\...'` (including `'\''` and `'\u{...}'`).
         if b == b'\'' {
             if next == b'\\' {
-                if let Some(end) = bytes.get(i + 2..i + 8).and_then(|s| s.iter().position(|&c| c == b'\'')) {
-                    i += 2 + end + 1;
-                    continue;
+                let lim = (i + 12).min(bytes.len());
+                if i + 3 < lim {
+                    if let Some(rel) = bytes[i + 3..lim].iter().position(|&c| c == b'\'') {
+                        i += 3 + rel + 1;
+                        continue;
+                    }
                 }
             } else if bytes.get(i + 2) == Some(&b'\'') {
                 i += 3;

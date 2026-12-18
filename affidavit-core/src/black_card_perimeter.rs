@@ -106,8 +106,6 @@ fn ct_eq_u16(a: u16, b: u16) -> u16 {
 #[inline(always)]
 fn ct_gt_u64(a: u64, b: u64) -> u16 {
     let diff = b.wrapping_sub(a);
-    let borrow = ((b ^ a) & (b ^ diff)) ^ diff;
-    let _ = borrow;
     // Standard unsigned borrow of (b - a): 1 iff b < a iff a > b.
     let borrow_bit = ((!b & a) | ((!(b ^ a)) & diff)) >> 63;
     borrow_bit as u16

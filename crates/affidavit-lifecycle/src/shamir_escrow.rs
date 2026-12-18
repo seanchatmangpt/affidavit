@@ -465,7 +465,7 @@ pub fn split_secret<H: EscrowCryptoHooks>(
     if slen == 0 || slen > MAX_SECRET_BYTES {
         return Err(EscrowRefusal {
             code: ERR_CAPACITY_EXHAUSTED,
-            reason: "secret length exceeds MAX_SECRET_BYTES",
+            reason: "secret length must be in 1..=MAX_SECRET_BYTES",
         });
     }
     if is_all_zero(secret) {

@@ -103,6 +103,7 @@ fn rw_aff_02_invalid_signature_pct_0xe502_0xeb07() {
         &mut pct_buf,
     );
     assert!(r.is_ok());
+    assert!(pct_buf.iter().all(|&b| b == 0), "pct_buf must be wiped on success too");
     // Real ML-DSA-87 sign + broken verifier ignoring wrong_msg must fail closed (0xEB07).
     let r_bad = pct_sign_verify(
         |m, out| {
@@ -202,19 +203,31 @@ fn rw_aff_06_blank_node_and_private_iri_0xe880_0xe881() {
 #[test]
 fn rw_aff_07_manifest_drift_0xe811() {
     let ttl = b"@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n";
+    let rules = b"# test rules\n";
     let ni = compute_ni_sha512(ttl);
+    let r_ni = compute_ni_sha512(rules);
     assert_eq!(ni.len(), 100);
-    let good = format!(
-        "[affidavit_v26_12_18]\nrelease_face_mode = \"PAPER_FIRST_PRIVATE_IMPL\"\n\
+    let body = "[affidavit_v26_12_18]\nrelease_face_mode = \"PAPER_FIRST_PRIVATE_IMPL\"\n\
          foss_steward_exemption_claimed = false\npaper_export_allow_code = false\n\
          key_custody_tier = \"PHASE0_WORKSTATION\"\nfips_207_finalized = false\n\
          consumer_direct_crypto_deps_allowed = 0\nblackboard_alignment_bytes = 64\n\
          wasm_max_bytes = 524288\nwasm_max_traps = 64\n\
-         [verification_standing]\nga_eligible = false\nearl_failed = 0\n\
-         [projection_seal]\nsource_graph_sha512 = \"{ni}\"\ndcat_enabled = false\n\
-         blank_nodes = 0\nprivate_http_iris = 0\n"
+         [verification_standing]\nga_eligible = false\nearl_failed = 0\n";
+    let b_ni = compute_ni_sha512(body.as_bytes());
+    let good = format!(
+        "{body}\n[projection_seal]\nsource_graph_sha512 = \"{ni}\"\n\
+         graphlaw_rules_sha512 = \"{r_ni}\"\nmanifest_body_sha512 = \"{b_ni}\"\n\
+         dcat_enabled = false\nblank_nodes = 0\nprivate_http_iris = 0\n"
     );
-    assert!(verify_manifest_seal(ttl, &good).is_ok());
+    assert!(affidavit_cli::verify_manifest_seal_with_rules(ttl, Some(rules), &good).is_ok());
+    // Wrong rules bytes must fail closed (0xE811)
+    assert_eq!(
+        affidavit_cli::verify_manifest_seal_with_rules(ttl, Some(b"# tampered\n"), &good),
+        Err(RefusalCode::E811ManifestDrift)
+    );
+    // Missing manifest_body_sha512 must fail closed (0xE811)
+    let no_body_seal = good.replace(&format!("manifest_body_sha512 = \"{b_ni}\"\n"), "");
+    assert_eq!(verify_manifest_seal(ttl, &no_body_seal), Err(RefusalCode::E811ManifestDrift));
     // Quoted-key shadowing must fail closed (0xE811)
     let shadow = good.replace("ga_eligible = false\n", "ga_eligible = false\n\"ga_eligible\" = true\n");
     assert_eq!(verify_manifest_seal(ttl, &shadow), Err(RefusalCode::E811ManifestDrift));
@@ -224,8 +237,14 @@ fn rw_aff_07_manifest_drift_0xe811() {
     // Comment spoof must NOT pass
     let spoof = format!("[projection_seal]\n# source_graph_sha512 = \"{ni}\"\n");
     assert_eq!(verify_manifest_seal(ttl, &spoof), Err(RefusalCode::E811ManifestDrift));
-    // ga_eligible = true must fail closed
-    let bad_ga = good.replace("ga_eligible = false", "ga_eligible = true");
+    // ga_eligible = true must fail closed (re-sign body so policy check itself fires)
+    let bad_body = body.replace("ga_eligible = false", "ga_eligible = true");
+    let bad_b_ni = compute_ni_sha512(bad_body.as_bytes());
+    let bad_ga = format!(
+        "{bad_body}\n[projection_seal]\nsource_graph_sha512 = \"{ni}\"\n\
+         graphlaw_rules_sha512 = \"{r_ni}\"\nmanifest_body_sha512 = \"{bad_b_ni}\"\n\
+         dcat_enabled = false\nblank_nodes = 0\nprivate_http_iris = 0\n"
+    );
     assert_eq!(verify_manifest_seal(ttl, &bad_ga), Err(RefusalCode::E548CustodyTierForbidden));
     assert_eq!(verify_manifest_seal(b"tampered", &good), Err(RefusalCode::E811ManifestDrift));
 }
@@ -349,7 +368,9 @@ fn rw_aff_16_hybrid_combiner_order_0xeb02() {
         b"salt",
         b"info",
     );
-    assert!(ok.is_ok());
+    let okm = ok.expect("valid hybrid combine must succeed");
+    assert_eq!(okm.as_bytes().len(), 64);
+    assert!(okm.as_bytes().iter().any(|&b| b != 0), "derived OKM must be non-zero");
     let reversed = combine_hybrid_ikm(
         SecretRole::Auxiliary,
         &[2u8; 32],
@@ -785,8 +806,12 @@ fn rw_uni_10_sealed_repo_ontology_and_manifest_pass() {
     assert!(check_rdf_hygiene(ttl_str).is_ok());
     let toml_str = std::fs::read_to_string(&toml_path)
         .expect("config/affidavit_v26_12_18_manifest.toml present");
-    assert!(verify_manifest_seal(&ttl, &toml_str).is_ok());
-    assert!(toml_str.contains("ga_eligible = false"));
+    assert!(affidavit_cli::verify_manifest_seal_with_rules(
+        &ttl,
+        Some(&std::fs::read(root.join("rules/affidavit_v26_12_18_ifr.n3")).unwrap()),
+        &toml_str
+    )
+    .is_ok());
 }
 
 #[test]

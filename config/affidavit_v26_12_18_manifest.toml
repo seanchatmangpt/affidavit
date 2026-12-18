@@ -1,5 +1,5 @@
 # Read-only projection (chmod 0444) rendered from ontology/affidavit_v26_12_18.ttl via ggen 26.11.5.
-# Do not edit manually. Any byte drift triggers 0xE811 (body, source_graph, or rules).
+# Any byte drift triggers 0xE811 (body, source_graph, or rules).
 [affidavit_v26_12_18]
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
@@ -28,10 +28,10 @@ graphlaw_cli = "MISSING_LOCAL"
 [projection_seal]
 source_graph = "../ontology/affidavit_v26_12_18.ttl"
 source_graph_iri = "urn:uuid:0193c8a0-af18-7000-8000-000000000001"
-source_graph_sha512 = "ni:///sha-512;ZevW3h3NyzPZ9IWAj5AlGuu8N_jBA1QAdjPKp5kLXr5wa1z3Uqe8PnniqZgtQ-fLHAVwmf7W2rdmJw6Z7KVovQ"
+source_graph_sha512 = "ni:///sha-512;IudtgjKa7VVb5FmfWx1MfBUH_K7Ih2mLpkTy_u1ujo8iwsXg75gjZ4twxHEmW9_wdBTLQaJO3Wc4EvEiTqyL5w"
 graphlaw_rules = "../rules/affidavit_v26_12_18_ifr.n3"
-graphlaw_rules_sha512 = "ni:///sha-512;WCfgTBXCARVBdNzuA0CoWuppC0Rk72fhkj8697i7xdIz0NJLYmBkg9B6WORgS_CVM1i34QOX-m8XEWntrBDN1w"
-manifest_body_sha512 = "ni:///sha-512;U4GsdwAZl8gVVCCyTKM3mX7ohak2gHWq9hrC07kgiG7kres1__KDQf50tiyuBQ5lKQKaeCQ2g2eUzPb1Uo6aYg"
+graphlaw_rules_sha512 = "ni:///sha-512;64URx01xetBgncwJjhf8T2LyM5R6NHhPgWfLe4wN5jTjOSqBmaV4ql42R6SGyTwQlEFuKJ03-u_bC0F-j4FJ_g"
+manifest_body_sha512 = "ni:///sha-512;RD5lkp-3V01eE9CxdE_qHDVkV7kFa0PKrUdo9EZGUGaA4kRb8EpkNkSrZ7Bh1vArrjpKZkVuavcZqPl366OPYg"
 dcat_enabled = false
 blank_nodes = 0
 private_http_iris = 0

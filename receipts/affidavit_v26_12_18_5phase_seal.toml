@@ -1,5 +1,9 @@
 # Cumulative 5-Phase Execution Seal — affidavit v26.12.18
 [seal]
+status = "SUPERSEDED_HISTORICAL"
+superseded_by = "receipts/affidavit_v26_12_18_phase0_seal.toml"
+bench_retracted = true
+bench_note = "bench_* below are retracted L1 header-only microbench numbers (not e2e replay); see papers/pqc-clm-rfc-0001/benchmark_protocol.md"
 version = "26.12.18"
 sealed_at_pst = "2026-12-18T11:36:17-08:00"
 blackout_fence_pst = "2026-12-19T00:00:00-08:00"

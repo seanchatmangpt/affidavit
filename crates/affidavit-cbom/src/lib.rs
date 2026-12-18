@@ -36,7 +36,7 @@ pub struct AlgorithmSpec {
     pub name: &'static str,
     /// Official NIST/IANA/RFC OID string.
     pub oid: &'static str,
-    /// CycloneDX `primitive` enum (`"hash"`, `"mac"`, `"kdf"`, `"signature"`, `"kem"`).
+    /// CycloneDX `primitive` enum (`"hash"`, `"xof"`, `"mac"`, `"kdf"`, `"ae"`, `"signature"`, `"kem"`).
     pub primitive: &'static str,
     /// Optional CycloneDX `mode` (e.g., `"gcm"`).
     pub mode: Option<&'static str>,
@@ -197,9 +197,9 @@ pub const ALGORITHM_CATALOG: &[AlgorithmSpec] = &[
 pub struct CbomComponentSpec {
     /// Underlying asset record (unique name, SHA-512 digest, profile OID).
     pub asset: CbomAsset,
-    /// CycloneDX component type (`"application"`, `"library"`, or `"file"`).
+    /// CycloneDX component type (`"application"`, `"library"`, `"framework"`, or `"file"`).
     pub component_type: &'static str,
-    /// Explicit `bom-ref` (e.g., `"pkg:cargo/affidavit-core@26.12.8"`).
+    /// Explicit `bom-ref` (e.g., `"pkg:cargo/affidavit-core"` or `"artifact:<file>"`).
     pub bom_ref: String,
     /// Honest digest scope (`"Cargo.toml"` or `"wasm-artifact"`).
     pub hash_scope: &'static str,

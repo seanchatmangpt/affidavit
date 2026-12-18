@@ -204,13 +204,9 @@ impl Aoq1CryptoPlugin for EmptyOpenCorePlugin {
 }
 
 /// Guard against runtime shared-library plugin injection in sovereign builds (`0xE864`).
+/// Static-link-only law: any non-empty dynamic plugin path is refused.
 pub fn reject_dynamic_plugin_path(plugin_path: &str) -> RfcResult<()> {
-    let lower_ends = plugin_path.ends_with(".dylib")
-        || plugin_path.ends_with(".so")
-        || plugin_path.ends_with(".dll")
-        || plugin_path.contains("dlopen")
-        || plugin_path.contains("Popcorn.JS.run");
-    if lower_ends || !plugin_path.is_empty() {
+    if !plugin_path.is_empty() {
         Err(HexRefusal::UnverifiedBoundaryEscape)
     } else {
         Ok(())

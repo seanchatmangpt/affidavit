@@ -25,7 +25,6 @@ append-only, content-addressed SHA-512 chains of operation-events. The doctrine 
 ## Explanation
 
 - [CERTIFY_DONT_DECIDE.md](explanation/CERTIFY_DONT_DECIDE.md)
-- [ADVERSARIAL_LEGAL_RATCHET.md](explanation/ADVERSARIAL_LEGAL_RATCHET.md)
 - [DEONTIC_LOGIC_SILICON.md](explanation/DEONTIC_LOGIC_SILICON.md)
 - [OPERATION_FOCUS_DOCTRINE.md](explanation/OPERATION_FOCUS_DOCTRINE.md)
 - [THESIS.md](THESIS.md)

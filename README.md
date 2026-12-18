@@ -28,9 +28,9 @@ The lifecycle and pipeline walkthrough is `docs/architecture.md`; both are index
 7. `emit_verdict`: `ACCEPT` iff all prior stages passed.
 
 Typed rejections in the same file include `EVIDENTIARY_CHAIN_GAP_DETECTED (FRCP-37E)` and
-`UNLAWFUL_RECORD_EXPUNCTION (ABA-3.4A)`. The 352-byte CTRT (Court Receipt Token) wire format is
-decoded by a separate court, `src/wire_ctrt.rs` (`CTRT_WIRE_SIZE = 352`), documented in
-`docs/reference/WIRE_CTRT_352.md`.
+`UNLAWFUL_RECORD_EXPUNCTION (ABA-3.4A)`. The legacy 352-byte CTRT v1 wire format is retired in
+`v26.12.8`; `src/wire_ctrt.rs` only rejects retired v1 headers (`LegacyV1Retired` / `E50E`) and
+delegates live tokens to `affidavit_core::ctrt_v2` (384 B).
 
 ## CLI surface
 

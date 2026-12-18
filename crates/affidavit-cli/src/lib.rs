@@ -168,9 +168,21 @@ fn parse_toml_kv(manifest_text: &str) -> Result<BTreeMap<String, String>, Refusa
 }
 
 /// Strictly parse projected manifest TOML (rejecting quotes/dots/escapes/arrays-of-tables/
-/// multiline strings/repeated sections/duplicates) and verify seal + security/standing keys.
+/// multiline strings/repeated sections/duplicates) and verify all 3 seal digests
+/// (`source_graph_sha512`, `manifest_body_sha512`, and `graphlaw_rules_sha512` format or bytes)
+/// plus mandatory policy/standing keys.
 pub fn verify_manifest_seal(
     source_graph_bytes: &[u8],
+    manifest_text: &str,
+) -> Result<(), RefusalCode> {
+    verify_manifest_seal_with_rules(source_graph_bytes, None, manifest_text)
+}
+
+/// Same as [`verify_manifest_seal`], additionally verifying `graphlaw_rules_sha512` against
+/// `rules_bytes` when provided (and requiring canonical URI format even when omitted).
+pub fn verify_manifest_seal_with_rules(
+    source_graph_bytes: &[u8],
+    rules_bytes: Option<&[u8]>,
     manifest_text: &str,
 ) -> Result<(), RefusalCode> {
     let expected_ni = compute_ni_sha512(source_graph_bytes);
@@ -184,16 +196,33 @@ pub fn verify_manifest_seal(
         return Err(RefusalCode::E811ManifestDrift);
     }
 
-    // If `manifest_body_sha512` is present, verify it over bytes before `\n[projection_seal]\n`.
-    if let Some(body_raw) = kv.get("projection_seal.manifest_body_sha512") {
-        let body_ni = body_raw
-            .strip_prefix('"')
-            .and_then(|s| s.strip_suffix('"'))
-            .ok_or(RefusalCode::E811ManifestDrift)?;
-        let (body_part, _) = manifest_text
-            .split_once("\n[projection_seal]\n")
-            .ok_or(RefusalCode::E811ManifestDrift)?;
-        if compute_ni_sha512(body_part.as_bytes()) != body_ni {
+    // Require `manifest_body_sha512` and verify over bytes before `\n[projection_seal]\n`.
+    let body_raw = kv
+        .get("projection_seal.manifest_body_sha512")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    let body_ni = body_raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    validate_ni_sha512_uri(body_ni)?;
+    let (body_part, _) = manifest_text
+        .split_once("\n[projection_seal]\n")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if compute_ni_sha512(body_part.as_bytes()) != body_ni {
+        return Err(RefusalCode::E811ManifestDrift);
+    }
+
+    // Require `graphlaw_rules_sha512`; verify digest bytes when rules_bytes is supplied.
+    let rules_raw = kv
+        .get("projection_seal.graphlaw_rules_sha512")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    let rules_ni = rules_raw
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    validate_ni_sha512_uri(rules_ni)?;
+    if let Some(rb) = rules_bytes {
+        if compute_ni_sha512(rb) != rules_ni {
             return Err(RefusalCode::E811ManifestDrift);
         }
     }
@@ -425,10 +454,15 @@ pub fn check_rdf_hygiene(turtle: &str) -> Result<(), RefusalCode> {
                 outside.push(ch);
             }
         }
-        if !outside.starts_with('@')
-            && (outside.contains("_:") || outside.contains('[') || outside.contains(']'))
-        {
-            return Err(RefusalCode::E880BlankNode);
+        // Check statement-by-statement so `@prefix ... . _:b ...` cannot bypass blank-node checks.
+        for stmt in outside.split('.') {
+            let s = stmt.trim();
+            if s.is_empty() {
+                continue;
+            }
+            if !s.starts_with('@') && (s.contains("_:") || s.contains('[') || s.contains(']')) {
+                return Err(RefusalCode::E880BlankNode);
+            }
         }
         let lower = outside.to_ascii_lowercase();
         if lower.contains("aleph.fmam.dev")
@@ -569,13 +603,13 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
 
-    // Unsealed [TARGET] claimed as verified/measured/proven fact (lines idx-1..=idx+2) (0xE605)
+    // Unsealed [TARGET] claimed as verified/measured/proven fact (0xE605).
+    // Check negation locally right before each claim word (never across unrelated sentences).
     let lines: Vec<String> = cleaned.lines().map(|l| l.to_ascii_lowercase()).collect();
     for (idx, ll) in lines.iter().enumerate() {
         if !ll.contains("[target]") {
             continue;
         }
-        // Only treat explicit self-contained prohibition clauses as non-claims.
         let is_prohibition = ll.contains("do not claim")
             || ll.contains("never claim")
             || ll.contains("cannot be treated as verified")
@@ -588,12 +622,19 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         let end = (idx + 3).min(lines.len());
         let window = lines[start..end].join(" ");
         for claim in ["verified", "measured", "proven", "certified", "confirmed", "benchmarked"] {
-            if contains_word(&window, claim)
-                && !window.contains(&format!("not {claim}"))
-                && !window.contains(&format!("un{claim}"))
-                && !window.contains(&format!("not yet {claim}"))
-            {
-                return Err(RefusalCode::E605MockOrSkip);
+            if let Some(pos) = window.find(claim) {
+                let before_ok = pos == 0 || !window.as_bytes()[pos - 1].is_ascii_alphanumeric();
+                let after_ok = pos + claim.len() == window.len()
+                    || !window.as_bytes()[pos + claim.len()].is_ascii_alphanumeric();
+                if before_ok && after_ok {
+                    let prefix = &window[pos.saturating_sub(16)..pos];
+                    let locally_negated = prefix.ends_with("not ")
+                        || prefix.ends_with("not yet ")
+                        || prefix.ends_with("un");
+                    if !locally_negated {
+                        return Err(RefusalCode::E605MockOrSkip);
+                    }
+                }
             }
         }
     }

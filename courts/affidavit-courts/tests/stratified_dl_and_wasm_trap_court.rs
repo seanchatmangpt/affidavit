@@ -1,7 +1,8 @@
 //! Phase 4 Court: Pure-Rust Stratified Datalog (Strata 0–3) evaluator mirroring
 //! `rules/affidavit_v26_12_18_ifr.dl`, red-witness flips for every rule, real
 //! `affidavit-git` attestation over the live repository, and binary WASM section
-//! audit (`unreachable` count) over `affidavit_gatekeeper_verify_witness.wasm`.
+//! audit (raw `0x00` byte count, NOT decoded `unreachable` opcode count) over
+//! `affidavit_gatekeeper_verify_witness.wasm`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 

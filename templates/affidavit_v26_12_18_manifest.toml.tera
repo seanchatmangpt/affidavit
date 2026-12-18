@@ -1,5 +1,5 @@
 # Read-only projection (chmod 0444) rendered from ontology/affidavit_v26_12_18.ttl via ggen 26.11.5.
-# Do not edit manually. Any byte drift triggers 0xE811 (body, source_graph, or rules).
+# Any byte drift triggers 0xE811 (body, source_graph, or rules).
 [affidavit_v26_12_18]
 release_face_mode = "{{ release_face_mode }}"
 foss_steward_exemption_claimed = {{ foss_steward_exemption_claimed }}
@@ -22,8 +22,8 @@ ga_eligible = {{ ga_eligible }}
 earl_passed = {{ earl_passed }}
 earl_failed = {{ earl_failed }}
 earl_untested = {{ earl_untested }}
-cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE"
-graphlaw_cli = "MISSING_LOCAL"
+cross_engine_ifr_parity = "{{ cross_engine_ifr_parity }}"
+graphlaw_cli = "{{ graphlaw_cli }}"
 
 [projection_seal]
 source_graph = "../ontology/affidavit_v26_12_18.ttl"
@@ -33,8 +33,8 @@ graphlaw_rules = "../rules/affidavit_v26_12_18_ifr.n3"
 graphlaw_rules_sha512 = "{{ graphlaw_rules_sha512 }}"
 manifest_body_sha512 = "{{ manifest_body_sha512 }}"
 dcat_enabled = {{ dcat_enabled }}
-blank_nodes = 0
-private_http_iris = 0
+blank_nodes = {{ blank_nodes }}
+private_http_iris = {{ private_http_iris }}
 crypto_mode = "{{ crypto_mode }}"
 drift_refusal = "0xE811"
 ifr_refusal = "0xE812"

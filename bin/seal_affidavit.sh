@@ -75,23 +75,29 @@ cleanup() {
   if [ "$COMMITTED" -ne 1 ]; then
     if [ "$RECEIPT_INSTALLED" -eq 1 ]; then
       if [ -n "${RECEIPT_BAK:-}" ] && [ -e "$RECEIPT_BAK" ]; then
-        mv -f "$RECEIPT_BAK" "$RECEIPT" || true
-      else
-        rm -f "$RECEIPT" || true
+        if mv -f "$RECEIPT_BAK" "$RECEIPT"; then
+          RECEIPT_BAK=""
+        else
+          echo "ERROR: rollback failed for receipt; backup preserved at $RECEIPT_BAK" >&2
+        fi
       fi
       fsync_path "$(dirname "$RECEIPT")" || true
     fi
     if [ "$MANIFEST_INSTALLED" -eq 1 ]; then
       if [ -n "${MANIFEST_BAK:-}" ] && [ -e "$MANIFEST_BAK" ]; then
-        mv -f "$MANIFEST_BAK" "$MANIFEST" || true
-      else
-        rm -f "$MANIFEST" || true
+        if mv -f "$MANIFEST_BAK" "$MANIFEST"; then
+          MANIFEST_BAK=""
+        else
+          echo "ERROR: rollback failed for manifest; backup preserved at $MANIFEST_BAK" >&2
+        fi
       fi
       fsync_path "$(dirname "$MANIFEST")" || true
     fi
   fi
-  rm -f "${NT_TMP:-}" "${SCHEMA_NT_TMP:-}" "${MANIFEST_TMP:-}" "${RECEIPT_TMP:-}" \
-        "${MANIFEST_BAK:-}" "${RECEIPT_BAK:-}" "${COURT_LOG:-}"
+  rm -f "${NT_TMP:-}" "${SCHEMA_NT_TMP:-}" "${MANIFEST_TMP:-}" "${RECEIPT_TMP:-}" "${COURT_LOG:-}"
+  if [ "$COMMITTED" -eq 1 ]; then
+    rm -f "${MANIFEST_BAK:-}" "${RECEIPT_BAK:-}"
+  fi
   rm -rf "${GGEN_STAGE:-}" "${ISO_HOME:-}"
   if [ "$LOCK_HELD" -eq 1 ]; then
     rm -rf "$LOCKDIR"
@@ -106,15 +112,26 @@ acquire_lock() {
     return 0
   fi
   if [ -f "$LOCKDIR/pid" ]; then
-    local old_pid
+    local old_pid stale_dir
     old_pid="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
     if [[ "$old_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$old_pid" 2>/dev/null; then
-      echo "WARN: reclaiming stale lockdir from dead PID $old_pid" >&2
-      rm -rf "$LOCKDIR"
-      if mkdir "$LOCKDIR" 2>/dev/null; then
-        LOCK_HELD=1
-        printf '%s\n' "$$" > "$LOCKDIR/pid"
-        return 0
+      stale_dir="${LOCKDIR}.stale.$$"
+      if mv "$LOCKDIR" "$stale_dir" 2>/dev/null; then
+        local check_pid
+        check_pid="$(cat "$stale_dir/pid" 2>/dev/null || true)"
+        if [[ "$check_pid" =~ ^[0-9]+$ ]] && ! kill -0 "$check_pid" 2>/dev/null; then
+          echo "WARN: reclaimed stale lockdir from dead PID $check_pid" >&2
+          rm -rf "$stale_dir"
+        else
+          mv "$stale_dir" "$LOCKDIR" 2>/dev/null || true
+          echo "REFUSED_0xE551: lock race detected on $LOCKDIR" >&2
+          exit 1
+        fi
+        if mkdir "$LOCKDIR" 2>/dev/null; then
+          LOCK_HELD=1
+          printf '%s\n' "$$" > "$LOCKDIR/pid"
+          return 0
+        fi
       fi
     fi
   fi
@@ -146,10 +163,16 @@ if [ "$NOW_EPOCH" -ge "$BLACKOUT_EPOCH" ]; then
 fi
 echo "[1/7] Blackout fence OK: $NOW_ISO < $BLACKOUT_PST"
 
-# 2. Verify exact ggen 26.11.5 pin
+# 2. Verify exact ggen 26.11.5 pin (reject newlines / mismatched trailing text)
 GGEN_VER="$("$GGEN_BIN" --version)"
-if [[ "$GGEN_VER" != "ggen 26.11.5" && "$GGEN_VER" != *"version=\"26.11.5\""* && "$GGEN_VER" != *"ggen 26.11.5"* ]]; then
-  echo "REFUSED_0xE812: expected ggen 26.11.5, got $GGEN_VER" >&2
+if ! python3 - "$GGEN_VER" <<'PY'
+import re, sys
+v = sys.argv[1]
+if "\n" in v or "\r" in v or not re.fullmatch(r"ggen 26\.11\.5", v):
+    raise SystemExit(1)
+PY
+then
+  echo "REFUSED_0xE812: expected exact 'ggen 26.11.5', got $GGEN_VER" >&2
   exit 1
 fi
 echo "[2/7] ggen pin OK: $GGEN_VER"
@@ -175,7 +198,7 @@ for path in sys.argv[1:]:
             if line.startswith("_:") or " _:" in line:
                 raise SystemExit(f"REFUSED_0xE880: blank node in {path}:{lineno}: {line}")
             low = line.lower()
-            if "aleph.fmam.dev" in low or "w3.org/ns/dcat" in low or "http://localhost" in low or "https://localhost" in low:
+            if "aleph.fmam.dev" in low or "w3.org/ns/dcat" in low or "http://localhost" in low or "https://localhost" in low or "127.0.0.1" in low:
                 raise SystemExit(f"REFUSED_0xE881: private IRI or DCAT in {path}:{lineno}: {line}")
 PY
 echo "[3/7] rapper parse, zero blank nodes & zero private/DCAT IRIs OK"
@@ -267,13 +290,23 @@ RULES_SQL_NI="$(ni_sha512 "$RULES_SQL")"
 RULES_DL_NI="$(ni_sha512 "$RULES_DL")"
 SCHEMA_NI="$(ni_sha512 "$SCHEMA_TTL")"
 
-env -i \
-  HOME="$ISO_HOME" \
-  LC_ALL=C \
-  PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
-  CARGO_HOME="$CALLER_CARGO_HOME" \
-  RUSTUP_HOME="$CALLER_RUSTUP_HOME" \
-  cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked | tee "$COURT_LOG"
+if [ "${AFFI_SEAL_BOOTSTRAP:-0}" = "1" ]; then
+  env -i \
+    HOME="$ISO_HOME" \
+    LC_ALL=C \
+    PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
+    CARGO_HOME="$CALLER_CARGO_HOME" \
+    RUSTUP_HOME="$CALLER_RUSTUP_HOME" \
+    cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked -- --skip rw_uni_10_sealed_repo_ontology_and_manifest_pass | tee "$COURT_LOG"
+else
+  env -i \
+    HOME="$ISO_HOME" \
+    LC_ALL=C \
+    PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
+    CARGO_HOME="$CALLER_CARGO_HOME" \
+    RUSTUP_HOME="$CALLER_RUSTUP_HOME" \
+    cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked | tee "$COURT_LOG"
+fi
 
 EARL_PASSED="$(python3 - "$COURT_LOG" <<'PY'
 import re, sys
@@ -290,7 +323,12 @@ print(f"{p} {f} {i}")
 PY
 )"
 read -r PASSED_N FAILED_N IGNORED_N <<< "$EARL_PASSED"
-echo "[6/7] affidavit-courts OK: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
+COURT_LOG_NI="$(ni_sha512 "$COURT_LOG")"
+if [ "$IGNORED_N" -gt 0 ]; then
+  echo "[6/7] affidavit-courts PARTIAL: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
+else
+  echo "[6/7] affidavit-courts OK: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
+fi
 
 # 7. Real ontology-driven projection via ggen 26.11.5 (all 18 operands queried from TTL!)
 # Two-pass render: pass 1 computes exact manifest_body_sha512; pass 2 seals it into [projection_seal].
@@ -348,6 +386,10 @@ SELECT
   ?earl_passed
   ?earl_failed
   ?earl_untested
+  ?cross_engine_ifr_parity
+  ?graphlaw_cli
+  ?blank_nodes
+  ?private_http_iris
 WHERE {
   ?n1  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1"  ; rdf:value ?active_profile_oid .
   ?n2  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.2"  ; rdf:value ?key_custody_tier .
@@ -373,6 +415,10 @@ WHERE {
   BIND(${PASSED_N} AS ?earl_passed)
   BIND(${FAILED_N} AS ?earl_failed)
   BIND(${IGNORED_N} AS ?earl_untested)
+  BIND("PARTIAL_LOCAL_EYE_SQL_NO_DL_ENGINE" AS ?cross_engine_ifr_parity)
+  BIND("MISSING_LOCAL" AS ?graphlaw_cli)
+  BIND(0 AS ?blank_nodes)
+  BIND(0 AS ?private_http_iris)
 }
 ORDER BY ?active_profile_oid
 RQ
@@ -410,7 +456,7 @@ fsync_path "$MANIFEST_TMP"
 
 SEAL_JSON="$(cd "$REPO_ROOT" && env -i HOME="$ISO_HOME" LC_ALL=C PATH="/usr/bin:/bin" \
   "$GGEN_BIN" check seal --manifest "$MANIFEST_TMP" --format json-pretty)"
-python3 - "$SEAL_JSON" <<'PY'
+SEAL_SUMMARY="$(python3 - "$SEAL_JSON" <<'PY'
 import json, sys
 doc = json.loads(sys.argv[1])
 if doc.get("status") != "SEAL_CHECK_OK":
@@ -419,7 +465,9 @@ keys = set(doc.get("verified_keys", []))
 required = {"source_graph_sha512", "graphlaw_rules_sha512", "manifest_body_sha512"}
 if not required.issubset(keys):
     raise SystemExit(f"REFUSED_0xE811: missing verified seal keys: {sorted(required - keys)}")
+print(f"{doc['status']} ({', '.join(sorted(keys))})")
 PY
+)"
 MANIFEST_NI="$(ni_sha512 "$MANIFEST_TMP")"
 
 ATTEST_LINE="$(env -i HOME="$ISO_HOME" LC_ALL=C \
@@ -435,7 +483,8 @@ if ! [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] || ! [[ "$MERKLE_HEX" =~
 fi
 
 INPUTS_DIRTY="false"
-if ! git diff --quiet HEAD -- ontology/ rules/ templates/ bin/; then
+if ! env -i PATH=/usr/bin:/bin LC_ALL=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_NO_REPLACE_OBJECTS=1 \
+  /usr/bin/git diff --quiet HEAD -- ontology/ rules/ templates/ bin/ crates/ courts/ config/ affidavit-core/ Cargo.toml Cargo.lock; then
   INPUTS_DIRTY="true"
 fi
 
@@ -457,14 +506,16 @@ public_schema_sha512 = "${SCHEMA_NI}"
 rules_n3_sha512 = "${RULES_N3_NI}"
 rules_sql_sha512 = "${RULES_SQL_NI}"
 rules_dl_sha512 = "${RULES_DL_NI}"
+court_command = "cargo test -p affidavit-courts --locked"
+court_log_sha512 = "${COURT_LOG_NI}"
 manifest_path = "config/affidavit_v26_12_18_manifest.toml"
 manifest_sha512 = "${MANIFEST_NI}"
 manifest_body_sha512 = "${BODY_NI}"
 manifest_mode = "0444"
 receipt_mode = "0444"
-manifest_renderer = "ggen 26.11.5 sync run --skip-ea-admission (18 ontology operands queried)"
+manifest_renderer = "${GGEN_VER} sync run --skip-ea-admission (18 ontology operands queried)"
 ggen_version = "${GGEN_VER}"
-ggen_check_seal = "SEAL_CHECK_OK (source_graph_sha512, graphlaw_rules_sha512, manifest_body_sha512)"
+ggen_check_seal = "${SEAL_SUMMARY}"
 openssl_version = "${OPENSSL_VER}"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
@@ -492,12 +543,23 @@ if [ -e "$RECEIPT" ]; then
   fsync_path "$RECEIPT_BAK"
 fi
 
-mv -f "$MANIFEST_TMP" "$MANIFEST"
+# Set *_INSTALLED=1 BEFORE mv so an INT/TERM right after mv still restores from *.bak
 MANIFEST_INSTALLED=1
+mv -f "$MANIFEST_TMP" "$MANIFEST"
 fsync_path "$REPO_ROOT/config"
 
-mv -f "$RECEIPT_TMP" "$RECEIPT"
+# Always verify rw_uni_10 against the freshly installed ontology + rules + manifest!
+env -i \
+  HOME="$ISO_HOME" \
+  LC_ALL=C \
+  PATH="$CALLER_CARGO_HOME/bin:/opt/homebrew/bin:/usr/bin:/bin" \
+  CARGO_HOME="$CALLER_CARGO_HOME" \
+  RUSTUP_HOME="$CALLER_RUSTUP_HOME" \
+  cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked \
+    --test red_witness_40 rw_uni_10_sealed_repo_ontology_and_manifest_pass >/dev/null
+
 RECEIPT_INSTALLED=1
+mv -f "$RECEIPT_TMP" "$RECEIPT"
 fsync_path "$REPO_ROOT/receipts"
 
 COMMITTED=1

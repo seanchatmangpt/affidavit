@@ -1,6 +1,8 @@
 //! Cross-check court: loads `papers/pqc-clm-rfc-0001/test_vectors.json` directly
-//! via `include_str!` and verifies `TV-SHA512-ABC`, `TV-IV96-BIG-ENDIAN`, and
-//! `TV-AOQ1-HEADER-192` against live `affidavit-ring0`, `affidavit-cli`, and
+//! via `include_str!` and verifies `TV-SHA512-ABC`, `TV-IV96-BIG-ENDIAN`,
+//! `TV-AOQ1-HEADER-192`, `TV-HMAC-SHA512-RFC4231-CASE1/CASE6`,
+//! `TV-HKDF-SHA512-OKM42`, `TV-ML-DSA-87-NEGATIVE`, and `TV-REFUSALS-FULL`
+//! against live `affidavit-ring0`, `affidavit-cli`, `affidavit-core`, and
 //! `affidavit-wire` implementations (zero mocks, zero external JSON deps).
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]

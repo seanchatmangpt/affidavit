@@ -2,7 +2,6 @@
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
-@prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix pplan: <http://purl.org/net/p-plan#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
 @prefix odrl: <http://www.w3.org/ns/odrl/2/> .
@@ -195,5 +194,4 @@
     a ocel:Event ;
     rdfs:label "Phase 0 Mutation Blackout Fence" ;
     time:inXSDDateTimeStamp "2026-12-19T00:00:00-08:00"^^xsd:dateTimeStamp ;
-    spdx:licenseDeclared "LicenseRef-ChatmanGPT-Commercial" ;
-    sh:severity sh:Violation .
+    spdx:licenseDeclared "LicenseRef-ChatmanGPT-Commercial" .

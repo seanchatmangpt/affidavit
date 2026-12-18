@@ -77,7 +77,10 @@ pub fn check_openssl_version_str(text: &str) -> Result<(u32, u32, u32), RefusalC
             .nth(1)
             .ok_or(RefusalCode::EB0AEdgeTransportViolation)?
             .trim_end_matches(')');
-        parse_strict_ver_triple(lib_tok)?;
+        let lib_ver = parse_strict_ver_triple(lib_tok)?;
+        if lib_ver != cli_ver {
+            return Err(RefusalCode::EB0AEdgeTransportViolation);
+        }
     }
     Ok(cli_ver)
 }

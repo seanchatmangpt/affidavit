@@ -66,7 +66,8 @@ pub fn derive_epoch_key(
     let mut key = Gmac256Key([0u8; 32]);
     // 32 <= 255 * 64, so expand_multi_info cannot fail; handles arbitrary `info.len()`
     // with zero heap allocation and exact RFC 5869 equivalence to label || info.
-    let _ = hk.expand_multi_info(&[GMAC_KDF_LABEL, info], &mut key.0);
+    hk.expand_multi_info(&[GMAC_KDF_LABEL, info], &mut key.0)
+        .expect("32-byte GMAC key <= 255 * 64 HKDF-SHA-512 limit");
     ikm.zeroize();
     salt.zeroize();
     key
