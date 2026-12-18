@@ -1,0 +1,126 @@
+{
+  "schema": "affidavit.v26_12_18.consumer-crypto-census/1",
+  "consumer_direct_crypto_deps_allowed": 0,
+  "ga_eligible": false,
+  "repos": {
+    "planlaw": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 3,
+      "hits": [
+        {
+          "file": "Cargo.toml",
+          "line": 40,
+          "text": "sha2 = { version = \"0.10.9\", default-features = false }"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 41,
+          "text": "fips204 = { version = \"0.5.1\", default-features = false, features = [\"ml-dsa-87\"] }"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 84,
+          "text": "sha2 = { workspace = true }"
+        }
+      ]
+    },
+    "smalt": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 0,
+      "hits": []
+    },
+    "ash_pplan": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 0,
+      "hits": []
+    },
+    "stardf": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 2,
+      "hits": [
+        {
+          "file": "Cargo.toml",
+          "line": 289,
+          "text": "aes-gcm = { version = \"0.11\", default-features = false, features = [\"aes\", \"alloc\"] }"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 297,
+          "text": "sha2 = { version = \"0.11\", default-features = false }"
+        }
+      ]
+    },
+    "strata": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 0,
+      "hits": []
+    },
+    "cgap": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 1,
+      "hits": [
+        {
+          "file": "Cargo.toml",
+          "line": 10,
+          "text": "\"crates/cgap-blake3\","
+        }
+      ]
+    },
+    "loupe": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 0,
+      "hits": []
+    },
+    "fmam": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 0,
+      "hits": []
+    },
+    "chicago-tdd-tools": {
+      "status": "PRESENT",
+      "direct_crypto_hit_count": 8,
+      "hits": [
+        {
+          "file": "Cargo.toml",
+          "line": 65,
+          "text": "sha2 = \"^0.10\""
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 137,
+          "text": "ml-dsa = { version = \"0.1.1\", optional = true, default-features = false, features = [\"alloc\", \"getrandom\", \"zeroize\"] }"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 141,
+          "text": "blake3 = { version = \"1\", optional = true }"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 174,
+          "text": "blake3 = \"1\"             # For blake3_receipt_tests \u2014 building synthetic bcinr-powl entries"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 233,
+          "text": "ledger = [\"dep:blake3\", \"receipt-validation\"]"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 235,
+          "text": "nato = [\"ledger\", \"conformance\", \"dep:ml-dsa\", \"dep:zeroize\", \"dep:getrandom\"]"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 252,
+          "text": "ocel-generation = [\"dep:wasm4pm-compat\", \"dep:dashmap\", \"dep:tracing\", \"dep:blake3\"]"
+        },
+        {
+          "file": "Cargo.toml",
+          "line": 258,
+          "text": "receipt-validation = [\"dep:blake3\"]"
+        }
+      ]
+    }
+  }
+}
