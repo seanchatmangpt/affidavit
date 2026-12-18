@@ -286,6 +286,9 @@ pub fn verify_manifest_seal_with_rules(
     } else {
         return Err(RefusalCode::E811ManifestDrift);
     }
+    // Policy threshold aligned with `affidavit-ffi-wasm::WASM_MAX_TRAPS` (<= 64).
+    // Do NOT raise this ceiling: the prebuilt `affidavit_gatekeeper_verify_witness.wasm`
+    // currently contains 107 decoded `unreachable` ops (PARTIAL_ALIVE until reduced).
     if let Some(wtraps) = kv.get("affidavit_v26_12_18.wasm_max_traps") {
         let n: usize = wtraps.parse().map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
         if n == 0 || n > 64 {
@@ -493,6 +496,120 @@ fn contains_word(haystack_lower: &str, word: &str) -> bool {
     false
 }
 
+/// `MIT OR Apache-2.0` foundation crates that may appear as the subject of an explicit
+/// dependency/SBOM attribution line without tripping `0xEB0F`.
+const FOUNDATION_MIT_APACHE_CRATES: &[&str] = &[
+    "affidavit",
+    "affidavit-core",
+    "affidavit-wasm",
+    "affidavit-gatekeeper-wasm",
+];
+
+/// Private commercial crates (`LicenseRef-ChatmanGPT-Commercial`) that must never be
+/// attributed as `MIT OR Apache-2.0` subjects in a Paper 1 dependency notice.
+const COMMERCIAL_CRATES: &[&str] = &[
+    "affidavit-ring0",
+    "affidavit-crypto-core",
+    "affidavit-crypto-agility",
+    "affidavit-wire",
+    "affidavit-git",
+    "affidavit-lifecycle",
+    "affidavit-cbom",
+    "affidavit-fips-selftest",
+    "affidavit-hsm-pkcs11",
+    "affidavit-transport-gate",
+    "affidavit-ffi-wasm",
+    "affidavit-cli",
+    "affidavit-courts",
+];
+
+/// Return `true` only when a single normalized line is an explicit third-party or foundation
+/// dependency attribution notice (never a product license claim or CRA steward exemption).
+fn is_foundation_dependency_attribution_line(line_norm: &str) -> bool {
+    let trimmed = line_norm
+        .strip_prefix("- ")
+        .or_else(|| line_norm.strip_prefix("* "))
+        .unwrap_or(line_norm);
+    let body = [
+        "dependency notice:",
+        "dependency attribution:",
+        "third-party dependency:",
+        "third-party notice:",
+        "foundation dependency:",
+        "foundation crate:",
+        "sbom dependency:",
+    ]
+    .iter()
+    .find_map(|prefix| trimmed.strip_prefix(prefix))
+    .map(str::trim_start);
+    let Some(body) = body else {
+        return false;
+    };
+    if body.is_empty() {
+        return false;
+    }
+    for banned in [
+        "exemption",
+        "steward",
+        "cra art",
+        "spdx-license-identifier",
+        "this product",
+        "this software",
+        "this project",
+        "this repository",
+        "this repo",
+        "our product",
+        "our license",
+        "product license",
+        "commercial license",
+        "dual-licensed as",
+        "relicensed",
+        "licensed under",
+        "gpl-3.0",
+        "gpl-2.0",
+        "agpl",
+        "lgpl",
+        "foss",
+    ] {
+        if body.contains(banned) {
+            return false;
+        }
+    }
+    let tokens: Vec<&str> = body.split_whitespace().collect();
+    let Some(first_raw) = tokens.first() else {
+        return false;
+    };
+    let subject = first_raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+    if subject.starts_with("affidavit") && !FOUNDATION_MIT_APACHE_CRATES.contains(&subject) {
+        return false;
+    }
+    // Reject commercial crates named as permissive subjects; allow only passive wrapper context
+    // (e.g. "affidavit-core (MIT OR Apache-2.0), wrapped by affidavit-crypto-core").
+    for (idx, raw) in tokens.iter().enumerate() {
+        let tok = raw.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-');
+        if COMMERCIAL_CRATES.contains(&tok) {
+            let prev1 = idx
+                .checked_sub(1)
+                .and_then(|i| tokens.get(i))
+                .copied()
+                .unwrap_or("");
+            let prev2 = idx
+                .checked_sub(2)
+                .and_then(|i| tokens.get(i))
+                .copied()
+                .unwrap_or("");
+            let is_wrapper_ctx = matches!(
+                (prev2, prev1),
+                ("wrapped", "by") | ("used", "by") | ("re-exported", "by") | ("consumed", "by")
+            );
+            if !is_wrapper_ctx {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Pre-publication redaction gate for **Paper 1** bundles (`0xEB0F`, `0xE605`).
 pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
     // Strip zero-width smuggling chars before normalization.
@@ -507,7 +624,8 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         .filter(|c| c.is_ascii_alphanumeric() || *c == ' ')
         .collect();
 
-    // FOSS / CRA steward exemption block (handles TOML/JSON/YAML/single-quote variants)
+    // Global FOSS / CRA steward exemption & copyleft block (never waived by dependency notices;
+    // handles TOML/JSON/YAML/single-quote variants).
     let foss_norm: String = compact.replace(['\'', '"'], "");
     for phrase in [
         "foss_steward_exemption_claimed = true",
@@ -516,16 +634,8 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         "foss_steward_exemption_claimed:true",
         "open-source steward exemption claimed",
         "open source steward exemption claimed",
-        "apache-2.0",
-        "apache 2.0",
-        "apache license, version 2.0",
-        "mit license",
-        "licensed under mit",
         "gpl-3.0",
         "gpl-2.0",
-        "bsd-3-clause",
-        "bsd-2-clause",
-        "mpl-2.0",
         "spdx-license-identifier:",
         "cra art. 24 exemption",
         "cra art.24 exemption",
@@ -533,6 +643,44 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         "cra article 24 exemption",
     ] {
         if foss_norm.contains(phrase) {
+            return Err(RefusalCode::EB0FPaperReleaseViolation);
+        }
+    }
+
+    // Permissive license declarations remain refused globally with 0xEB0F EXCEPT on explicit
+    // foundation/third-party dependency attribution lines (e.g. `affidavit-core`).
+    let mut non_attr_text = String::with_capacity(cleaned.len());
+    for line in cleaned.lines() {
+        let line_norm: String = line
+            .to_ascii_lowercase()
+            .split_whitespace()
+            .collect::<Vec<&str>>()
+            .join(" ")
+            .replace(['\'', '"'], "");
+        if is_foundation_dependency_attribution_line(&line_norm) {
+            non_attr_text.push_str("\n|\n");
+        } else {
+            non_attr_text.push_str(line);
+            non_attr_text.push('\n');
+        }
+    }
+    let non_attr_norm: String = non_attr_text
+        .to_ascii_lowercase()
+        .split_whitespace()
+        .collect::<Vec<&str>>()
+        .join(" ")
+        .replace(['\'', '"'], "");
+    for phrase in [
+        "apache-2.0",
+        "apache 2.0",
+        "apache license, version 2.0",
+        "mit license",
+        "licensed under mit",
+        "bsd-3-clause",
+        "bsd-2-clause",
+        "mpl-2.0",
+    ] {
+        if non_attr_norm.contains(phrase) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
     }
@@ -712,5 +860,50 @@ pub fn check_blackout_fence(now_rfc3339: &str, blackout_rfc3339: &str) -> Result
         Err(RefusalCode::E550BlackoutOrQuorum)
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{check_paper_bundle, RefusalCode};
+
+    #[test]
+    fn paper_bundle_allows_honest_foundation_dependency_attribution() {
+        for line in [
+            "Foundation dependency: affidavit-core (MIT OR Apache-2.0)",
+            "Foundation dependency: affidavit-core (MIT OR Apache-2.0), wrapped by affidavit-crypto-core",
+            "Dependency notice: sha2 (MIT OR Apache-2.0)",
+            "- Third-party dependency: zeroize (MIT OR Apache-2.0)",
+            "* SBOM dependency: affidavit-wasm (MIT OR Apache-2.0)",
+            "Dependency notice: affidavit-core — license: MIT OR Apache-2.0",
+        ] {
+            assert_eq!(check_paper_bundle(line), Ok(()), "false positive on: {line}");
+        }
+    }
+
+    #[test]
+    fn paper_bundle_still_refuses_product_license_and_exemption_claims() {
+        for bad in [
+            "license: Apache-2.0",
+            "license: MIT OR Apache-2.0",
+            "foss_steward_exemption_claimed = true",
+            "We claim CRA Art. 24 exemption as an open source steward.",
+            "SPDX-License-Identifier: Apache-2.0",
+            "Dependency notice: affidavit-crypto-core (MIT OR Apache-2.0)",
+            "Dependency notice: affidavit-core (MIT OR Apache-2.0); affidavit-ring0 (MIT License)",
+            "Dependency notice: affidavit-core (MIT OR Apache-2.0); foss_steward_exemption_claimed = true",
+            "Dependency notice: affidavit-core (MIT OR Apache-2.0) — this product is Apache-2.0",
+            "Dependency notice: affidavit-core\nApache-2.0",
+            "Apache\n2.0",
+            "We license this repository under MIT License.",
+            "Third-party dependency: foo (GPL-3.0)",
+            "Foundation dependency: affidavit-core (MIT OR Apache-2.0) fn encrypt() {}",
+        ] {
+            assert_eq!(
+                check_paper_bundle(bad),
+                Err(RefusalCode::EB0FPaperReleaseViolation),
+                "missed refusal on: {bad}"
+            );
+        }
     }
 }

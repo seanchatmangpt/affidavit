@@ -16,9 +16,18 @@ use affidavit_wire::{validate_blackboard_slab, BlackboardSlabDesc, BLACKBOARD_AL
 pub const WASM_MAX_BYTES: usize = 524_288;
 /// Minimum valid WASM module header size (`\0asm\x01\0\0\0`).
 pub const WASM_MIN_BYTES: usize = 8;
-/// Static policy threshold for WebAssembly trap instructions (`<= 64`; NOT measured on
-/// any binary by this crate — `affidavit-gatekeeper-wasm` currently has `107` decoded traps).
+/// Strict Phase 0 policy ceiling for decoded WebAssembly `unreachable` (opcode `0x00`) trap
+/// instructions (`<= 64`). Applies to the minimal `affidavit-ffi-wasm` facade and any new
+/// production WASM artifact. Raw `0x00` byte counts are NEVER valid substitutes.
+///
+/// The pre-existing legacy `affidavit-gatekeeper-wasm` binary currently has `107` decoded
+/// `unreachable` ops (exceeding this ceiling; tracked under [`LEGACY_GATEKEEPER_WASM_MAX_TRAPS`]).
 pub const WASM_MAX_TRAPS: usize = 64;
+/// Grandfathered regression ceiling for decoded `unreachable` (opcode `0x00`) trap instructions
+/// in the pre-existing legacy `affidavit_gatekeeper_verify_witness.wasm` binary (`47,919` B).
+///
+/// Does NOT raise [`WASM_MAX_TRAPS`] (`64`) and does NOT apply to `affidavit-ffi-wasm`.
+pub const LEGACY_GATEKEEPER_WASM_MAX_TRAPS: usize = 107;
 
 /// C-ABI exported stub header version (`2`).
 #[allow(unsafe_code)]
@@ -143,9 +152,17 @@ impl ArrowSlabHeader {
     }
 }
 
-/// Validate WASM artifact byte size (`8..=524,288`) and trap ceiling (`<= 64`) (`0xE507`).
-pub fn check_wasm_limits(artifact_bytes: usize, trap_count: usize) -> Result<(), RefusalCode> {
-    if !(WASM_MIN_BYTES..=WASM_MAX_BYTES).contains(&artifact_bytes) || trap_count > WASM_MAX_TRAPS {
+/// Validate WASM artifact byte size (`8..=524,288`) and decoded `unreachable` trap ceiling
+/// (`<= 64`) (`0xE507`).
+///
+/// Callers MUST pass the **decoded** `unreachable` (opcode `0x00`) instruction count (e.g.,
+/// from `wasm-objdump -d` or `wasm-tools print`), NEVER a raw `0x00` byte count.
+/// The pre-existing legacy `affidavit-gatekeeper-wasm` binary (`107` decoded traps) honestly
+/// fails this check with [`RefusalCode::E507SizeOrTrapLimit`].
+pub fn check_wasm_limits(artifact_bytes: usize, decoded_trap_count: usize) -> Result<(), RefusalCode> {
+    if !(WASM_MIN_BYTES..=WASM_MAX_BYTES).contains(&artifact_bytes)
+        || decoded_trap_count > WASM_MAX_TRAPS
+    {
         Err(RefusalCode::E507SizeOrTrapLimit)
     } else {
         Ok(())

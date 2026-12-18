@@ -12,7 +12,10 @@ workspace = true
 
 [dependencies]
 affidavit-ring0 = { path = "../../crates/affidavit-ring0" }
-affidavit-crypto-core = { path = "../../crates/affidavit-crypto-core", default-features = false, features = ["profile-eu-nato-hybrid"] }
+# Use the workspace default profile (profile-cnsa2-nss) so Cargo feature unification
+# does not collide with root/member defaults (0xE824); red_witness_40 exercises both
+# Profile::Cnsa2Nss and Profile::EuNatoHybrid explicitly via admit().
+affidavit-crypto-core = { path = "../../crates/affidavit-crypto-core" }
 affidavit-crypto-agility = { path = "../../crates/affidavit-crypto-agility" }
 affidavit-wire = { path = "../../crates/affidavit-wire" }
 affidavit-git = { path = "../../crates/affidavit-git" }

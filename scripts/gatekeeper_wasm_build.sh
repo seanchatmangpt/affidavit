@@ -20,10 +20,19 @@ DIST_B="$TARGET_B/opt-b.wasm"
 REG="$CRATE/registry/ARTIFACTS.sha256"
 PIN="$CRATE/registry/artifact-pin.json"
 BOUND=256000
+MAX_TRAPS=64
+# Grandfathered decoded `unreachable` ceiling for the pre-existing legacy
+# affidavit-gatekeeper-wasm binary ONLY. Does NOT raise the sealed Phase 0 policy
+# ceiling (MAX_TRAPS=64), which applies strictly to affidavit-ffi-wasm and new artifacts.
+LEGACY_GK_TRAP_CEILING=107
 WASM_OPT_FLAGS="-Oz --enable-bulk-memory"
 
 command -v wasm-opt >/dev/null 2>&1 || {
   echo "REFUSED:WASM_OPT_MISSING (install binaryen; pin would not be reproducible)" >&2
+  exit 2
+}
+command -v wasm-objdump >/dev/null 2>&1 || {
+  echo "REFUSED:WASM_OBJDUMP_MISSING (install wabt; decoded unreachable trap check required)" >&2
   exit 2
 }
 command -v shasum >/dev/null 2>&1 || { echo "REFUSED:SHASUM_MISSING" >&2; exit 2; }
@@ -94,14 +103,32 @@ for e in $EXPORTS; do
   EXPORTS_JSON+="${EXPORTS_JSON:+,}"$'\n'"    \"$e\""
 done
 
-# Imports: measured when wasm-objdump is available, else recorded unverified.
-IMPORTS_VERIFIED=false
+# Imports and decoded `unreachable` (opcode 0x00) trap count via real WABT disassembly.
+# Never substitutes raw 0x00 byte counts. Fail-closed if wasm-objdump fails.
+IMPORTS_OUT="$(wasm-objdump -j Import -x "$DIST")" || {
+  echo "REFUSED:WASM_OBJDUMP_IMPORTS_FAILED path=$DIST" >&2
+  exit 2
+}
+IMPORTS_VERIFIED=true
 IMPORTS_JSON=""
-if command -v wasm-objdump >/dev/null 2>&1; then
-  IMPORTS_VERIFIED=true
-  while IFS= read -r imp; do
-    [[ -n "$imp" ]] && IMPORTS_JSON+="${IMPORTS_JSON:+,}"$'\n'"    \"$imp\""
-  done < <(wasm-objdump -j Import -x "$DIST" 2>/dev/null | awk -F'<- ' '/<-/{print $2}')
+while IFS= read -r imp; do
+  [[ -n "$imp" ]] && IMPORTS_JSON+="${IMPORTS_JSON:+,}"$'\n'"    \"$imp\""
+done < <(printf '%s\n' "$IMPORTS_OUT" | awk -F'<- ' '/<-/{print $2}')
+
+DISASM_TMP="$(mktemp)"
+trap 'rm -f "$DISASM_TMP"' EXIT
+if ! wasm-objdump -d "$DIST" > "$DISASM_TMP"; then
+  echo "REFUSED:WASM_OBJDUMP_DISASM_FAILED path=$DIST" >&2
+  exit 2
+fi
+DECODED_TRAPS="$(grep -cE ':[[:space:]]+00[[:space:]]+\|[[:space:]]+unreachable$' "$DISASM_TMP" || true)"
+if [[ -z "$DECODED_TRAPS" || "$DECODED_TRAPS" == *[!0-9]* ]]; then
+  echo "REFUSED:DECODED_TRAP_COUNT_INVALID value='${DECODED_TRAPS}'" >&2
+  exit 2
+fi
+MEETS_POLICY_MAX_TRAPS=true
+if [[ "$DECODED_TRAPS" -gt "$MAX_TRAPS" ]]; then
+  MEETS_POLICY_MAX_TRAPS=false
 fi
 
 {
@@ -126,16 +153,21 @@ cat > "$PIN" <<EOF
   },
   "bytes": ${BYTES},
   "crate": "affidavit-gatekeeper-wasm",
+  "decoded_unreachable_traps": ${DECODED_TRAPS},
   "exports": [${EXPORTS_JSON}
   ],
   "imports": [${IMPORTS_JSON}],
   "imports_verified": ${IMPORTS_VERIFIED},
+  "legacy_grandfathered_trap_ceiling": ${LEGACY_GK_TRAP_CEILING},
+  "meets_policy_max_traps": ${MEETS_POLICY_MAX_TRAPS},
   "name": "${NAME}",
   "notes": "Pinned by scripts/gatekeeper_wasm_build.sh after size court. Digest is SHA-512 (128 hex). Built from the crate directory so affidavit-gatekeeper-wasm/.cargo/config.toml rustflags apply.",
+  "policy_max_traps": ${MAX_TRAPS},
   "schema": "affidavit.gatekeeper-wasm-pin/2",
   "sha512": "${SHA512}",
   "source_lib_sha512": "${SRC_LIB_SHA512}",
-  "source_manifest_sha512": "${SRC_MANIFEST_SHA512}"
+  "source_manifest_sha512": "${SRC_MANIFEST_SHA512}",
+  "traps_decoder": "wasm-objdump -d (opcode 0x00 unreachable)"
 }
 EOF
 
@@ -144,10 +176,26 @@ echo "dist=${DIST}"
 echo "bytes=${BYTES}"
 echo "sha512=${SHA512}"
 echo "bound=${BOUND}"
+echo "decoded_unreachable_traps=${DECODED_TRAPS}"
+echo "policy_max_traps=${MAX_TRAPS}"
+echo "legacy_grandfathered_trap_ceiling=${LEGACY_GK_TRAP_CEILING}"
+echo "meets_policy_max_traps=${MEETS_POLICY_MAX_TRAPS}"
 
 if [[ "$BYTES" -gt "$BOUND" ]]; then
   echo "REFUSED:GATEKEEPER_WASM_OVERSIZE measured=${BYTES} bound=${BOUND}" >&2
   exit 1
 fi
-
-echo "ALIVE:GATEKEEPER_WASM_SIZE measured=${BYTES} bound=${BOUND}"
+if [[ "$DECODED_TRAPS" -gt "$LEGACY_GK_TRAP_CEILING" ]]; then
+  echo "REFUSED:GATEKEEPER_WASM_TRAP_REGRESSION decoded=${DECODED_TRAPS} legacy_ceiling=${LEGACY_GK_TRAP_CEILING} policy_max=${MAX_TRAPS}" >&2
+  exit 1
+fi
+if [[ "$DECODED_TRAPS" -gt "$MAX_TRAPS" ]]; then
+  echo "LEGACY_TRAP_CEILING: decoded_unreachable=${DECODED_TRAPS} exceeds policy_max=${MAX_TRAPS} (grandfathered legacy baseline=${LEGACY_GK_TRAP_CEILING}; not ALIVE against <=${MAX_TRAPS} gate)" >&2
+  if [[ "${GATEKEEPER_STRICT_MAX_TRAPS:-0}" == "1" ]]; then
+    echo "REFUSED:GATEKEEPER_WASM_TRAPS_EXCEED_POLICY decoded=${DECODED_TRAPS} policy_max=${MAX_TRAPS}" >&2
+    exit 1
+  fi
+  echo "PARTIAL_ALIVE:GATEKEEPER_WASM_SIZE_AND_LEGACY_TRAPS measured=${BYTES} bound=${BOUND} decoded_traps=${DECODED_TRAPS} policy_max=${MAX_TRAPS}"
+else
+  echo "ALIVE:GATEKEEPER_WASM_SIZE_AND_TRAPS measured=${BYTES} bound=${BOUND} decoded_traps=${DECODED_TRAPS} policy_max=${MAX_TRAPS}"
+fi

@@ -43,11 +43,33 @@ allow = [
 ]
 confidence-threshold = 0.9
 
-# First-party crates declare `MIT OR Apache-2.0` in their manifests, which the
-# allow list above already covers. The draft LicenseRef-P28-SIL-3.0-Universal
-# exceptions and the placeholder-hash clarify block were removed: they matched no
-# manifest license. Re-add them (with the real license-file hash) only together
-# with the manifest `license` change when decision D8 is signed off.
+# License split (v26.12.18 JA-8 reconciliation, honest disclosure):
+# - Foundation crates (`affidavit`, `affidavit-core`, `affidavit-wasm`,
+#   `affidavit-gatekeeper-wasm`) declare `MIT OR Apache-2.0`, covered by `allow` above.
+# - The 13 private commercial workspace crates (`publish = false`) declare
+#   `LicenseRef-ChatmanGPT-Commercial` under the commercial CRA track
+#   (`PAPER_FIRST_PRIVATE_IMPL`, `foss_steward_exemption_claimed = false`).
+#   They are admitted ONLY via crate-scoped `exceptions` below (never added to
+#   the global `allow` list, so no third-party or copyleft/BUSL-1.1 crate is
+#   broadened). Legal reconciliation and a dedicated commercial LICENSE file
+#   remain open prior to GA (`ga_eligible = false`).
+# - The draft LicenseRef-P28-SIL-3.0-Universal exceptions and placeholder-hash
+#   clarify block remain removed pending owner sign-off on decision D8.
+exceptions = [
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-ring0" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-crypto-core" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-crypto-agility" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-wire" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-git" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-lifecycle" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-cbom" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-fips-selftest" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-hsm-pkcs11" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-transport-gate" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-ffi-wasm" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-cli" },
+    { allow = ["LicenseRef-ChatmanGPT-Commercial"], name = "affidavit-courts" },
+]
 
 [bans]
 multiple-versions = "warn"

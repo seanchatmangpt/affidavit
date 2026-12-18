@@ -1,14 +1,20 @@
 //! Phase 4 Court: Pure-Rust Stratified Datalog (Strata 0–3) evaluator mirroring
 //! `rules/affidavit_v26_12_18_ifr.dl`, red-witness flips for every rule, real
 //! `affidavit-git` attestation over the live repository, and binary WASM section
-//! audit (raw `0x00` byte count, NOT decoded `unreachable` opcode count) over
+//! audit with **real decoded `unreachable` (opcode `0x00`) trap counting** via
+//! `wasm-objdump -d` (fail-closed if missing; never raw `0x00` byte counts) over
 //! `affidavit_gatekeeper_verify_witness.wasm`.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
+use affidavit_ffi_wasm::{
+    check_wasm_limits, LEGACY_GATEKEEPER_WASM_MAX_TRAPS, WASM_MAX_BYTES, WASM_MAX_TRAPS,
+};
 use affidavit_git::{attest_repo, hex128};
+use affidavit_ring0::RefusalCode;
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::process::Command;
 
 #[derive(Default)]
 struct DlFacts {
@@ -163,18 +169,66 @@ fn read_uleb128(data: &[u8], pos: &mut usize) -> usize {
     result
 }
 
+fn is_decoded_unreachable_line(line: &str) -> bool {
+    let Some((lhs, rhs)) = line.split_once('|') else {
+        return false;
+    };
+    let Some((_, bytes_col)) = lhs.split_once(':') else {
+        return false;
+    };
+    bytes_col.trim() == "00" && rhs.trim() == "unreachable"
+}
+
+/// Decode `wasm_path` with `wasm-objdump -d` and return the exact count of decoded
+/// `unreachable` (opcode `0x00`) instructions. Fails loud if `wasm-objdump` is missing
+/// or exits non-zero — never falls back to raw `0x00` byte counting.
+fn count_decoded_unreachable_ops(wasm_path: &Path) -> usize {
+    let output = Command::new("wasm-objdump")
+        .args(["-d"])
+        .arg(wasm_path)
+        .output()
+        .unwrap_or_else(|e| {
+            panic!(
+                "REFUSED:WASM_OBJDUMP_MISSING (install wabt; decoded unreachable check required): {e}"
+            )
+        });
+    assert!(
+        output.status.success(),
+        "REFUSED:WASM_OBJDUMP_FAILED status={} path={} stderr={}",
+        output.status,
+        wasm_path.display(),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let disasm = std::str::from_utf8(&output.stdout).expect("wasm-objdump output must be UTF-8");
+    disasm.lines().filter(|line| is_decoded_unreachable_line(line)).count()
+}
+
 #[test]
-fn gatekeeper_wasm_binary_header_and_section_audit() {
+fn decoded_unreachable_matcher_rejects_raw_zero_operands() {
+    assert!(is_decoded_unreachable_line(
+        " 000be1: 00                         |             unreachable"
+    ));
+    assert!(is_decoded_unreachable_line(" 0097ff: 00                         | unreachable"));
+    assert!(!is_decoded_unreachable_line(" 000100: 41 00                      | i32.const 0"));
+    assert!(!is_decoded_unreachable_line(" 000102: 20 00                      | local.get 0"));
+    assert!(!is_decoded_unreachable_line(" 000104: 0b                         | end"));
+}
+
+#[test]
+fn gatekeeper_wasm_binary_header_section_and_decoded_trap_audit() {
     let root = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-    let bytes = std::fs::read(
-        root.join("affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm"),
-    )
-    .unwrap();
+    let wasm_path =
+        root.join("affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm");
+    let bytes = std::fs::read(&wasm_path).unwrap();
     assert_eq!(&bytes[0..8], b"\0asm\x01\0\0\0", "valid WASM v1 header");
+    assert!(
+        bytes.len() <= WASM_MAX_BYTES,
+        "gatekeeper wasm {} > {WASM_MAX_BYTES}",
+        bytes.len()
+    );
     let mut pos = 8usize;
     let mut code_section_bytes = 0usize;
     let mut section_count = 0usize;
-    let mut zero_bytes_in_code = 0usize;
     while pos < bytes.len() {
         let id = bytes[pos];
         pos += 1;
@@ -183,17 +237,37 @@ fn gatekeeper_wasm_binary_header_and_section_audit() {
         assert!(end <= bytes.len(), "section truncated");
         if id == 10 {
             code_section_bytes = size;
-            zero_bytes_in_code = bytes[pos..end].iter().filter(|&&b| b == 0x00).count();
         }
         section_count += 1;
         pos = end;
     }
     assert!(code_section_bytes > 0, "WASM must contain a code section");
+
+    let decoded_traps = count_decoded_unreachable_ops(&wasm_path);
+    assert!(decoded_traps > 0, "decoded unreachable count must be measured, not stubbed to 0");
+    // Legacy gatekeeper binary is held against its grandfathered regression ceiling (107),
+    // while honestly FAILING the strict Phase 0 policy ceiling (<= 64) for affidavit-ffi-wasm.
+    assert!(
+        decoded_traps <= LEGACY_GATEKEEPER_WASM_MAX_TRAPS,
+        "REFUSED:GATEKEEPER_WASM_TRAP_REGRESSION decoded={decoded_traps} legacy_ceiling={LEGACY_GATEKEEPER_WASM_MAX_TRAPS}"
+    );
+    if decoded_traps > WASM_MAX_TRAPS {
+        assert_eq!(
+            check_wasm_limits(bytes.len(), decoded_traps),
+            Err(RefusalCode::E507SizeOrTrapLimit),
+            "strict <= {WASM_MAX_TRAPS} policy gate must honestly refuse {decoded_traps} decoded traps"
+        );
+    } else {
+        assert!(check_wasm_limits(bytes.len(), decoded_traps).is_ok());
+    }
     eprintln!(
-        "GK_WASM_AUDIT: total_bytes={} sections={} code_bytes={} zero_bytes_in_code={}",
+        "GK_WASM_AUDIT: total_bytes={} sections={} code_bytes={} decoded_unreachable_traps={} policy_max_traps={} legacy_ceiling={} meets_policy_max_traps={}",
         bytes.len(),
         section_count,
         code_section_bytes,
-        zero_bytes_in_code
+        decoded_traps,
+        WASM_MAX_TRAPS,
+        LEGACY_GATEKEEPER_WASM_MAX_TRAPS,
+        decoded_traps <= WASM_MAX_TRAPS
     );
 }
