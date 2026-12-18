@@ -2,10 +2,10 @@
 [seal]
 version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
-sealed_at_pst = "2026-12-18T11:48:05-08:00"
+sealed_at_pst = "2026-12-18T11:52:17-08:00"
 blackout_fence_pst = "2026-12-19T00:00:00-08:00"
-base_head = "9f1979c2d2598082f9f97750c1d5612797214773"
-head_merkle_sha512 = "837c978be56975544d0e8c1cbda1dd5c5b0206e44c51a268cec4bd6c2461ae2acd809ee50bc651ee927498910dc138afecd7b5a478a197d96963eccd9e942d99"
+base_head = "e0e1064783fce1df914d05dc0dc9532d5b85ebac"
+head_merkle_sha512 = "9dcfc5433d02ed99e2df305833c4a41cdf738fc11a2d90d9d2f0db18bad8a2ba287c4ba39df3378b8a20fc8315da7e2e8f65d6cca6fc7098088abd7fa3da310c"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "ni:///sha-512;OwMbxwnAzXAYOJV3Z5pDv7igKXvp_LJGZuDyxfx8f8qhExXqC4JOgl8-aB0GbmqO4K9THdjJRcPFoz3t2HmFvA"
@@ -20,6 +20,6 @@ cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING"
 ga_eligible = false
 standing = "PARTIAL_ALIVE"
 push_gate = "SAC_MANUAL_PUSH_ACK=1"
-earl_passed = 55
+earl_passed = 58
 earl_failed = 0
-earl_untested = 0
+earl_untested = 1

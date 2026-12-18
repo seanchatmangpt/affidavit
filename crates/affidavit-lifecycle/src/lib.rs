@@ -13,6 +13,9 @@ use alloc::vec::Vec;
 use affidavit_ring0::{ct_eq_slice, ct_zeroize_bytes, hmac_sha512, sha512_digest, RefusalCode, ZeroizedWitness};
 use zeroize::ZeroizeOnDrop;
 
+/// Hardened zero-alloc constant-time `GF(2^8)` Shamir `M-of-N` escrow module.
+pub mod shamir_escrow;
+
 /// Key lifecycle states (2027–2035 custody contract).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum KeyState {
