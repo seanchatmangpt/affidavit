@@ -99,11 +99,23 @@ fn unified_crates_have_zero_unsafe_tokens() {
             let text = std::fs::read_to_string(&p).unwrap();
             for (lineno, line) in text.lines().enumerate() {
                 let t = line.trim();
-                if t.starts_with("//") || t.starts_with("#![forbid(unsafe_code)]") {
+                if t.starts_with("//") || t.starts_with("#![forbid(unsafe_code)]") || t.starts_with("#![deny(unsafe_code)]") {
                     continue;
                 }
+                // Strip quoted string literals before checking for Rust `unsafe` tokens.
+                let mut code = String::with_capacity(t.len());
+                let mut in_q = false;
+                for ch in t.chars() {
+                    if ch == '"' {
+                        in_q = !in_q;
+                        continue;
+                    }
+                    if !in_q {
+                        code.push(ch);
+                    }
+                }
                 assert!(
-                    !t.contains("unsafe ") && !t.contains("unsafe{"),
+                    !code.contains("unsafe ") && !code.contains("unsafe{"),
                     "unsafe token at {}:{}: {t}",
                     p.display(),
                     lineno + 1

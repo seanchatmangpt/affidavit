@@ -5,7 +5,7 @@
 **Release Track:** `PAPER_FIRST_PRIVATE_IMPL` (`foss_steward_exemption_claimed = false`).
 
 - [ ] Verify zero digital encryption source code appears in any public artifact (`15 CFR 742.15(b)`).
-- [ ] Verify zero defense-controlled or restricted profile parameters appear (`22 CFR 120.34`).
+- [ ] Verify zero defense-controlled or restricted profile parameters appear (export-control counsel review).
 - [ ] Verify zero customer, prime-contractor, or site identifiers appear.
 - [ ] Verify `DFARS 252.227-7018` restrictive legends remain attached to private SBIR deliverables (not waived by Paper 1).
 - [ ] Verify commercial EU `CRA` manufacturer disclosures align with Art. 14 active reporting (`2026-09-11`), 10-year technical file retention, and main enforcement (`2027-12-11`).

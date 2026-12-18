@@ -1,19 +1,12 @@
-//! `affidavit-cli` — Unified operator gate library for `affidavit v26.12.18`.
-//!
-//! Absorbs retired `ctdd_ledger` and `cq` entry points and enforces:
-//! - Paper 1 pre-publication redaction gate (`0xEB0F`, `0xE605`)
-//! - Projected read-only TOML manifest drift seal (`0xE811`)
-//! - Legacy duplicate binary retirement gate (`0xEB0D`)
-//! - Ring 0 / WASM boundary fence (`0xEB0E`)
-//! - Consumer direct crypto dependency gate (`0xEB09`)
-//! - Blackout timestamp fence (`0xE550`)
-//! - Unpadded 100-char Base64url `ni:///sha-512;` encoding (`0xE882`)
+//! `affidavit-cli` — Hardened unified operator gate library for `affidavit v26.12.18`.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+#![allow(clippy::indexing_slicing)] // bounds-checked byte scan
 
 use affidavit_ring0::{sha512_digest, RefusalCode};
 use affidavit_wire::validate_ni_sha512_uri;
+use std::collections::BTreeMap;
 
 /// Unpadded Base64url alphabet (RFC 4648 §5).
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -44,12 +37,19 @@ pub const FENCED_OUT_CRATES: &[&str] = &[
 pub const BANNED_CONSUMER_CRYPTO_DEPS: &[&str] = &[
     "fips204",
     "fips203",
+    "fips205",
     "sha2",
+    "sha3",
     "blake3",
     "ed25519-dalek",
     "ml-dsa",
     "ml-kem",
+    "libcrux-ml-dsa",
+    "libcrux-ml-kem",
     "aes-gcm",
+    "chacha20poly1305",
+    "rsa",
+    "p256",
     "ring",
     "openssl",
 ];
@@ -93,21 +93,93 @@ pub fn compute_ni_sha512(data: &[u8]) -> String {
     out
 }
 
-/// Check that a projected manifest's `source_graph_sha512` matches the canonical source graph (`0xE811`).
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_dq = false;
+    let mut in_sq = false;
+    for (idx, ch) in line.char_indices() {
+        match ch {
+            '"' if !in_sq => in_dq = !in_dq,
+            '\'' if !in_dq => in_sq = !in_sq,
+            '#' if !in_dq && !in_sq => return line.get(..idx).unwrap_or(""),
+            _ => {}
+        }
+    }
+    line
+}
+
+fn parse_toml_kv(manifest_text: &str) -> Result<BTreeMap<String, String>, RefusalCode> {
+    let mut map = BTreeMap::new();
+    let mut section = String::new();
+    for raw_line in manifest_text.lines() {
+        let line = strip_toml_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line
+                .get(1..line.len() - 1)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            return Err(RefusalCode::E811ManifestDrift);
+        };
+        let key = if section.is_empty() {
+            k.trim().to_string()
+        } else {
+            format!("{section}.{}", k.trim())
+        };
+        if map.contains_key(&key) {
+            return Err(RefusalCode::E811ManifestDrift);
+        }
+        map.insert(key, v.trim().to_string());
+    }
+    Ok(map)
+}
+
+/// Strictly parse projected manifest TOML (ignoring comments, rejecting duplicates) and verify
+/// `source_graph_sha512`, `ga_eligible = false`, `release_face_mode`, and `foss_steward_exemption_claimed`.
 pub fn verify_manifest_seal(
     source_graph_bytes: &[u8],
     manifest_text: &str,
 ) -> Result<(), RefusalCode> {
     let expected_ni = compute_ni_sha512(source_graph_bytes);
     validate_ni_sha512_uri(&expected_ni)?;
-    let needle = format!("source_graph_sha512 = \"{expected_ni}\"");
-    if !manifest_text.contains(&needle) {
+    let kv = parse_toml_kv(manifest_text)?;
+
+    let got_ni = kv
+        .get("projection_seal.source_graph_sha512")
+        .ok_or(RefusalCode::E811ManifestDrift)?;
+    if got_ni != &format!("\"{expected_ni}\"") {
         return Err(RefusalCode::E811ManifestDrift);
     }
-    if manifest_text.contains("foss_steward_exemption_claimed = true")
-        || manifest_text.contains("release_face_mode = \"OPEN_SOURCE\"")
-    {
-        return Err(RefusalCode::EB0FPaperReleaseViolation);
+
+    if let Some(foss) = kv.get("affidavit_v26_12_18.foss_steward_exemption_claimed") {
+        if foss != "false" {
+            return Err(RefusalCode::EB0FPaperReleaseViolation);
+        }
+    }
+    if let Some(face) = kv.get("affidavit_v26_12_18.release_face_mode") {
+        if face != "\"PAPER_FIRST_PRIVATE_IMPL\"" {
+            return Err(RefusalCode::EB0FPaperReleaseViolation);
+        }
+    }
+    if let Some(ga) = kv.get("verification_standing.ga_eligible") {
+        if ga != "false" {
+            return Err(RefusalCode::E548CustodyTierForbidden);
+        }
+    }
+    if let Some(dcat) = kv.get("projection_seal.dcat_enabled") {
+        if dcat != "false" {
+            return Err(RefusalCode::E881PrivateIriOrDcat);
+        }
+    }
+    if let Some(allow_code) = kv.get("affidavit_v26_12_18.paper_export_allow_code") {
+        if allow_code != "false" {
+            return Err(RefusalCode::EB0FPaperReleaseViolation);
+        }
     }
     Ok(())
 }
@@ -115,7 +187,9 @@ pub fn verify_manifest_seal(
 /// Reject active legacy duplicate binaries/scripts (`0xEB0D`).
 pub fn check_no_legacy_duplicates(active_bins: &[&str]) -> Result<(), RefusalCode> {
     for &bin in active_bins {
-        if RETIRED_LEGACY_ARTIFACTS.iter().any(|&r| bin == r || bin.ends_with(r)) {
+        let base = bin.rsplit('/').next().unwrap_or(bin).to_ascii_lowercase();
+        let stem = base.strip_suffix(".exe").unwrap_or(&base);
+        if RETIRED_LEGACY_ARTIFACTS.contains(&stem) {
             return Err(RefusalCode::EB0DLegacyDuplicateActive);
         }
     }
@@ -144,69 +218,129 @@ pub fn check_consumer_crypto_deps(deps: &[&str]) -> Result<(), RefusalCode> {
     Ok(())
 }
 
-/// Reject blank nodes (`_:` or `[ ]`) and private HTTP/HTTPS IRIs / `DCAT` (`0xE880`, `0xE881`).
+/// Reject blank nodes (`_:`, `[]`, `[ ... ]`) and private HTTP/HTTPS IRIs / `DCAT` (`0xE880`, `0xE881`).
 pub fn check_rdf_hygiene(turtle: &str) -> Result<(), RefusalCode> {
     for line in turtle.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('#') {
+        let code = strip_toml_comment(line).trim();
+        if code.is_empty() || code.starts_with('@') {
             continue;
         }
-        if trimmed.contains("_:") || trimmed.contains("[]") {
+        // Strip quoted string literals before blank-node / IRI checks
+        let mut outside = String::with_capacity(code.len());
+        let mut in_q = false;
+        let mut esc = false;
+        for ch in code.chars() {
+            if esc {
+                esc = false;
+                continue;
+            }
+            if ch == '\\' && in_q {
+                esc = true;
+                continue;
+            }
+            if ch == '"' {
+                in_q = !in_q;
+                continue;
+            }
+            if !in_q {
+                outside.push(ch);
+            }
+        }
+        if outside.contains("_:") || outside.contains('[') || outside.contains(']') {
             return Err(RefusalCode::E880BlankNode);
         }
-        if trimmed.contains("aleph.fmam.dev") || trimmed.contains("http://www.w3.org/ns/dcat#") {
+        let lower = outside.to_ascii_lowercase();
+        if lower.contains("aleph.fmam.dev")
+            || lower.contains("w3.org/ns/dcat")
+            || lower.contains("http://localhost")
+            || lower.contains("https://localhost")
+        {
             return Err(RefusalCode::E881PrivateIriOrDcat);
         }
     }
     Ok(())
 }
 
+fn contains_word(haystack_lower: &str, word: &str) -> bool {
+    let wb = word.as_bytes();
+    let hb = haystack_lower.as_bytes();
+    let mut i = 0usize;
+    while i + wb.len() <= hb.len() {
+        if hb.get(i..i + wb.len()) == Some(wb) {
+            let before_ok = i == 0 || !hb[i - 1].is_ascii_alphanumeric();
+            let after_ok = i + wb.len() == hb.len() || !hb[i + wb.len()].is_ascii_alphanumeric();
+            if before_ok && after_ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 /// Pre-publication redaction gate for **Paper 1** bundles (`0xEB0F`, `0xE605`).
-///
-/// Rejects:
-/// - `FOSS` steward exemption / `Apache-2.0` / `MIT` license claims on the private impl
-/// - Digital encryption source code snippets (`fn `, `pub fn `, `impl `, `unsafe {`)
-/// - Defense / `ITAR` / client identifiers (`ITAR`, `osiris`, `STANAG`, `22 CFR 120`)
-/// - Unsealed `[TARGET]` benchmark numbers marked as `VERIFIED:` or `MEASURED:` (`0xE605`)
 pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
     let lower = text.to_ascii_lowercase();
+    let compact: String = lower.split_whitespace().collect::<Vec<&str>>().join(" ");
 
-    // FOSS / CRA steward exemption block
-    if lower.contains("foss_steward_exemption_claimed = true")
-        || lower.contains("open-source steward exemption claimed")
-        || lower.contains("apache-2.0")
-        || lower.contains("mit license")
-        || lower.contains("cra art. 24 exemption")
-    {
-        return Err(RefusalCode::EB0FPaperReleaseViolation);
+    // FOSS / CRA steward exemption block (handles whitespace variants)
+    for phrase in [
+        "foss_steward_exemption_claimed = true",
+        "foss_steward_exemption_claimed=true",
+        "open-source steward exemption claimed",
+        "open source steward exemption claimed",
+        "apache-2.0",
+        "apache 2.0",
+        "apache license, version 2.0",
+        "mit license",
+        "licensed under mit",
+        "cra art. 24 exemption",
+        "cra art.24 exemption",
+        "cra article 24 exemption",
+    ] {
+        if compact.contains(phrase) {
+            return Err(RefusalCode::EB0FPaperReleaseViolation);
+        }
     }
 
     // Encryption source code snippet block (15 CFR 742.15(b))
     for marker in [
         "```rust",
+        "```rs",
+        "~~~rust",
         "pub fn mldsa87_sign",
         "pub fn mlkem1024_encaps",
         "pub fn gmac_tag",
         "fn encrypt(",
+        "fn encrypt (",
         "fn decrypt(",
+        "fn decrypt (",
         "impl aead",
+        "unsafe {",
     ] {
-        if lower.contains(marker) {
+        if compact.contains(marker) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
     }
 
-    // Defense / ITAR / client identifier block (22 CFR 120.34)
-    for marker in ["itar", "osiris", "stanag", "classified", "secret//noforn"] {
-        if lower.contains(marker) {
+    // Defense / ITAR / client identifier block (22 CFR 120.34) — word boundaries prevent false positives
+    for word in ["itar", "osiris", "stanag", "noforn"] {
+        if contains_word(&compact, word) {
             return Err(RefusalCode::EB0FPaperReleaseViolation);
         }
+    }
+    if compact.contains("22 cfr 120") || compact.contains("secret//noforn") {
+        return Err(RefusalCode::EB0FPaperReleaseViolation);
     }
 
     // Unsealed [TARGET] claimed as verified fact (0xE605)
     for line in text.lines() {
         let ll = line.to_ascii_lowercase();
-        if ll.contains("[target]") && (ll.contains("verified:") || ll.contains("measured:")) {
+        if ll.contains("[target]")
+            && !ll.contains("not yet verified")
+            && !ll.contains("must not")
+            && (ll.contains("verified:") || ll.contains("measured:"))
+        {
             return Err(RefusalCode::E605MockOrSkip);
         }
     }
@@ -214,9 +348,58 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
     Ok(())
 }
 
-/// Enforce the Saturday `2026-12-19T00:00:00-08:00` mutation blackout fence (`0xE550`).
-pub fn check_blackout_fence(iso_pst: &str, blackout_pst: &str) -> Result<(), RefusalCode> {
-    if iso_pst >= blackout_pst {
+/// Parse an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS(Z|±HH:MM)`) into UTC epoch seconds.
+fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') || b.get(10) != Some(&b'T')
+        || b.get(13) != Some(&b':') || b.get(16) != Some(&b':')
+    {
+        return Err(RefusalCode::E88BInvalidTimestamp);
+    }
+    let y: i64 = s.get(0..4).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let mo: i64 = s.get(5..7).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let d: i64 = s.get(8..10).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let hh: i64 = s.get(11..13).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let mm: i64 = s.get(14..16).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let ss: i64 = s.get(17..19).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || hh > 23 || mm > 59 || ss > 59 {
+        return Err(RefusalCode::E88BInvalidTimestamp);
+    }
+    let tz = s.get(19..).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+    let offset_secs: i64 = if tz == "Z" {
+        0
+    } else if tz.len() == 6 && tz.as_bytes().get(3) == Some(&b':') {
+        let sign: i64 = match tz.as_bytes().first() {
+            Some(b'+') => 1,
+            Some(b'-') => -1,
+            _ => return Err(RefusalCode::E88BInvalidTimestamp),
+        };
+        let oh: i64 = tz.get(1..3).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+        let om: i64 = tz.get(4..6).and_then(|x| x.parse().ok()).ok_or(RefusalCode::E88BInvalidTimestamp)?;
+        if oh > 23 || om > 59 {
+            return Err(RefusalCode::E88BInvalidTimestamp);
+        }
+        sign * (oh * 3600 + om * 60)
+    } else {
+        return Err(RefusalCode::E88BInvalidTimestamp);
+    };
+
+    // Howard Hinnant civil-from-days inverse: days since 1970-01-01
+    let (y_adj, m_adj) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let era = y_adj.div_euclid(400);
+    let yoe = y_adj - era * 400;
+    let doy = (153 * m_adj + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let local_secs = days * 86_400 + hh * 3600 + mm * 60 + ss;
+    Ok(local_secs - offset_secs)
+}
+
+/// Enforce the mutation blackout fence using true UTC-normalized RFC 3339 timestamps (`0xE550`).
+pub fn check_blackout_fence(now_rfc3339: &str, blackout_rfc3339: &str) -> Result<(), RefusalCode> {
+    let now_utc = parse_rfc3339_utc_secs(now_rfc3339)?;
+    let ddl_utc = parse_rfc3339_utc_secs(blackout_rfc3339)?;
+    if now_utc >= ddl_utc {
         Err(RefusalCode::E550BlackoutOrQuorum)
     } else {
         Ok(())

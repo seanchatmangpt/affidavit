@@ -1,5 +1,7 @@
--- SQL-RDF IFR Rules for affidavit v26.12.18 (zero floats, sqlite3 compatible).
--- Expects table rdf_quads(s TEXT, p TEXT, o TEXT, g TEXT).
+-- Hardened SQL-RDF IFR Rules for affidavit v26.12.18 (zero floats, sqlite3).
+-- Uses OID selectors (`urn:oid:1.3.6.1.4.1.0.20.6.*`), rejects missing/non-numeric
+-- rows, checks ga_eligible/release_face_mode/foss/dcat/paper_code, and enforces
+-- COUNT(DISTINCT o) = 6 with zero stray sunset dates.
 
 CREATE TABLE IF NOT EXISTS rdf_quads (
     s TEXT NOT NULL,
@@ -16,45 +18,90 @@ CREATE TABLE IF NOT EXISTS ifr_violations (
 
 DELETE FROM ifr_violations;
 
--- wasm_max_bytes <= 524288
-INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xE507', 'wasm_max_bytes', o
-FROM rdf_quads
-WHERE s = 'urn:uuid:0193c8a0-af18-7000-8000-000000000109'
-  AND p = 'http://qudt.org/schema/qudt/numericValue'
-  AND CAST(o AS INTEGER) > 524288;
+-- Helper view mapping OID -> value
+DROP VIEW IF EXISTS oid_vals;
+CREATE TEMP VIEW oid_vals AS
+SELECT id.o AS oid, val.p AS pred, val.o AS val
+FROM rdf_quads id
+JOIN rdf_quads val ON val.s = id.s
+WHERE id.p = 'http://purl.org/dc/terms/identifier'
+  AND id.o LIKE 'urn:oid:1.3.6.1.4.1.0.20.6.%'
+  AND val.p IN (
+      'http://www.w3.org/1999/02/22-rdf-syntax-ns#value',
+      'http://qudt.org/schema/qudt/numericValue'
+  );
 
--- wasm_max_traps <= 64
+-- Missing or invalid numeric bounds (rejects non-numeric strings via GLOB)
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xE507', 'wasm_max_traps', o
-FROM rdf_quads
-WHERE s = 'urn:uuid:0193c8a0-af18-7000-8000-00000000010a'
-  AND p = 'http://qudt.org/schema/qudt/numericValue'
-  AND CAST(o AS INTEGER) > 64;
+SELECT '0xE507', 'wasm_max_bytes', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.9'), 'MISSING')
+WHERE NOT EXISTS (
+    SELECT 1 FROM oid_vals
+    WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.9'
+      AND val NOT GLOB '*[^0-9]*' AND val != ''
+      AND CAST(val AS INTEGER) <= 524288
+);
 
--- blackboard_alignment_bytes = 64
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xEB10', 'blackboard_alignment_bytes', o
-FROM rdf_quads
-WHERE s = 'urn:uuid:0193c8a0-af18-7000-8000-000000000112'
-  AND p = 'http://qudt.org/schema/qudt/numericValue'
-  AND CAST(o AS INTEGER) != 64;
+SELECT '0xE507', 'wasm_max_traps', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.10'), 'MISSING')
+WHERE NOT EXISTS (
+    SELECT 1 FROM oid_vals
+    WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.10'
+      AND val NOT GLOB '*[^0-9]*' AND val != ''
+      AND CAST(val AS INTEGER) <= 64
+);
 
--- consumer_direct_crypto_deps_allowed = 0
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xEB09', 'consumer_direct_crypto_deps_allowed', o
-FROM rdf_quads
-WHERE s = 'urn:uuid:0193c8a0-af18-7000-8000-00000000010d'
-  AND p = 'http://qudt.org/schema/qudt/numericValue'
-  AND CAST(o AS INTEGER) != 0;
+SELECT '0xEB10', 'blackboard_alignment_bytes', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.18'), 'MISSING')
+WHERE NOT EXISTS (
+    SELECT 1 FROM oid_vals
+    WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.18'
+      AND val NOT GLOB '*[^0-9]*' AND val != ''
+      AND CAST(val AS INTEGER) = 64
+);
 
--- Exact 6 regulatory sunset timestamps must be present
 INSERT INTO ifr_violations(code, check_name, observed)
-SELECT '0xE88B', 'sunset_timestamp_count', CAST(COUNT(*) AS TEXT)
+SELECT '0xEB09', 'consumer_direct_crypto_deps_allowed', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.13'), 'MISSING')
+WHERE NOT EXISTS (
+    SELECT 1 FROM oid_vals
+    WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.13'
+      AND val NOT GLOB '*[^0-9]*' AND val != ''
+      AND CAST(val AS INTEGER) = 0
+);
+
+-- Policy booleans & enums
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE548', 'ga_eligible_must_be_false', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.7' AND val = 'false');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE881', 'dcat_enabled_must_be_false', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.6'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.6' AND val = 'false');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB0F', 'release_face_mode', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.15'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.15' AND val = 'PAPER_FIRST_PRIVATE_IMPL');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB0F', 'foss_steward_exemption_claimed', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.16'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.16' AND val = 'false');
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xEB0F', 'paper_export_allow_code', COALESCE((SELECT val FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14'), 'MISSING')
+WHERE NOT EXISTS (SELECT 1 FROM oid_vals WHERE oid = 'urn:oid:1.3.6.1.4.1.0.20.6.14' AND val = 'false');
+
+-- Exact 6 DISTINCT regulatory sunset timestamps, zero stray values
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE88B', 'sunset_distinct_count', CAST(COUNT(DISTINCT o) AS TEXT)
 FROM rdf_quads
 WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
   AND o IN ('2027-01-01','2027-03-15','2027-12-11','2028-05-20','2030-12-31','2035-12-31')
-HAVING COUNT(*) != 6;
+HAVING COUNT(DISTINCT o) != 6;
+
+INSERT INTO ifr_violations(code, check_name, observed)
+SELECT '0xE88B', 'unexpected_sunset_date', o
+FROM rdf_quads
+WHERE p = 'http://www.w3.org/2006/time#inXSDDate'
+  AND o NOT IN ('2027-01-01','2027-03-15','2027-12-11','2028-05-20','2030-12-31','2035-12-31');
 
 -- Zero blank nodes allowed
 INSERT INTO ifr_violations(code, check_name, observed)
@@ -62,13 +109,15 @@ SELECT '0xE880', 'blank_nodes_forbidden', s
 FROM rdf_quads
 WHERE s LIKE '_:%' OR o LIKE '_:%';
 
--- Zero private HTTP/HTTPS IRIs or DCAT namespace
+-- Zero private HTTP/HTTPS IRIs or DCAT namespace across s/p/o/g
 INSERT INTO ifr_violations(code, check_name, observed)
 SELECT '0xE881', 'private_iri_or_dcat', s || ' ' || p || ' ' || o
 FROM rdf_quads
-WHERE p LIKE '%aleph.fmam.dev%'
-   OR o LIKE '%aleph.fmam.dev%'
-   OR p LIKE 'http://www.w3.org/ns/dcat#%'
-   OR o LIKE 'http://www.w3.org/ns/dcat#%';
+WHERE LOWER(s) LIKE '%aleph.fmam.dev%'
+   OR LOWER(p) LIKE '%aleph.fmam.dev%'
+   OR LOWER(o) LIKE '%aleph.fmam.dev%'
+   OR LOWER(g) LIKE '%aleph.fmam.dev%'
+   OR LOWER(p) LIKE '%w3.org/ns/dcat%'
+   OR LOWER(o) LIKE '%w3.org/ns/dcat%';
 
 SELECT COUNT(*) AS violation_count FROM ifr_violations;

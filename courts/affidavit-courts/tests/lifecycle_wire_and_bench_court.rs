@@ -1,37 +1,70 @@
-//! Phase 2 Court: Signed ERL chain, XOR escrow recovery, batch archive countersigning,
-//! `Aoq1Header192` binary round-trip + exhaustive header bitflip rejections, `Iv96`
-//! round-trip, and deterministic SHA-512 chain replay timing measurement.
+//! Hardened Phase 2 Court: Authentic `SignedErl` chain + monotonicity,
+//! true `GF(2^8)` Shamir `M-of-N` threshold recovery (3-of-5 losing 2 shares!),
+//! strict `N-of-N` XOR recovery, bound archive countersigning, `Aoq1Header192`
+//! round-trip + bitflips, `Iv96` round-trip, and microbenchmark.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
 use affidavit_lifecycle::{
-    batch_countersign_expiring, check_archive_resign_coverage, recover_escrow_xor, ArchiveRecord,
-    EscrowShare, SignedErl,
+    batch_countersign_expiring, check_archive_resign_coverage, recover_escrow_gf256,
+    recover_escrow_xor, split_escrow_gf256, ArchiveRecord, EscrowShare, ManagedKey, SignedErl,
 };
 use affidavit_ring0::{sha512_digest, RefusalCode};
 use affidavit_wire::{Aoq1Header192, Iv96, VerifierMode, FLAG_ARROW_SLAB};
 use std::time::Instant;
 
+const ERL_KEY: [u8; 64] = [0x3Cu8; 64];
+
 #[test]
-fn signed_erl_chain_verify_and_tamper_refusal() {
-    let g = SignedErl::seal(1, vec![9, 3, 9, 1], [0u8; 64]);
-    assert_eq!(g.revoked_epochs, vec![1, 3, 9]);
-    assert!(g.verify().is_ok());
+fn signed_erl_chain_monotonicity_and_tamper_refusal() {
+    let g = SignedErl::seal(0, vec![9, 3, 9, 1], [0u8; 64], &ERL_KEY);
+    assert_eq!(g.revoked_epochs(), &[1, 3, 9]);
+    assert!(g.verify(&ERL_KEY).is_ok());
     assert!(g.is_revoked(3));
     assert!(!g.is_revoked(2));
 
-    let next = SignedErl::seal(2, vec![1, 3, 9, 15], g.root);
-    assert!(next.verify().is_ok());
-    assert_eq!(next.prev_root, g.root);
+    // Wrong MAC key rejected
+    assert_eq!(g.verify(&[0xFFu8; 64]), Err(RefusalCode::E503DigestMismatch));
 
-    let mut tampered = next;
-    tampered.revoked_epochs.push(99);
-    assert_eq!(tampered.verify(), Err(RefusalCode::E503DigestMismatch));
+    let next = SignedErl::seal(1, vec![1, 3, 9, 15], *g.root(), &ERL_KEY);
+    assert!(next.verify_successor(&g, &ERL_KEY).is_ok());
+
+    // Silent un-revocation rejected (0xEB04)
+    let dropped = SignedErl::seal(1, vec![1, 3, 15], *g.root(), &ERL_KEY);
+    assert_eq!(dropped.verify_successor(&g, &ERL_KEY), Err(RefusalCode::EB04RevokedKey));
+
+    // Sequence rollback/skip rejected (0xE547)
+    let skipped = SignedErl::seal(5, vec![1, 3, 9, 15], *g.root(), &ERL_KEY);
+    assert_eq!(skipped.verify_successor(&g, &ERL_KEY), Err(RefusalCode::E547BrokenCausalLink));
 }
 
 #[test]
-fn escrow_split_recover_and_quorum_refusal() {
+fn gf256_shamir_3_of_5_recovery_and_fault_tolerance() {
     let secret = [0xA5u8; 32];
+    let mut entropy = [[0x13u8; 32], [0x7Fu8; 32]];
+    let shares = split_escrow_gf256(42, &secret, 3, 5, &mut entropy).unwrap();
+    assert_eq!(shares.len(), 5);
+    // Caller entropy MUST be zeroized after split
+    assert!(entropy.iter().all(|c| c.iter().all(|&b| b == 0)));
+
+    // 2 shares insufficient (0xE550)
+    assert!(recover_escrow_gf256(42, 3, 5, &shares[..2]).is_err());
+
+    // Any 3 shares (even losing shares 0 and 2!) recover exact secret!
+    let rec_first3 = recover_escrow_gf256(42, 3, 5, &shares[0..3]).unwrap();
+    assert_eq!(rec_first3.as_bytes(), &secret);
+    let rec_last3 = recover_escrow_gf256(42, 3, 5, &shares[2..5]).unwrap();
+    assert_eq!(rec_last3.as_bytes(), &secret);
+    let rec_mid3 = recover_escrow_gf256(42, 3, 5, &shares[1..4]).unwrap();
+    assert_eq!(rec_mid3.as_bytes(), &secret);
+
+    // Wrong epoch rejected (0xE550)
+    assert!(recover_escrow_gf256(99, 3, 5, &shares[0..3]).is_err());
+}
+
+#[test]
+fn n_of_n_xor_escrow_strict_distinct_indices() {
+    let secret = [0xC3u8; 32];
     let s1 = [0x11u8; 32];
     let s2 = [0x22u8; 32];
     let mut s3 = [0u8; 32];
@@ -39,30 +72,34 @@ fn escrow_split_recover_and_quorum_refusal() {
         s3[i] = secret[i] ^ s1[i] ^ s2[i];
     }
     let shares = vec![
-        EscrowShare { index: 1, bytes: s1 },
-        EscrowShare { index: 2, bytes: s2 },
-        EscrowShare { index: 3, bytes: s3 },
+        EscrowShare::new(1, s1).unwrap(),
+        EscrowShare::new(2, s2).unwrap(),
+        EscrowShare::new(3, s3).unwrap(),
     ];
-    assert_eq!(
-        recover_escrow_xor(3, 3, &shares[..2]),
-        Err(RefusalCode::E550BlackoutOrQuorum)
-    );
-    let recovered = recover_escrow_xor(3, 3, &shares).unwrap();
-    assert_eq!(recovered, secret);
+    assert!(recover_escrow_xor(3, &shares[..2]).is_err());
+    assert_eq!(recover_escrow_xor(3, &shares).unwrap().as_bytes(), &secret);
+
+    // Duplicate index rejected (prevents s^s=0 cancellation!)
+    let dup = vec![
+        EscrowShare::new(1, s1).unwrap(),
+        EscrowShare::new(1, s1).unwrap(),
+        EscrowShare::new(1, s1).unwrap(),
+    ];
+    assert!(recover_escrow_xor(3, &dup).is_err());
 }
 
 #[test]
 fn batch_archive_countersign_closes_expiring_gaps() {
+    let erl = SignedErl::seal(0, vec![], [0u8; 64], &ERL_KEY);
+    let mut key = ManagedKey::generate(5, [0x77u8; 64], 2040).unwrap();
+    key.activate().unwrap();
     let mut recs = vec![
-        ArchiveRecord { id: 1, seal_expires_day: 100, countersigned: false },
-        ArchiveRecord { id: 2, seal_expires_day: 250, countersigned: false },
-        ArchiveRecord { id: 3, seal_expires_day: 400, countersigned: false },
+        ArchiveRecord { id: 1, seal_expires_day: 100, countersigned: false, countersign_epoch: None, countersign_tag: None },
+        ArchiveRecord { id: 2, seal_expires_day: 300, countersigned: false, countersign_epoch: None, countersign_tag: None },
+        ArchiveRecord { id: 3, seal_expires_day: 400, countersigned: false, countersign_epoch: None, countersign_tag: None },
     ];
-    assert_eq!(
-        check_archive_resign_coverage(&recs, 300),
-        Err(RefusalCode::EB05ArchiveResignGap)
-    );
-    let updated = batch_countersign_expiring(&mut recs, 300);
+    assert_eq!(check_archive_resign_coverage(&recs, 300), Err(RefusalCode::EB05ArchiveResignGap));
+    let updated = batch_countersign_expiring(&mut recs, 300, &key, &erl, &ERL_KEY, 200, 500).unwrap();
     assert_eq!(updated, 2);
     assert!(check_archive_resign_coverage(&recs, 300).is_ok());
 }
@@ -93,32 +130,26 @@ fn aoq1_header_192_roundtrip_and_bitflip_rejects() {
     let dec = Aoq1Header192::decode(&raw).unwrap();
     assert_eq!(dec, hdr);
 
-    // Flip magic byte -> 0xE501
     let mut bad = raw;
     bad[0] ^= 0x01;
     assert_eq!(Aoq1Header192::decode(&bad), Err(RefusalCode::E501BadEnvelope));
 
-    // Flip version byte -> 0xE501
     let mut bad = raw;
     bad[5] ^= 0x01;
     assert_eq!(Aoq1Header192::decode(&bad), Err(RefusalCode::E501BadEnvelope));
 
-    // Invalid mode -> 0xE501
     let mut bad = raw;
     bad[6] = 0x7F;
     assert_eq!(Aoq1Header192::decode(&bad), Err(RefusalCode::E501BadEnvelope));
 
-    // Invalid slot (>= 32) -> 0xE501
     let mut bad = raw;
     bad[7] = 32;
     assert_eq!(Aoq1Header192::decode(&bad), Err(RefusalCode::E501BadEnvelope));
 
-    // Payload > 65536 -> 0xE501
     let mut bad = raw;
     bad[12..16].copy_from_slice(&(65_537u32).to_be_bytes());
     assert_eq!(Aoq1Header192::decode(&bad), Err(RefusalCode::E501BadEnvelope));
 
-    // Non-zero slack byte in reserved[0] -> 0xE501
     let mut bad = raw;
     bad[88] = 0x01;
     assert_eq!(Aoq1Header192::decode(&bad), Err(RefusalCode::E501BadEnvelope));
@@ -137,13 +168,13 @@ fn measured_chain_replay_and_aoq1_codec_microbench() {
             (i % 32) as u8,
             FLAG_ARROW_SLAB,
             192,
-            i as u64,
+            (i + 1) as u64,
             chain,
         )
         .unwrap();
         let raw = hdr.encode();
         let dec = Aoq1Header192::decode(&raw).unwrap();
-        chain = *sha512_digest(&dec.chain_sha512).as_bytes();
+        chain = *sha512_digest(dec.chain_sha512()).as_bytes();
         samples_ns.push(t0.elapsed().as_nanos() as u64);
     }
     let total_us = t_total.elapsed().as_micros();

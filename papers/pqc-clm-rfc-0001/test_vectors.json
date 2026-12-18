@@ -1,5 +1,5 @@
 {
-  "schema": "pqc-clm-rfc-0001.test-vectors/2",
+  "schema": "pqc-clm-rfc-0001.test-vectors/3",
   "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
   "ga_eligible": false,
   "source_code_included": false,
@@ -18,33 +18,126 @@
       "expected_hmac_sha512_hex": "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854"
     },
     {
-      "id": "TV-SHA512-PHASE0-TAG",
-      "input_utf8": "affidavit-v26.12.18",
-      "expected_sha512_hex": "7c95b7d955f30617843d2d97e2cc1c3ae497ae4212b251d3025842f4767812d43462503ff3851d798b69af8c894f7f0fd5f3bcdc517940fb903bdaaa3fc0e15c",
-      "expected_ni_sha512": "ni:///sha-512;fJW32VXzBheEPS2X4swcOuSXrkISslHTAlhC9HZ4EtQ0YlA_84UdeYtpr4yJT38P1fO83FF5QPuQO9qqP8DhXA",
-      "expected_ni_len": 100
+      "id": "TV-HMAC-SHA512-RFC4231-CASE6",
+      "key_hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "data_utf8": "Test Using Larger Than Block-Size Key - Hash Key First",
+      "expected_hmac_sha512_hex": "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598"
+    },
+    {
+      "id": "TV-HKDF-SHA512-OKM42",
+      "salt_hex": "000102030405060708090a0b0c",
+      "ikm_hex": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+      "info_hex": "f0f1f2f3f4f5f6f7f8f9",
+      "expected_okm42_hex": "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb"
     },
     {
       "id": "TV-IV96-BIG-ENDIAN",
+      "formula": "salt_be32 || ((seq << 5) | slot)_be64",
       "salt_hex": "deadbeef",
       "seq": 1099511627783,
       "slot": 19,
-      "expected_iv96_hex": "deadbeef00002000000000f3"
+      "expected_iv96_hex": "deadbeef00002000000000f3",
+      "negative_cases": [
+        {
+          "case": "salt=0",
+          "expected_refusal": "0xEB03"
+        },
+        {
+          "case": "slot=32",
+          "expected_refusal": "0xEB03"
+        },
+        {
+          "case": "seq=1<<59",
+          "expected_refusal": "0xEB03"
+        }
+      ]
     },
     {
-      "id": "TV-WIRE-GEOMETRY",
-      "aoq1_v4_header_bytes": 192,
-      "aoq1_v4_max_payload_bytes": 65536,
-      "pccf_v2_bytes": 768,
-      "aod2_footer_bytes": 4800,
-      "blackboard_alignment_bytes": 64
+      "id": "TV-AOQ1-HEADER-192",
+      "header_bytes": 192,
+      "hex": "414f51310004010500000001000000c000000000000000016dac77618b1b227852291afe092aa724d21cb5aa8ba7f755ee7d84c08c384dddd9268db039bacbf50608e17987da26da3cddd5416e27611142f2ff662b7b69600000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expected_sha512_hex": "9d70c603f2ff9fe06bf31a54a9e0950ff992c30ea397b89b2e36c8bbb8adac50c0be01a9d3559e037e38da1d9867a70f30a71080844f45d490834fc6a48366c1",
+      "negative_cases": [
+        {
+          "case": "bad_magic_flip_byte0",
+          "expected_refusal": "0xE501"
+        },
+        {
+          "case": "nonzero_reserved_byte88",
+          "expected_refusal": "0xE501"
+        },
+        {
+          "case": "payload_len_0",
+          "expected_refusal": "0xE501"
+        },
+        {
+          "case": "payload_len_65537",
+          "expected_refusal": "0xE501"
+        },
+        {
+          "case": "epoch_0",
+          "expected_refusal": "0xE501"
+        }
+      ]
     },
     {
-      "id": "TV-REFUSALS",
+      "id": "TV-PCCF-V2-768",
+      "envelope_bytes": 768,
+      "ladder_bytes": 512,
+      "ladder_rungs": 8,
+      "bindings_bytes": 256,
+      "negative_cases": [
+        {
+          "case": "retired_736_byte_draft",
+          "expected_refusal": "0xE501"
+        },
+        {
+          "case": "corrupted_ladder_rung",
+          "expected_refusal": "0xE503"
+        }
+      ]
+    },
+    {
+      "id": "TV-ML-DSA-87-NEGATIVE",
+      "sig_bytes_expected": 4627,
+      "pk_bytes_expected": 2592,
+      "negative_cases": [
+        {
+          "case": "flipped_sig_bit",
+          "expected_refusal": "0xE502"
+        },
+        {
+          "case": "wrong_context_string",
+          "expected_refusal": "0xE502"
+        },
+        {
+          "case": "wrong_message",
+          "expected_refusal": "0xE502"
+        },
+        {
+          "case": "revoked_key_epoch",
+          "expected_refusal": "0xEB04"
+        },
+        {
+          "case": "standalone_under_0_20_2",
+          "expected_refusal": "0xE823"
+        }
+      ]
+    },
+    {
+      "id": "TV-REFUSALS-FULL",
       "hqc_approved_before_fips207": "0xEB01",
       "hybrid_ikm_reversed": "0xEB02",
       "cold_mount_iv_reuse": "0xEB03",
       "revoked_key_sign": "0xEB04",
+      "archive_resign_gap": "0xEB05",
+      "cbom_gap": "0xEB06",
+      "selftest_failure": "0xEB07",
+      "ctrt_xor_defect": "0xEB08",
+      "consumer_crypto_dep": "0xEB09",
+      "edge_transport_violation": "0xEB0A",
+      "zeroize_failure": "0xEB0B",
+      "hsm_fault": "0xEB0C",
       "legacy_duplicate_active": "0xEB0D",
       "fenced_code_in_ring0": "0xEB0E",
       "paper_redaction_violation": "0xEB0F",

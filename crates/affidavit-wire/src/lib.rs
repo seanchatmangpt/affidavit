@@ -1,13 +1,13 @@
-//! `affidavit-wire` — Canonical envelope framing, Arrow Blackboard alignment
-//! gate, `IV_96` rekey discipline, dual-mode verifier tag, and `ni:///sha-512;`
-//! URI validation.
+//! `affidavit-wire` — Hardened canonical envelope framing, Arrow Blackboard
+//! alignment gate, `IV_96` rekey discipline, dual-mode verifier tag, and
+//! canonical 100-char `ni:///sha-512;` URI validation.
 
 #![no_std]
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
-#![allow(clippy::manual_is_multiple_of)] // MSRV 1.88 compatibility
+#![allow(clippy::manual_is_multiple_of, clippy::indexing_slicing)] // MSRV 1.88 & fixed-array decoding
 
-use affidavit_ring0::{ct_gmac_slot_admissible, RefusalCode};
+use affidavit_ring0::{ct_gmac_slot_admissible, ct_zero_pad_check, RefusalCode};
 
 /// `AoQ1 v4` header length: `192 B` (`3 × 64 B`).
 pub const AOQ1_V4_HEADER_BYTES: usize = 192;
@@ -30,9 +30,9 @@ pub const NI_SHA512_PREFIX: &str = "ni:///sha-512;";
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum VerifierMode {
-    /// Live operational verification (`0x01`): `ML-DSA-87` (+ `SLH-DSA-SHA2-256s` under `0.20.2`).
+    /// Live operational verification (`0x01`).
     LiveOperational = 0x01,
-    /// Historical witness verification (`0x02`): permits stateless `LMS` verification of archived seals.
+    /// Historical witness verification (`0x02`): permits stateless `LMS-VERIFY`.
     HistoricalWitness = 0x02,
 }
 
@@ -45,20 +45,22 @@ pub enum LegacyCtrtMode {
     Removed,
 }
 
-/// 96-bit AES-256-GCM/GMAC IV decomposition (`32b` salt + `59b` seq + `5b` slot).
+/// 96-bit AES-256-GCM/GMAC IV (`32b` salt + `59b` seq + `5b` slot).
+///
+/// Fields are private to prevent bypassing slot/seq bounds or creating nonce reuse.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Iv96 {
-    /// 32-bit epoch/mount salt.
-    pub salt: u32,
-    /// 59-bit strictly monotonic sequence number.
-    pub seq: u64,
-    /// 5-bit key-slot ordinal (`0..=31`).
-    pub slot: u8,
+    salt: u32,
+    seq: u64,
+    slot: u8,
 }
 
 impl Iv96 {
-    /// Validate and construct an `IV_96`; refuses slot `>= 32` or seq overflow beyond 59 bits (`0xEB03`).
+    /// Validate and construct an `IV_96`; refuses `salt == 0`, slot `>= 32`, or seq `>= 2^59`.
     pub fn new(salt: u32, seq: u64, slot: u8) -> Result<Self, RefusalCode> {
+        if salt == 0 {
+            return Err(RefusalCode::EB03RotationOrIvRekey);
+        }
         if !ct_gmac_slot_admissible(u32::from(slot)).is_all() {
             return Err(RefusalCode::EB03RotationOrIvRekey);
         }
@@ -68,12 +70,28 @@ impl Iv96 {
         Ok(Self { salt, seq, slot })
     }
 
+    /// 32-bit epoch salt.
+    #[must_use]
+    pub const fn salt(&self) -> u32 {
+        self.salt
+    }
+    /// 59-bit sequence number.
+    #[must_use]
+    pub const fn seq(&self) -> u64 {
+        self.seq
+    }
+    /// 5-bit key-slot ordinal (`0..=31`).
+    #[must_use]
+    pub const fn slot(&self) -> u8 {
+        self.slot
+    }
+
     /// Encode into big-endian 12-byte nonce (`[salt:32 | seq:59 | slot:5]`).
     #[must_use]
     pub fn to_bytes(self) -> [u8; 12] {
         let mut out = [0u8; 12];
         let s = self.salt.to_be_bytes();
-        let low64 = (self.seq << 5) | u64::from(self.slot & 0x1F);
+        let low64 = (self.seq << 5) | u64::from(self.slot);
         let l = low64.to_be_bytes();
         if let Some(dst) = out.get_mut(..4) {
             dst.copy_from_slice(&s);
@@ -84,27 +102,21 @@ impl Iv96 {
         out
     }
 
-    /// Refuse cold `.aod` mount reuse without a fresh epoch salt (`0xEB03`).
+    /// Require strictly increasing nonzero epoch salt on cold `.aod` remount (`0xEB03`).
     pub fn check_cold_mount_rekey(previous_salt: u32, next_salt: u32) -> Result<(), RefusalCode> {
-        if previous_salt == next_salt {
+        if previous_salt == 0 || next_salt == 0 || next_salt <= previous_salt {
             Err(RefusalCode::EB03RotationOrIvRekey)
         } else {
             Ok(())
         }
     }
 
-    /// Decode a big-endian 12-byte nonce back into `Iv96`, validating slot range.
+    /// Decode a big-endian 12-byte nonce back into `Iv96`, rejecting `salt == 0`.
     pub fn from_bytes(raw: &[u8; 12]) -> Result<Self, RefusalCode> {
-        let salt_arr: [u8; 4] = raw
-            .get(..4)
-            .and_then(|s| s.try_into().ok())
-            .ok_or(RefusalCode::E501BadEnvelope)?;
-        let low_arr: [u8; 8] = raw
-            .get(4..12)
-            .and_then(|s| s.try_into().ok())
-            .ok_or(RefusalCode::E501BadEnvelope)?;
-        let salt = u32::from_be_bytes(salt_arr);
-        let low64 = u64::from_be_bytes(low_arr);
+        let salt = u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
+        let low64 = u64::from_be_bytes([
+            raw[4], raw[5], raw[6], raw[7], raw[8], raw[9], raw[10], raw[11],
+        ]);
         let slot = (low64 & 0x1F) as u8;
         let seq = low64 >> 5;
         Self::new(salt, seq, slot)
@@ -115,28 +127,22 @@ impl Iv96 {
 #[repr(C, align(64))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Aoq1Header192 {
-    /// Fixed magic (`b"AOQ1"`).
-    pub magic: [u8; 4],
-    /// Protocol version (`0x0004`).
-    pub version: u16,
-    /// Dual-mode verifier tag (`0x01` live, `0x02` historical).
-    pub mode: u8,
-    /// Key slot ordinal (`0..=31`).
-    pub slot: u8,
-    /// Flags (bit 0 = `FLAG_ARROW_SLAB`).
-    pub flags: u32,
-    /// Unpadded payload length (`<= 65,536`).
-    pub payload_len: u32,
-    /// Monotonic lease/key epoch.
-    pub epoch: u64,
-    /// Active `SHA-512` chain digest (64 bytes).
-    pub chain_sha512: [u8; 64],
-    /// Zero slack padding (must remain all zeros).
-    pub reserved: [u8; 104],
+    magic: [u8; 4],
+    version: u16,
+    mode: u8,
+    slot: u8,
+    flags: u32,
+    payload_len: u32,
+    epoch: u64,
+    chain_sha512: [u8; 64],
+    reserved: [u8; 104],
 }
 
+const _: () = assert!(core::mem::size_of::<Aoq1Header192>() == AOQ1_V4_HEADER_BYTES);
+const _: () = assert!(core::mem::align_of::<Aoq1Header192>() == BLACKBOARD_ALIGNMENT_BYTES);
+
 impl Aoq1Header192 {
-    /// Construct a valid `AoQ1 v4` header (`0xE501` if invalid payload len or slot).
+    /// Construct a validated `AoQ1 v4` header (`0xE501` on framing/bound violation).
     pub fn new(
         mode: VerifierMode,
         slot: u8,
@@ -145,11 +151,14 @@ impl Aoq1Header192 {
         epoch: u64,
         chain_sha512: [u8; 64],
     ) -> Result<Self, RefusalCode> {
-        if (payload_len as usize) > AOQ1_V4_MAX_PAYLOAD_BYTES {
+        if payload_len == 0
+            || (payload_len as usize) > AOQ1_V4_MAX_PAYLOAD_BYTES
+            || epoch == 0
+            || (flags & !FLAG_ARROW_SLAB) != 0
+            || ct_zero_pad_check(&chain_sha512).is_all()
+            || !ct_gmac_slot_admissible(u32::from(slot)).is_all()
+        {
             return Err(RefusalCode::E501BadEnvelope);
-        }
-        if !ct_gmac_slot_admissible(u32::from(slot)).is_all() {
-            return Err(RefusalCode::EB03RotationOrIvRekey);
         }
         Ok(Self {
             magic: *b"AOQ1",
@@ -162,6 +171,22 @@ impl Aoq1Header192 {
             chain_sha512,
             reserved: [0u8; 104],
         })
+    }
+
+    /// Header payload length.
+    #[must_use]
+    pub const fn payload_len(&self) -> u32 {
+        self.payload_len
+    }
+    /// Header epoch.
+    #[must_use]
+    pub const fn epoch(&self) -> u64 {
+        self.epoch
+    }
+    /// Header `SHA-512` chain digest.
+    #[must_use]
+    pub const fn chain_sha512(&self) -> &[u8; 64] {
+        &self.chain_sha512
     }
 
     /// Encode to canonical 192-byte big-endian wire format.
@@ -198,7 +223,7 @@ impl Aoq1Header192 {
         out
     }
 
-    /// Decode and strictly validate magic, version, mode, slot, payload bound, and zero slack (`0xE501`).
+    /// Decode and strictly validate framing, flags, slot, epoch, payload, chain digest, and CT zero slack.
     pub fn decode(raw: &[u8; AOQ1_V4_HEADER_BYTES]) -> Result<Self, RefusalCode> {
         let magic: [u8; 4] = raw
             .get(0..4)
@@ -229,27 +254,38 @@ impl Aoq1Header192 {
             .get(8..12)
             .and_then(|s| s.try_into().ok())
             .ok_or(RefusalCode::E501BadEnvelope)?;
+        let flags = u32::from_be_bytes(flags_arr);
+        if (flags & !FLAG_ARROW_SLAB) != 0 {
+            return Err(RefusalCode::E501BadEnvelope);
+        }
         let len_arr: [u8; 4] = raw
             .get(12..16)
             .and_then(|s| s.try_into().ok())
             .ok_or(RefusalCode::E501BadEnvelope)?;
+        let payload_len = u32::from_be_bytes(len_arr);
+        if payload_len == 0 || (payload_len as usize) > AOQ1_V4_MAX_PAYLOAD_BYTES {
+            return Err(RefusalCode::E501BadEnvelope);
+        }
         let epoch_arr: [u8; 8] = raw
             .get(16..24)
             .and_then(|s| s.try_into().ok())
             .ok_or(RefusalCode::E501BadEnvelope)?;
-        let payload_len = u32::from_be_bytes(len_arr);
-        if (payload_len as usize) > AOQ1_V4_MAX_PAYLOAD_BYTES {
+        let epoch = u64::from_be_bytes(epoch_arr);
+        if epoch == 0 {
             return Err(RefusalCode::E501BadEnvelope);
         }
         let chain_sha512: [u8; 64] = raw
             .get(24..88)
             .and_then(|s| s.try_into().ok())
             .ok_or(RefusalCode::E501BadEnvelope)?;
+        if ct_zero_pad_check(&chain_sha512).is_all() {
+            return Err(RefusalCode::E501BadEnvelope);
+        }
         let reserved: [u8; 104] = raw
             .get(88..192)
             .and_then(|s| s.try_into().ok())
             .ok_or(RefusalCode::E501BadEnvelope)?;
-        if reserved.iter().any(|&b| b != 0) {
+        if !ct_zero_pad_check(&reserved).is_all() {
             return Err(RefusalCode::E501BadEnvelope);
         }
         Ok(Self {
@@ -257,9 +293,9 @@ impl Aoq1Header192 {
             version,
             mode,
             slot,
-            flags: u32::from_be_bytes(flags_arr),
+            flags,
             payload_len,
-            epoch: u64::from_be_bytes(epoch_arr),
+            epoch,
             chain_sha512,
             reserved,
         })
@@ -273,21 +309,21 @@ pub struct BlackboardSlabDesc {
     pub alignment_bytes: usize,
     /// Observed base offset in bytes (must be a multiple of `64`).
     pub offset_bytes: usize,
-    /// Frame flags (must include `FLAG_ARROW_SLAB`).
+    /// Frame flags (must equal `FLAG_ARROW_SLAB`).
     pub flags: u32,
-    /// Payload length in bytes.
+    /// Payload length in bytes (must be nonzero and non-overflowing with `offset_bytes`).
     pub payload_len: usize,
 }
 
 /// Validate an Arrow Blackboard slab descriptor (`0xEB10`).
 pub fn validate_blackboard_slab(desc: &BlackboardSlabDesc) -> Result<(), RefusalCode> {
-    if desc.alignment_bytes != BLACKBOARD_ALIGNMENT_BYTES {
-        return Err(RefusalCode::EB10BlackboardAlignment);
-    }
-    if desc.offset_bytes % BLACKBOARD_ALIGNMENT_BYTES != 0 {
-        return Err(RefusalCode::EB10BlackboardAlignment);
-    }
-    if (desc.flags & FLAG_ARROW_SLAB) == 0 {
+    if desc.alignment_bytes != BLACKBOARD_ALIGNMENT_BYTES
+        || desc.offset_bytes % BLACKBOARD_ALIGNMENT_BYTES != 0
+        || (desc.flags & FLAG_ARROW_SLAB) == 0
+        || (desc.flags & !FLAG_ARROW_SLAB) != 0
+        || desc.payload_len == 0
+        || desc.offset_bytes.checked_add(desc.payload_len).is_none()
+    {
         return Err(RefusalCode::EB10BlackboardAlignment);
     }
     Ok(())
@@ -301,6 +337,7 @@ pub fn validate_wire_frame(
     footer_len: usize,
 ) -> Result<(), RefusalCode> {
     if header_len != AOQ1_V4_HEADER_BYTES
+        || payload_len == 0
         || payload_len > AOQ1_V4_MAX_PAYLOAD_BYTES
         || pccf_len != PCCF_V2_BYTES
         || footer_len != AOD2_FOOTER_BYTES
@@ -327,28 +364,44 @@ pub fn check_legacy_ctrt_op(
 }
 
 /// Verify dual-mode algorithm admission for `LiveOperational` vs `HistoricalWitness`.
-pub fn admit_verifier_alg(mode: VerifierMode, alg: &str, eu_nato_profile: bool) -> Result<(), RefusalCode> {
+///
+/// Under `eu_nato_profile = true` (`0.20.2`), standalone lattice (`ML-DSA-87`) is refused
+/// with `0xE823`; callers must present a composite hybrid (`ML-DSA-87+SLH-DSA-SHA2-256s`).
+pub fn admit_verifier_alg(
+    mode: VerifierMode,
+    alg: &str,
+    eu_nato_profile: bool,
+) -> Result<(), RefusalCode> {
     match mode {
         VerifierMode::LiveOperational => {
-            if alg == "ML-DSA-87" || (eu_nato_profile && alg == "SLH-DSA-SHA2-256s") {
-                Ok(())
-            } else if alg == "LMS" || alg == "LMS-VERIFY" {
-                Err(RefusalCode::E822NonHsmLmsSigning)
+            if !eu_nato_profile {
+                match alg {
+                    "ML-DSA-87" => Ok(()),
+                    "LMS" | "LMS-VERIFY" => Err(RefusalCode::E822NonHsmLmsSigning),
+                    _ => Err(RefusalCode::E820BannedCrypto),
+                }
             } else {
-                Err(RefusalCode::E820BannedCrypto)
+                match alg {
+                    "ML-DSA-87+SLH-DSA-SHA2-256s" => Ok(()),
+                    "ML-DSA-87" => Err(RefusalCode::E823StandaloneLattice),
+                    _ => Err(RefusalCode::E820BannedCrypto),
+                }
             }
         }
-        VerifierMode::HistoricalWitness => {
-            if alg == "ML-DSA-87" || alg == "LMS" || alg == "LMS-VERIFY" || (eu_nato_profile && alg == "SLH-DSA-SHA2-256s") {
-                Ok(())
-            } else {
-                Err(RefusalCode::E820BannedCrypto)
-            }
-        }
+        VerifierMode::HistoricalWitness => match alg {
+            "ML-DSA-87" if !eu_nato_profile => Ok(()),
+            "ML-DSA-87+SLH-DSA-SHA2-256s" if eu_nato_profile => Ok(()),
+            "ML-DSA-87" if eu_nato_profile => Err(RefusalCode::E823StandaloneLattice),
+            "LMS-VERIFY" => Ok(()),
+            "LMS" => Err(RefusalCode::E822NonHsmLmsSigning),
+            _ => Err(RefusalCode::E820BannedCrypto),
+        },
     }
 }
 
-/// Validate an exact 100-character unpadded Base64url `ni:///sha-512;<86 chars>` URI (`0xE882`).
+/// Validate a canonical 100-character unpadded Base64url `ni:///sha-512;<86 chars>` URI (`0xE882`).
+///
+/// Enforces zeroed 4 trailing padding bits on character 86 (`A`, `Q`, `g`, or `w`).
 pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), RefusalCode> {
     if uri.len() != NI_SHA512_URI_LEN {
         return Err(RefusalCode::E882InvalidNiSha512);
@@ -356,13 +409,19 @@ pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), RefusalCode> {
     let Some(rest) = uri.strip_prefix(NI_SHA512_PREFIX) else {
         return Err(RefusalCode::E882InvalidNiSha512);
     };
-    if rest.len() != 86 {
+    let bytes = rest.as_bytes();
+    if bytes.len() != 86 {
         return Err(RefusalCode::E882InvalidNiSha512);
     }
-    if !rest
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'-' || *b == b'_')
     {
+        return Err(RefusalCode::E882InvalidNiSha512);
+    }
+    // 86 * 6 = 516 bits for a 512-bit digest -> low 4 bits of final char must be 0.
+    let last = bytes.get(85).copied().ok_or(RefusalCode::E882InvalidNiSha512)?;
+    if !matches!(last, b'A' | b'Q' | b'g' | b'w') {
         return Err(RefusalCode::E882InvalidNiSha512);
     }
     Ok(())

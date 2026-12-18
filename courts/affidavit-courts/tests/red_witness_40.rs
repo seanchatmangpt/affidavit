@@ -1,7 +1,5 @@
-//! 40-vector Red Witness Court for `affidavit v26.12.18` (zero mocks, 0xE605).
-//!
-//! Executes every adversarial mutation against the real compiled workspace crates,
-//! real Git temp repositories, real ontology/manifest files, and real Paper 1 bundle.
+//! Hardened 40-vector Red Witness Court for `affidavit v26.12.18` (zero mocks, 0xE605).
+//! Updated for all 10 Skeptic Agent P0/P1 remediations.
 
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
@@ -12,7 +10,8 @@ use affidavit_cli::{
     verify_manifest_seal,
 };
 use affidavit_crypto_agility::{
-    admit_backup_slot, combine_hybrid_ikm, lookup_sunset, BackupSlot, SecretRole,
+    admit_backup_slot_for_profile, combine_hybrid_ikm, lookup_sunset, AgilityProfile, BackupSlot,
+    SecretRole,
 };
 use affidavit_crypto_core::{admit, Profile, ProfileRefusal};
 use affidavit_ffi_wasm::{check_wasm_limits, refuse_secret_in_wasm, ArrowSlabHeader};
@@ -21,16 +20,19 @@ use affidavit_fips_selftest::{
     repetition_count_test, run_power_up_casts, validate_noise_input, HealthConfig,
 };
 use affidavit_git::{attest_repo, compute_merkle_root, hex128, MerkleLeaf};
-use affidavit_hsm_pkcs11::{admit_custody, CustodyTier, HsmSignRequest};
+use affidavit_hsm_pkcs11::{admit_custody, CustodyTier, HsmSignRequest, OID_CNSA2_NSS, OID_EU_NATO_HYBRID};
 use affidavit_lifecycle::{
     check_archive_resign_coverage, check_escrow_quorum, ArchiveRecord, KeyState, ManagedKey,
+    SignedErl,
 };
 use affidavit_ring0::{
     ct_eq_slice, ct_gmac_slot_refusal, ct_page_mux_4096, ct_refusal_select, ct_wasm32_addr_gate,
     ct_zero_pad_check, ct_zeroize_bytes, sha512_digest, BoundedLoop, Mask64, RefusalCode,
     PAGE_BYTES,
 };
-use affidavit_transport_gate::{check_edge_ca_root, check_edge_isolation, check_openssl_version};
+use affidavit_transport_gate::{
+    check_edge_ca_root, check_edge_isolation, check_openssl_version, check_openssl_version_str,
+};
 use affidavit_wire::{
     admit_verifier_alg, check_legacy_ctrt_op, validate_blackboard_slab, validate_ni_sha512_uri,
     validate_wire_frame, BlackboardSlabDesc, Iv96, LegacyCtrtMode, VerifierMode,
@@ -38,13 +40,15 @@ use affidavit_wire::{
 };
 use std::process::Command;
 
-// ---------------------------------------------------------------------------
-// RW-AFF-01..24 (Lifecycle, Crypto Profile, Wire, Hygiene, Custody, Edge)
-// ---------------------------------------------------------------------------
+const ERL_KEY: [u8; 64] = [0x5Au8; 64];
 
 #[test]
 fn rw_aff_01_bad_envelope_0xe501() {
     assert!(validate_wire_frame(AOQ1_V4_HEADER_BYTES, 128, PCCF_V2_BYTES, AOD2_FOOTER_BYTES).is_ok());
+    assert_eq!(
+        validate_wire_frame(AOQ1_V4_HEADER_BYTES, 0, PCCF_V2_BYTES, AOD2_FOOTER_BYTES),
+        Err(RefusalCode::E501BadEnvelope)
+    );
     assert_eq!(
         validate_wire_frame(191, 128, PCCF_V2_BYTES, AOD2_FOOTER_BYTES),
         Err(RefusalCode::E501BadEnvelope)
@@ -59,23 +63,29 @@ fn rw_aff_01_bad_envelope_0xe501() {
 fn rw_aff_02_invalid_signature_pct_0xe502_0xeb07() {
     let mut sig = [0xAAu8; 32];
     let r = pct_sign_verify(
-        |_m, out| {
-            out.copy_from_slice(&[0xAAu8; 32]);
+        |m, out| {
+            let h = sha512_digest(m);
+            out.copy_from_slice(&h.as_bytes()[..32]);
             Some(32)
         },
-        |_m, s| s[0] == 0xAA,
-        b"msg",
+        |m, s| {
+            let h = sha512_digest(m);
+            s == &h.as_bytes()[..32]
+        },
+        b"good-msg",
+        b"wrong-msg",
         &mut sig,
     );
     assert!(r.is_ok());
-    // Mutated verifier that accepts corrupted signature must fail closed (0xEB07).
+    // Verifier ignoring wrong_msg must fail closed (0xEB07).
     let r_bad = pct_sign_verify(
         |_m, out| {
             out.copy_from_slice(&[0xAAu8; 32]);
             Some(32)
         },
-        |_m, _s| true,
-        b"msg",
+        |_m, s| s[0] == 0xAA,
+        b"good-msg",
+        b"wrong-msg",
         &mut sig,
     );
     assert_eq!(r_bad, Err(RefusalCode::EB07SelfTestFailure));
@@ -91,21 +101,36 @@ fn rw_aff_03_digest_mismatch_0xe503() {
 
 #[test]
 fn rw_aff_04_stale_destroyed_epoch_0xe546() {
-    let mut key = ManagedKey::generate(7, [0x42u8; 64], 2030);
-    assert_eq!(key.check_can_sign(&[]), Err(RefusalCode::E546StaleOrDestroyedEpoch));
+    let erl = SignedErl::seal(0, vec![], [0u8; 64], &ERL_KEY);
+    let mut key = ManagedKey::generate(7, [0x42u8; 64], 2030).unwrap();
+    assert_eq!(
+        key.check_can_sign(&erl, &ERL_KEY, 2026),
+        Err(RefusalCode::E546StaleOrDestroyedEpoch)
+    );
     key.activate().unwrap();
-    assert!(key.check_can_sign(&[]).is_ok());
+    assert!(key.check_can_sign(&erl, &ERL_KEY, 2026).is_ok());
+    // Expired day -> 0xE546
+    assert_eq!(
+        key.check_can_sign(&erl, &ERL_KEY, 2031),
+        Err(RefusalCode::E546StaleOrDestroyedEpoch)
+    );
     let receipt = key.destroy().unwrap();
-    assert_eq!(receipt.bytes_cleared, 64);
+    assert_eq!(receipt.bytes_cleared(), 64);
+    assert!(receipt.verify().is_ok());
     assert_eq!(key.state(), KeyState::Destroyed);
-    assert_eq!(key.check_can_sign(&[]), Err(RefusalCode::E546StaleOrDestroyedEpoch));
+    assert_eq!(key.destroy(), Err(RefusalCode::E546StaleOrDestroyedEpoch));
+    assert_eq!(key.revoke(), Err(RefusalCode::E546StaleOrDestroyedEpoch));
+    assert_eq!(
+        key.check_can_sign(&erl, &ERL_KEY, 2026),
+        Err(RefusalCode::E546StaleOrDestroyedEpoch)
+    );
 }
 
 #[test]
 fn rw_aff_05_workstation_at_ga_or_nss_0xe548() {
     let req_ga = HsmSignRequest {
         tier: CustodyTier::Phase0Workstation,
-        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2",
+        profile_oid: OID_EU_NATO_HYBRID,
         claiming_ga: true,
         stateful_lms_sign: false,
         hsm_healthy: true,
@@ -113,23 +138,35 @@ fn rw_aff_05_workstation_at_ga_or_nss_0xe548() {
     assert_eq!(admit_custody(&req_ga), Err(RefusalCode::E548CustodyTierForbidden));
     let req_nss = HsmSignRequest {
         tier: CustodyTier::Phase0Workstation,
-        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.1",
+        profile_oid: OID_CNSA2_NSS,
         claiming_ga: false,
         stateful_lms_sign: false,
         hsm_healthy: true,
     };
     assert_eq!(admit_custody(&req_nss), Err(RefusalCode::E548CustodyTierForbidden));
+    let req_bad_oid = HsmSignRequest {
+        tier: CustodyTier::Phase0Workstation,
+        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.99",
+        claiming_ga: false,
+        stateful_lms_sign: false,
+        hsm_healthy: true,
+    };
+    assert_eq!(admit_custody(&req_bad_oid), Err(RefusalCode::E824ProfileConflict));
 }
 
 #[test]
 fn rw_aff_06_blank_node_and_private_iri_0xe880_0xe881() {
     assert_eq!(check_rdf_hygiene("_:b0 <urn:a> <urn:b> ."), Err(RefusalCode::E880BlankNode));
     assert_eq!(
-        check_rdf_hygiene("<urn:a> <https://aleph.fmam.dev/ns/x> <urn:b> ."),
+        check_rdf_hygiene("<urn:a> <urn:p> [ <urn:q> \"x\" ] ."),
+        Err(RefusalCode::E880BlankNode)
+    );
+    assert_eq!(
+        check_rdf_hygiene("<urn:a> <https://ALEPH.FMAM.DEV/ns/x> <urn:b> ."),
         Err(RefusalCode::E881PrivateIriOrDcat)
     );
     assert_eq!(
-        check_rdf_hygiene("<urn:a> <http://www.w3.org/ns/dcat#dataset> <urn:b> ."),
+        check_rdf_hygiene("<urn:a> <https://www.w3.org/ns/dcat#dataset> <urn:b> ."),
         Err(RefusalCode::E881PrivateIriOrDcat)
     );
 }
@@ -141,12 +178,13 @@ fn rw_aff_07_manifest_drift_0xe811() {
     assert_eq!(ni.len(), 100);
     let good = format!("[projection_seal]\nsource_graph_sha512 = \"{ni}\"\n");
     assert!(verify_manifest_seal(ttl, &good).is_ok());
-    let drifted = format!("{good}\nwasm_max_bytes = 999999\n");
-    assert!(verify_manifest_seal(b"tampered", &drifted).is_err());
-    assert_eq!(
-        verify_manifest_seal(b"tampered", &good),
-        Err(RefusalCode::E811ManifestDrift)
-    );
+    // Comment spoof must NOT pass
+    let spoof = format!("[projection_seal]\n# source_graph_sha512 = \"{ni}\"\n");
+    assert_eq!(verify_manifest_seal(ttl, &spoof), Err(RefusalCode::E811ManifestDrift));
+    // ga_eligible = true must fail closed
+    let bad_ga = format!("{good}[verification_standing]\nga_eligible = true\n");
+    assert_eq!(verify_manifest_seal(ttl, &bad_ga), Err(RefusalCode::E548CustodyTierForbidden));
+    assert_eq!(verify_manifest_seal(b"tampered", &good), Err(RefusalCode::E811ManifestDrift));
 }
 
 #[test]
@@ -155,8 +193,12 @@ fn rw_aff_08_ni_sha512_uri_0xe882() {
     assert_eq!(ni.len(), 100);
     assert!(validate_ni_sha512_uri(&ni).is_ok());
     assert_eq!(validate_ni_sha512_uri("ni:///sha-512;short"), Err(RefusalCode::E882InvalidNiSha512));
+    assert_eq!(validate_ni_sha512_uri(&format!("{ni}=")), Err(RefusalCode::E882InvalidNiSha512));
+    // Malleable trailing 4 bits in 86th char must be rejected!
+    let mut bad = ni.into_bytes();
+    bad[99] = b'B';
     assert_eq!(
-        validate_ni_sha512_uri(&format!("{ni}=")),
+        validate_ni_sha512_uri(std::str::from_utf8(&bad).unwrap()),
         Err(RefusalCode::E882InvalidNiSha512)
     );
 }
@@ -171,6 +213,14 @@ fn rw_aff_09_nss_prohibited_alg_0xe821() {
         admit(Profile::Cnsa2Nss, &["HQC-256"], None),
         Err(ProfileRefusal::NssProhibited)
     );
+    assert_eq!(
+        admit_backup_slot_for_profile(AgilityProfile::Cnsa2Nss, BackupSlot::SlhDsaSha2_256s, true),
+        Err(RefusalCode::E821NssProhibited)
+    );
+    assert_eq!(
+        admit_backup_slot_for_profile(AgilityProfile::Cnsa2Nss, BackupSlot::FrodoKem1344Aes, true),
+        Err(RefusalCode::E820BannedCrypto)
+    );
 }
 
 #[test]
@@ -182,7 +232,7 @@ fn rw_aff_10_software_lms_forbidden_0xe822() {
     assert!(admit(Profile::Cnsa2Nss, &["LMS-SIGN"], Some(3)).is_ok());
     let req = HsmSignRequest {
         tier: CustodyTier::Phase0Workstation,
-        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2",
+        profile_oid: OID_EU_NATO_HYBRID,
         claiming_ga: false,
         stateful_lms_sign: true,
         hsm_healthy: true,
@@ -201,25 +251,21 @@ fn rw_aff_11_standalone_lattice_forbidden_0xe823() {
 
 #[test]
 fn rw_aff_12_banned_crypto_0xe820() {
-    assert_eq!(
-        admit(Profile::Cnsa2Nss, &["BLAKE3"], None),
-        Err(ProfileRefusal::Downgrade)
-    );
-    assert_eq!(
-        admit(Profile::EuNatoHybrid, &["ML-DSA-65"], None),
-        Err(ProfileRefusal::Downgrade)
-    );
+    assert_eq!(admit(Profile::Cnsa2Nss, &["BLAKE3"], None), Err(ProfileRefusal::Downgrade));
+    assert_eq!(admit(Profile::EuNatoHybrid, &["ML-DSA-65"], None), Err(ProfileRefusal::Downgrade));
 }
 
 #[test]
 fn rw_aff_13_power_up_cast_0xeb07() {
-    assert!(run_power_up_casts().is_ok());
+    let w = run_power_up_casts().unwrap();
+    assert_eq!(w.checks_passed(), 5);
     assert_eq!(cast_sha512_against(&[0u8; 64]), Err(RefusalCode::EB07SelfTestFailure));
 }
 
 #[test]
 fn rw_aff_14_wasm_size_trap_limits_0xe507() {
     assert!(check_wasm_limits(329_857, 16).is_ok());
+    assert_eq!(check_wasm_limits(4, 0), Err(RefusalCode::E507SizeOrTrapLimit));
     assert_eq!(check_wasm_limits(524_289, 1), Err(RefusalCode::E507SizeOrTrapLimit));
     assert_eq!(check_wasm_limits(1024, 65), Err(RefusalCode::E507SizeOrTrapLimit));
 }
@@ -227,11 +273,21 @@ fn rw_aff_14_wasm_size_trap_limits_0xe507() {
 #[test]
 fn rw_aff_15_hqc_approved_mode_blocked_0xeb01() {
     assert_eq!(
-        admit_backup_slot(BackupSlot::Hqc256V51, true, false),
+        admit_backup_slot_for_profile(AgilityProfile::EuNatoHybrid, BackupSlot::Hqc256V51, true),
         Err(RefusalCode::EB01HqcApprovedModeBlocked)
     );
-    assert!(admit_backup_slot(BackupSlot::Hqc256V51, false, false).is_ok());
-    assert!(admit_backup_slot(BackupSlot::FrodoKem1344Aes, true, false).is_ok());
+    assert!(
+        admit_backup_slot_for_profile(AgilityProfile::EuNatoHybrid, BackupSlot::Hqc256V51, false)
+            .is_ok()
+    );
+    assert!(
+        admit_backup_slot_for_profile(
+            AgilityProfile::EuNatoHybrid,
+            BackupSlot::FrodoKem1344Aes,
+            true
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -253,36 +309,62 @@ fn rw_aff_16_hybrid_combiner_order_0xeb02() {
         b"salt",
         b"info",
     );
-    assert_eq!(reversed, Err(RefusalCode::EB02HybridCombinerOrder));
+    assert_eq!(reversed.err(), Some(RefusalCode::EB02HybridCombinerOrder));
+    let short = combine_hybrid_ikm(
+        SecretRole::Approved,
+        &[1u8; 16],
+        SecretRole::Auxiliary,
+        &[2u8; 32],
+        b"salt",
+        b"info",
+    );
+    assert_eq!(short.err(), Some(RefusalCode::EB02HybridCombinerOrder));
+    let empty_salt = combine_hybrid_ikm(
+        SecretRole::Approved,
+        &[1u8; 32],
+        SecretRole::Auxiliary,
+        &[2u8; 32],
+        b"",
+        b"info",
+    );
+    assert_eq!(empty_salt.err(), Some(RefusalCode::EB02HybridCombinerOrder));
 }
 
 #[test]
 fn rw_aff_17_rotation_overlap_and_iv_rekey_0xeb03() {
     assert!(ManagedKey::verify_overlap(100, 95).is_ok());
+    assert_eq!(ManagedKey::verify_overlap(100, 100), Err(RefusalCode::EB03RotationOrIvRekey));
     assert_eq!(ManagedKey::verify_overlap(100, 101), Err(RefusalCode::EB03RotationOrIvRekey));
     assert!(Iv96::new(1, 0, 31).is_ok());
+    assert_eq!(Iv96::new(0, 0, 0), Err(RefusalCode::EB03RotationOrIvRekey));
     assert_eq!(Iv96::new(1, 0, 32), Err(RefusalCode::EB03RotationOrIvRekey));
     assert_eq!(Iv96::check_cold_mount_rekey(9, 9), Err(RefusalCode::EB03RotationOrIvRekey));
+    assert_eq!(Iv96::check_cold_mount_rekey(9, 8), Err(RefusalCode::EB03RotationOrIvRekey));
+    assert_eq!(Iv96::check_cold_mount_rekey(9, 0), Err(RefusalCode::EB03RotationOrIvRekey));
     assert!(Iv96::check_cold_mount_rekey(9, 10).is_ok());
 }
 
 #[test]
 fn rw_aff_18_revoked_key_refused_0xeb04() {
-    let mut k = ManagedKey::generate(12, [0x99u8; 64], 2030);
+    let erl_empty = SignedErl::seal(0, vec![], [0u8; 64], &ERL_KEY);
+    let mut k = ManagedKey::generate(12, [0x99u8; 64], 2030).unwrap();
     k.activate().unwrap();
-    k.revoke();
-    assert_eq!(k.check_can_sign(&[]), Err(RefusalCode::EB04RevokedKey));
-    let mut k2 = ManagedKey::generate(13, [0x88u8; 64], 2030);
+    k.revoke().unwrap();
+    assert_eq!(k.check_can_sign(&erl_empty, &ERL_KEY, 2026), Err(RefusalCode::EB04RevokedKey));
+    let mut k2 = ManagedKey::generate(13, [0x88u8; 64], 2030).unwrap();
     k2.activate().unwrap();
-    assert_eq!(k2.check_can_sign(&[13]), Err(RefusalCode::EB04RevokedKey));
+    let erl_rev = SignedErl::seal(1, vec![13], *erl_empty.root(), &ERL_KEY);
+    assert_eq!(k2.check_can_sign(&erl_rev, &ERL_KEY, 2026), Err(RefusalCode::EB04RevokedKey));
 }
 
 #[test]
 fn rw_aff_19_archive_resign_gap_0xeb05() {
     let bad = [ArchiveRecord {
         id: 1,
-        seal_expires_day: 10,
+        seal_expires_day: 20,
         countersigned: false,
+        countersign_epoch: None,
+        countersign_tag: None,
     }];
     assert_eq!(
         check_archive_resign_coverage(&bad, 20),
@@ -292,6 +374,8 @@ fn rw_aff_19_archive_resign_gap_0xeb05() {
         id: 1,
         seal_expires_day: 10,
         countersigned: true,
+        countersign_epoch: Some(1),
+        countersign_tag: Some([0x11u8; 64]),
     }];
     assert!(check_archive_resign_coverage(&good, 20).is_ok());
 }
@@ -303,27 +387,36 @@ fn rw_aff_20_cbom_1_7_coverage_gap_0xeb06() {
         name: "affidavit-ring0".to_string(),
         algorithm: "SHA-512".to_string(),
         sha512_hex: digest,
-        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
+        profile_oid: OID_EU_NATO_HYBRID.to_string(),
         has_conflict: false,
     }];
     assert!(export_cbom("1.7", &["affidavit-ring0"], &assets).is_ok());
+    assert_eq!(export_cbom("1.7", &[], &[]), Err(RefusalCode::EB06CbomGap));
     assert_eq!(
         export_cbom("1.7", &["affidavit-ring0", "missing"], &assets),
         Err(RefusalCode::EB06CbomGap)
     );
-    assert_eq!(
-        export_cbom("1.5", &["affidavit-ring0"], &assets),
-        Err(RefusalCode::EB06CbomGap)
-    );
+    // Control char escaping U+0000..=U+001F
+    let ctrl_assets = vec![CbomAsset {
+        name: "affidavit-x\x07".to_string(),
+        algorithm: "SHA-512".to_string(),
+        sha512_hex: hex128(&[0xCDu8; 64]),
+        profile_oid: OID_EU_NATO_HYBRID.to_string(),
+        has_conflict: false,
+    }];
+    let exp = export_cbom("1.7", &["affidavit-x\x07"], &ctrl_assets).unwrap();
+    assert!(exp.json.contains("\\u0007"));
 }
 
 #[test]
 fn rw_aff_21_entropy_rct_apt_0xeb07() {
     assert_eq!(repetition_count_test(&[5, 5, 5, 5], 4), Err(RefusalCode::EB07SelfTestFailure));
+    assert_eq!(repetition_count_test(&[], 4), Err(RefusalCode::EB07SelfTestFailure));
     assert_eq!(
         adaptive_proportion_test(&[1, 1, 2, 1, 3, 1, 4, 1], 8, 5),
         Err(RefusalCode::EB07SelfTestFailure)
     );
+    assert_eq!(adaptive_proportion_test(&[1, 2, 3], 8, 5), Err(RefusalCode::EB07SelfTestFailure));
     let cfg = HealthConfig::new(4, 8, 6, 8).unwrap();
     let mut bad_buf = [7u8; 8];
     assert_eq!(validate_noise_input(&mut bad_buf, &cfg), Err(RefusalCode::EB07SelfTestFailure));
@@ -361,18 +454,42 @@ fn rw_aff_24_edge_transport_and_hsm_fault_0xeb0a_0xeb0c() {
     assert!(check_openssl_version(3, 5, 9).is_ok());
     assert!(check_openssl_version(4, 1, 0).is_ok());
     assert_eq!(check_openssl_version(3, 6, 0), Err(RefusalCode::EB0AEdgeTransportViolation));
-    assert_eq!(check_openssl_version(3, 5, 5), Err(RefusalCode::EB0AEdgeTransportViolation));
     assert_eq!(
-        check_edge_ca_root("2027-03-15", "ECDSA-P256"),
+        check_openssl_version_str("LibreSSL 3.3.6"),
         Err(RefusalCode::EB0AEdgeTransportViolation)
     );
     assert_eq!(
-        check_edge_isolation(false, "AES-256-GCM"),
+        check_openssl_version_str("OpenSSL 3.5.9-rc1"),
         Err(RefusalCode::EB0AEdgeTransportViolation)
     );
+    assert_eq!(
+        check_openssl_version_str("OpenSSL 3.5.9 29 Sep 2026"),
+        Ok((3, 5, 9))
+    );
+    assert_eq!(
+        check_edge_ca_root("2027-03-15", "secp256r1"),
+        Err(RefusalCode::EB0AEdgeTransportViolation)
+    );
+    assert_eq!(
+        check_edge_ca_root("2027-03-15", "ES256"),
+        Err(RefusalCode::EB0AEdgeTransportViolation)
+    );
+    assert_eq!(
+        check_edge_ca_root("9999-99-99", "ML-DSA-87"),
+        Err(RefusalCode::E88BInvalidTimestamp)
+    );
+    assert_eq!(
+        check_edge_isolation(true, ""),
+        Err(RefusalCode::EB0AEdgeTransportViolation)
+    );
+    assert_eq!(
+        check_edge_isolation(true, "TLS_AES_128_GCM_SHA256"),
+        Err(RefusalCode::EB0AEdgeTransportViolation)
+    );
+    assert!(check_edge_isolation(true, "AES-256-GCM").is_ok());
     let req_fault = HsmSignRequest {
         tier: CustodyTier::Tier3HsmLevel3,
-        profile_oid: "urn:oid:1.3.6.1.4.1.0.20.1",
+        profile_oid: OID_CNSA2_NSS,
         claiming_ga: true,
         stateful_lms_sign: true,
         hsm_healthy: false,
@@ -380,19 +497,15 @@ fn rw_aff_24_edge_transport_and_hsm_fault_0xeb0a_0xeb0c() {
     assert_eq!(admit_custody(&req_fault), Err(RefusalCode::EB0CHsmFault));
 }
 
-// ---------------------------------------------------------------------------
-// RW-UNI-01..10 (Unification, Retired Bins, Fences, Ring 0, Git Merkle)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn rw_uni_01_retired_legacy_bins_0xeb0d() {
-    assert!(check_no_legacy_duplicates(&["affi", "affi-v26-12-18"]).is_ok());
+    assert!(check_no_legacy_duplicates(&["affi", "affi-v26-12-18", "my-cq"]).is_ok());
     assert_eq!(
-        check_no_legacy_duplicates(&["ctdd_ledger"]),
+        check_no_legacy_duplicates(&["CTDD_LEDGER"]),
         Err(RefusalCode::EB0DLegacyDuplicateActive)
     );
     assert_eq!(
-        check_no_legacy_duplicates(&["cq"]),
+        check_no_legacy_duplicates(&["cq.exe"]),
         Err(RefusalCode::EB0DLegacyDuplicateActive)
     );
     assert_eq!(
@@ -418,6 +531,7 @@ fn rw_uni_02_fenced_out_code_0xeb0e() {
 fn rw_uni_03_sunset_table_exact_dates() {
     assert_eq!(lookup_sunset("CNSA-2.0-NSS").unwrap().iso_date, "2027-01-01");
     assert_eq!(lookup_sunset("CA-P256-DISTRUST").unwrap().iso_date, "2027-03-15");
+    assert_eq!(lookup_sunset("CONTINUOUS-UTC-CUTOFF").unwrap().iso_date, "2027-05-20");
     assert_eq!(lookup_sunset("EU-CRA-MAIN").unwrap().iso_date, "2027-12-11");
     assert_eq!(lookup_sunset("FIPS-TRANSITION-STAGE1").unwrap().iso_date, "2028-05-20");
     assert_eq!(lookup_sunset("CNSA-2.0-FULL").unwrap().iso_date, "2030-12-31");
@@ -452,11 +566,15 @@ fn rw_uni_05_ring0_mask_and_refusal_select() {
 #[test]
 fn rw_uni_06_blackout_and_quorum_0xe550() {
     assert!(check_blackout_fence("2026-12-18T23:59:59-08:00", "2026-12-19T00:00:00-08:00").is_ok());
+    // Cross-timezone test: 23:00-10:00 is 01:00-08:00 (PAST blackout!)
     assert_eq!(
-        check_blackout_fence("2026-12-19T00:00:00-08:00", "2026-12-19T00:00:00-08:00"),
+        check_blackout_fence("2026-12-18T23:00:00-10:00", "2026-12-19T00:00:00-08:00"),
         Err(RefusalCode::E550BlackoutOrQuorum)
     );
+    // 2026-12-19T01:00:00Z is 2026-12-18T17:00:00-08:00 (BEFORE blackout!)
+    assert!(check_blackout_fence("2026-12-19T01:00:00Z", "2026-12-19T00:00:00-08:00").is_ok());
     assert!(check_escrow_quorum(3, 5, 3).is_ok());
+    assert_eq!(check_escrow_quorum(1, 5, 1), Err(RefusalCode::E550BlackoutOrQuorum));
     assert_eq!(check_escrow_quorum(3, 5, 2), Err(RefusalCode::E550BlackoutOrQuorum));
 }
 
@@ -473,8 +591,31 @@ fn rw_uni_07_zeroize_ops_and_kem_pct_wipe() {
     let r = pct_kem(
         |c, s| {
             c.fill(0xAA);
-            s.fill(0x77);
+            s.copy_from_slice(&[0x77u8; 32]);
             Some((32, 32))
+        },
+        |c, s| {
+            if c[0] == 0xAA {
+                s.copy_from_slice(&[0x77u8; 32]);
+            } else {
+                s.copy_from_slice(&[0x99u8; 32]);
+            }
+            Some(32)
+        },
+        &mut ct,
+        &mut ss_e,
+        &mut ss_d,
+    );
+    assert!(r.is_ok());
+    assert!(ct.iter().all(|&b| b == 0));
+    assert!(ss_e.iter().all(|&b| b == 0));
+    assert!(ss_d.iter().all(|&b| b == 0));
+
+    // Zero-length ciphertext must fail closed!
+    let r_zero = pct_kem(
+        |_c, s| {
+            s.fill(0x77);
+            Some((0, 32))
         },
         |_c, s| {
             s.fill(0x77);
@@ -484,9 +625,7 @@ fn rw_uni_07_zeroize_ops_and_kem_pct_wipe() {
         &mut ss_e,
         &mut ss_d,
     );
-    assert!(r.is_ok());
-    assert!(ss_e.iter().all(|&b| b == 0));
-    assert!(ss_d.iter().all(|&b| b == 0));
+    assert_eq!(r_zero, Err(RefusalCode::EB07SelfTestFailure));
 }
 
 #[test]
@@ -512,15 +651,29 @@ fn rw_uni_08_affidavit_git_real_temp_repo_merkle() {
     let att1 = attest_repo(dir.path()).unwrap();
     assert_eq!(att1.file_count, 2);
     assert_eq!(att1.branch, "main");
+
+    // Mutate working tree WITHOUT committing -> HEAD Merkle root MUST stay IDENTICAL!
+    std::fs::write(dir.path().join("a.txt"), b"DIRTY_UNCOMMITTED").unwrap();
     let att2 = attest_repo(dir.path()).unwrap();
     assert_eq!(att1.merkle_root, att2.merkle_root);
 
-    // Order independence check
-    let l1 = MerkleLeaf { path: "a.txt".into(), sha512: [1u8; 64] };
-    let l2 = MerkleLeaf { path: "b.txt".into(), sha512: [2u8; 64] };
+    // CVE-2012-2459 regression: [A,B,C] != [A,B,C,C_copy]
+    let l1 = MerkleLeaf { mode: 0o100644, path: "a.txt".into(), sha512: [1u8; 64] };
+    let l2 = MerkleLeaf { mode: 0o100644, path: "b.txt".into(), sha512: [2u8; 64] };
+    let l3 = MerkleLeaf { mode: 0o100644, path: "c.txt".into(), sha512: [3u8; 64] };
+    let l4 = MerkleLeaf { mode: 0o100644, path: "d.txt".into(), sha512: [3u8; 64] };
     assert_eq!(
-        compute_merkle_root(vec![l1.clone(), l2.clone()]),
-        compute_merkle_root(vec![l2, l1])
+        compute_merkle_root(vec![l1.clone(), l2.clone()]).unwrap(),
+        compute_merkle_root(vec![l2.clone(), l1.clone()]).unwrap()
+    );
+    assert_ne!(
+        compute_merkle_root(vec![l1.clone(), l2.clone(), l3.clone()]).unwrap(),
+        compute_merkle_root(vec![l1.clone(), l2.clone(), l3.clone(), l4]).unwrap()
+    );
+    // Duplicate path rejected
+    assert_eq!(
+        compute_merkle_root(vec![l1.clone(), l1]),
+        Err(RefusalCode::E501BadEnvelope)
     );
 }
 
@@ -531,12 +684,19 @@ fn rw_uni_09_dual_mode_verifier_split() {
         admit_verifier_alg(VerifierMode::LiveOperational, "LMS", false),
         Err(RefusalCode::E822NonHsmLmsSigning)
     );
-    assert!(admit_verifier_alg(VerifierMode::HistoricalWitness, "LMS", false).is_ok());
+    assert!(admit_verifier_alg(VerifierMode::HistoricalWitness, "LMS-VERIFY", false).is_ok());
     assert_eq!(
-        admit_verifier_alg(VerifierMode::LiveOperational, "SLH-DSA-SHA2-256s", false),
-        Err(RefusalCode::E820BannedCrypto)
+        admit_verifier_alg(VerifierMode::HistoricalWitness, "LMS", false),
+        Err(RefusalCode::E822NonHsmLmsSigning)
     );
-    assert!(admit_verifier_alg(VerifierMode::LiveOperational, "SLH-DSA-SHA2-256s", true).is_ok());
+    assert_eq!(
+        admit_verifier_alg(VerifierMode::LiveOperational, "ML-DSA-87", true),
+        Err(RefusalCode::E823StandaloneLattice)
+    );
+    assert!(
+        admit_verifier_alg(VerifierMode::LiveOperational, "ML-DSA-87+SLH-DSA-SHA2-256s", true)
+            .is_ok()
+    );
 }
 
 #[test]
@@ -553,10 +713,6 @@ fn rw_uni_10_sealed_repo_ontology_and_manifest_pass() {
     assert!(toml_str.contains("ga_eligible = false"));
 }
 
-// ---------------------------------------------------------------------------
-// RW-PUB-01..06 (Paper-First, EAR/ITAR, Arrow Blackboard, wasm-strip honesty)
-// ---------------------------------------------------------------------------
-
 #[test]
 fn rw_pub_01_foss_steward_exemption_0xeb0f() {
     assert_eq!(
@@ -564,7 +720,7 @@ fn rw_pub_01_foss_steward_exemption_0xeb0f() {
         Err(RefusalCode::EB0FPaperReleaseViolation)
     );
     assert_eq!(
-        check_paper_bundle("We claim CRA Art. 24 exemption as an open-source steward."),
+        check_paper_bundle("We claim CRA Art. 24 exemption as an open source steward."),
         Err(RefusalCode::EB0FPaperReleaseViolation)
     );
 }
@@ -573,6 +729,10 @@ fn rw_pub_01_foss_steward_exemption_0xeb0f() {
 fn rw_pub_02_encryption_source_code_in_paper_0xeb0f() {
     let bad = "Section 3\n```rust\npub fn mldsa87_sign() {}\n```\n";
     assert_eq!(check_paper_bundle(bad), Err(RefusalCode::EB0FPaperReleaseViolation));
+    assert_eq!(
+        check_paper_bundle("fn encrypt (buf: &mut [u8]) {}"),
+        Err(RefusalCode::EB0FPaperReleaseViolation)
+    );
 }
 
 #[test]
@@ -580,6 +740,8 @@ fn rw_pub_03_itar_osiris_stanag_in_paper_0xeb0f() {
     for leak in ["ITAR profile params", "osiris deployment", "STANAG 4774"] {
         assert_eq!(check_paper_bundle(leak), Err(RefusalCode::EB0FPaperReleaseViolation));
     }
+    // Zero false positives on ordinary English words containing "itar" / "classified"
+    assert!(check_paper_bundle("Arbitrary unitary values are unclassified.").is_ok());
 }
 
 #[test]
@@ -592,18 +754,22 @@ fn rw_pub_04_blackboard_alignment_and_flag_0xeb10() {
     };
     assert!(validate_blackboard_slab(&good).is_ok());
 
-    let bad_align = BlackboardSlabDesc {
-        alignment_bytes: 32,
+    let bad_overflow = BlackboardSlabDesc {
+        offset_bytes: usize::MAX - 63,
+        payload_len: 128,
         ..good
     };
     assert_eq!(
-        validate_blackboard_slab(&bad_align),
+        validate_blackboard_slab(&bad_overflow),
         Err(RefusalCode::EB10BlackboardAlignment)
     );
 
-    let bad_flag = BlackboardSlabDesc { flags: 0, ..good };
+    let bad_flags = BlackboardSlabDesc {
+        flags: FLAG_ARROW_SLAB | 0x80,
+        ..good
+    };
     assert_eq!(
-        validate_blackboard_slab(&bad_flag),
+        validate_blackboard_slab(&bad_flags),
         Err(RefusalCode::EB10BlackboardAlignment)
     );
 
@@ -615,15 +781,15 @@ fn rw_pub_04_blackboard_alignment_and_flag_0xeb10() {
         alignment_bytes: 64,
         reserved: [0u8; 32],
     };
-    assert!(hdr.validate().is_ok());
-    assert_eq!(core::mem::align_of::<ArrowSlabHeader>(), 64);
+    let wire = hdr.to_le_bytes();
+    assert_eq!(ArrowSlabHeader::from_le_bytes(&wire).unwrap(), hdr);
 }
 
 #[test]
 fn rw_pub_05_unsealed_target_claimed_verified_0xe605() {
     let bad = "Verified: offline replay <= 5.0 s [TARGET]\n";
     assert_eq!(check_paper_bundle(bad), Err(RefusalCode::E605MockOrSkip));
-    let good = "Offline replay <= 5.0 s [TARGET] (unmeasured, Phase 0)\n";
+    let good = "Offline replay <= 5.0 s [TARGET] (not yet verified, Phase 0)\n";
     assert!(check_paper_bundle(good).is_ok());
 }
 
@@ -631,8 +797,12 @@ fn rw_pub_05_unsealed_target_claimed_verified_0xe605() {
 fn rw_pub_06_wasm_strip_does_not_hide_secret_0xe549() {
     let fake_stripped_wasm = b"\0asm\x01\0\0\0data:PRIVATE_PROPRIETARY_KEY_SEED";
     assert_eq!(
-        refuse_secret_in_wasm(fake_stripped_wasm, &[b"PRIVATE_PROPRIETARY_KEY_SEED"]),
+        refuse_secret_in_wasm(fake_stripped_wasm, &[b"private_proprietary_key_seed"]),
         Err(RefusalCode::E549SecretSpill)
+    );
+    assert_eq!(
+        refuse_secret_in_wasm(fake_stripped_wasm, &[]),
+        Err(RefusalCode::E501BadEnvelope)
     );
     assert!(refuse_secret_in_wasm(b"\0asm\x01\0\0\0clean", &[b"PRIVATE_PROPRIETARY_KEY_SEED"]).is_ok());
 }

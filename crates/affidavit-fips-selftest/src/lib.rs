@@ -1,6 +1,7 @@
-//! `affidavit-fips-selftest` — Absorbs `spar-profile` FIPS 140-3 IG 10.2.A
-//! power-up CASTs, IG 10.3.A pairwise consistency tests, and SP 800-90B §4.4
-//! continuous entropy health tests (`RCT` + `APT`), mapped to refusal `0xEB07`.
+//! `affidavit-fips-selftest` — Hardened `IG 10.2.A` power-up CASTs (`SHA-512`
+//! single- & multi-block, `HMAC-SHA-512` RFC 4231 Case 1 & Case 6 `>128B` key,
+//! `HKDF-SHA-512` Extract+Expand), `IG 10.3.A` PCTs with negative binding checks,
+//! and `SP 800-90B` §4.4 continuous entropy health tests (`RCT` + `APT`), mapped to `0xEB07`.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -10,15 +11,29 @@ use affidavit_ring0::{
     ct_eq_slice, ct_zeroize_bytes, hmac_sha512, sha512_digest, Digest64, Mask64, RefusalCode,
 };
 
-/// FIPS 180-4 `SHA-512("abc")` known-answer vector.
+/// FIPS 180-4 `SHA-512("abc")`.
 const SHA512_ABC_HEX: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+/// Multi-block `SHA-512(0x00..=0xFF)` (256 bytes = 2 full SHA-512 blocks).
+const SHA512_MB_HEX: &str = "1e7b80bc8edc552c8feeb2780e111477e5bc70465fac1a77b29b35980c3f0ce4a036a6c9462036824bd56801e62af7e9feba5c22ed8a5af877bf7de117dcac6d";
 /// RFC 4231 Case 1 (`key = 20 × 0x0b`, `data = "Hi There"`).
 const HMAC_RFC4231_CASE1_HEX: &str = "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854";
+/// RFC 4231 Case 6 (`key = 131 × 0xaa`, exercises `key.len() > 128` hashing branch).
+const HMAC_RFC4231_CASE6_HEX: &str = "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598";
+/// HKDF-SHA-512 (`salt=0..13`, `ikm=22×0x0b`, `info=0xf0..0xfa`, `L=42`).
+const HKDF_SHA512_OKM42_HEX: &str = "832390086cda71fb47625bb5ceb168e4c8e26a1a16ed34d9fc7fe92c1481579338da362cb8d9f925d7cb";
 
 /// Sealed witness proving power-up CASTs executed and matched.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CastWitness {
-    _sealed: (),
+    checks_passed: u8,
+}
+
+impl CastWitness {
+    /// Number of CAST checks executed and passed.
+    #[must_use]
+    pub const fn checks_passed(&self) -> u8 {
+        self.checks_passed
+    }
 }
 
 fn nibble(c: u8) -> Option<u8> {
@@ -29,18 +44,17 @@ fn nibble(c: u8) -> Option<u8> {
     }
 }
 
-fn unhex64(s: &str) -> Option<[u8; 64]> {
+fn unhex_into(s: &str, out: &mut [u8]) -> Option<()> {
     let bytes = s.as_bytes();
-    if bytes.len() != 128 {
+    if bytes.len() != out.len().checked_mul(2)? {
         return None;
     }
-    let mut out = [0u8; 64];
     for (i, slot) in out.iter_mut().enumerate() {
         let hi_b = *bytes.get(i.checked_mul(2)?)?;
         let lo_b = *bytes.get(i.checked_mul(2)?.checked_add(1)?)?;
         *slot = (nibble(hi_b)? << 4) | nibble(lo_b)?;
     }
-    Some(out)
+    Some(())
 }
 
 fn check_digest(got: Digest64, expected: &[u8; 64]) -> Result<(), RefusalCode> {
@@ -51,106 +65,189 @@ fn check_digest(got: Digest64, expected: &[u8; 64]) -> Result<(), RefusalCode> {
     }
 }
 
-/// Run all `IG 10.2.A` power-up CASTs (`SHA-512` + `HMAC-SHA-512`).
+/// Run all `IG 10.2.A` power-up CASTs computable inside Ring 0 (zero new external deps).
+///
+/// Covers:
+/// 1. `SHA-512("abc")` (single block)
+/// 2. `SHA-512(0..=255)` (multi-block)
+/// 3. `HMAC-SHA-512` RFC 4231 Case 1 (20 B key)
+/// 4. `HMAC-SHA-512` RFC 4231 Case 6 (131 B key > block size)
+/// 5. `HKDF-SHA-512` Extract + Expand (`L = 42`)
+///
+/// Note: `AES-256-GCM`, `ML-KEM-1024`, and `ML-DSA-87` KATs run in `affidavit-core` courts.
+#[must_use = "CAST witness must be checked before admitting crypto operations"]
 pub fn run_power_up_casts() -> Result<CastWitness, RefusalCode> {
-    let sha_kat = unhex64(SHA512_ABC_HEX).ok_or(RefusalCode::EB07SelfTestFailure)?;
-    check_digest(sha512_digest(b"abc"), &sha_kat)?;
-    let mac_kat = unhex64(HMAC_RFC4231_CASE1_HEX).ok_or(RefusalCode::EB07SelfTestFailure)?;
-    let key = [0x0bu8; 20];
-    check_digest(hmac_sha512(&key, b"Hi There"), &mac_kat)?;
-    Ok(CastWitness { _sealed: () })
+    let mut expected64 = [0u8; 64];
+
+    unhex_into(SHA512_ABC_HEX, &mut expected64).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    check_digest(sha512_digest(b"abc"), &expected64)?;
+
+    let mut mb = [0u8; 256];
+    for (i, b) in mb.iter_mut().enumerate() {
+        *b = i as u8;
+    }
+    unhex_into(SHA512_MB_HEX, &mut expected64).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    check_digest(sha512_digest(&mb), &expected64)?;
+
+    let key1 = [0x0bu8; 20];
+    unhex_into(HMAC_RFC4231_CASE1_HEX, &mut expected64).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    check_digest(hmac_sha512(&key1, b"Hi There"), &expected64)?;
+
+    let key6 = [0xaau8; 131];
+    unhex_into(HMAC_RFC4231_CASE6_HEX, &mut expected64).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    check_digest(
+        hmac_sha512(&key6, b"Test Using Larger Than Block-Size Key - Hash Key First"),
+        &expected64,
+    )?;
+
+    // HKDF-SHA-512 Extract + Expand (1 block, T(1) truncated to 42 bytes)
+    let salt: [u8; 13] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    let ikm = [0x0bu8; 22];
+    let prk = hmac_sha512(&salt, &ikm);
+    let expand_in: [u8; 11] = [0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0x01];
+    let t1 = hmac_sha512(prk.as_bytes(), &expand_in);
+    let mut expected42 = [0u8; 42];
+    unhex_into(HKDF_SHA512_OKM42_HEX, &mut expected42).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    let got42 = t1.as_bytes().get(..42).ok_or(RefusalCode::EB07SelfTestFailure)?;
+    if !ct_eq_slice(got42, &expected42).is_all() {
+        return Err(RefusalCode::EB07SelfTestFailure);
+    }
+
+    Ok(CastWitness { checks_passed: 5 })
 }
 
-/// Verify `SHA-512("abc")` against a caller-supplied expectation (supports red-witness fault injection).
+/// Verify `SHA-512("abc")` against a caller-supplied expectation.
 pub fn cast_sha512_against(expected: &[u8; 64]) -> Result<(), RefusalCode> {
     check_digest(sha512_digest(b"abc"), expected)
 }
 
-/// `IG 10.3.A` signature pairwise consistency test (verifies good sig AND rejects 1-bit flip).
+/// `IG 10.3.A` signature PCT: wipes `sig_buf` before/after, checks good sig,
+/// rejects `wrong_msg`, rejects flipped first byte, AND rejects flipped last byte.
 pub fn pct_sign_verify<S, V>(
     mut sign: S,
     verify: V,
     msg: &[u8],
+    wrong_msg: &[u8],
     sig_buf: &mut [u8],
 ) -> Result<(), RefusalCode>
 where
     S: FnMut(&[u8], &mut [u8]) -> Option<usize>,
     V: Fn(&[u8], &[u8]) -> bool,
 {
-    let n = sign(msg, sig_buf).ok_or(RefusalCode::EB07SelfTestFailure)?;
-    if n == 0 {
+    if msg.is_empty() || msg == wrong_msg {
         return Err(RefusalCode::EB07SelfTestFailure);
     }
-    let sig = sig_buf.get(..n).ok_or(RefusalCode::EB07SelfTestFailure)?;
-    if !verify(msg, sig) {
-        return Err(RefusalCode::EB07SelfTestFailure);
-    }
-    let first = sig_buf.first_mut().ok_or(RefusalCode::EB07SelfTestFailure)?;
-    *first ^= 0x01;
-    let sig_bad = sig_buf.get(..n).ok_or(RefusalCode::EB07SelfTestFailure)?;
-    let bad_ok = verify(msg, sig_bad);
-    if let Some(f) = sig_buf.first_mut() {
-        *f ^= 0x01;
-    }
-    if bad_ok {
-        return Err(RefusalCode::EB07SelfTestFailure);
-    }
-    Ok(())
+    let _pre = ct_zeroize_bytes(sig_buf);
+    let res = (|| -> Result<(), RefusalCode> {
+        let n = sign(msg, sig_buf).ok_or(RefusalCode::EB07SelfTestFailure)?;
+        if n == 0 {
+            return Err(RefusalCode::EB07SelfTestFailure);
+        }
+        let sig = sig_buf.get(..n).ok_or(RefusalCode::EB07SelfTestFailure)?;
+        if sig.iter().all(|&b| b == 0) || !verify(msg, sig) {
+            return Err(RefusalCode::EB07SelfTestFailure);
+        }
+        // Negative check 1: wrong message must fail
+        if verify(wrong_msg, sig) {
+            return Err(RefusalCode::EB07SelfTestFailure);
+        }
+        // Negative check 2: flip first byte
+        if let Some(first) = sig_buf.first_mut() {
+            *first ^= 0x01;
+        }
+        let bad_first = sig_buf.get(..n).ok_or(RefusalCode::EB07SelfTestFailure)?;
+        if verify(msg, bad_first) {
+            return Err(RefusalCode::EB07SelfTestFailure);
+        }
+        if let Some(first) = sig_buf.first_mut() {
+            *first ^= 0x01;
+        }
+        // Negative check 3: flip last byte
+        if n > 1 {
+            if let Some(last) = sig_buf.get_mut(n - 1) {
+                *last ^= 0x01;
+            }
+            let bad_last = sig_buf.get(..n).ok_or(RefusalCode::EB07SelfTestFailure)?;
+            if verify(msg, bad_last) {
+                return Err(RefusalCode::EB07SelfTestFailure);
+            }
+        }
+        Ok(())
+    })();
+    let _post = ct_zeroize_bytes(sig_buf);
+    res
 }
 
-/// `IG 10.3.A` KEM pairwise consistency test with constant-time compare and unconditional wipe.
+/// `IG 10.3.A` KEM PCT: wipes buffers before/after, rejects `ct_len == 0` and all-zero secrets,
+/// verifies `decaps(ct) == ss_enc`, AND verifies `decaps(flipped_ct) != ss_enc`.
 pub fn pct_kem<E, D>(
     encaps: E,
-    decaps: D,
+    mut decaps: D,
     ct_buf: &mut [u8],
     ss_enc: &mut [u8],
     ss_dec: &mut [u8],
 ) -> Result<(), RefusalCode>
 where
     E: FnOnce(&mut [u8], &mut [u8]) -> Option<(usize, usize)>,
-    D: FnOnce(&[u8], &mut [u8]) -> Option<usize>,
+    D: FnMut(&[u8], &mut [u8]) -> Option<usize>,
 {
-    let res = (|| {
+    let _p1 = ct_zeroize_bytes(ct_buf);
+    let _p2 = ct_zeroize_bytes(ss_enc);
+    let _p3 = ct_zeroize_bytes(ss_dec);
+    let res = (|| -> Result<(), RefusalCode> {
         let (ct_len, enc_len) = encaps(ct_buf, ss_enc).ok_or(RefusalCode::EB07SelfTestFailure)?;
+        if ct_len == 0 || enc_len == 0 {
+            return Err(RefusalCode::EB07SelfTestFailure);
+        }
         let ct = ct_buf.get(..ct_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
         let dec_len = decaps(ct, ss_dec).ok_or(RefusalCode::EB07SelfTestFailure)?;
         let a = ss_enc.get(..enc_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
         let b = ss_dec.get(..dec_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
-        if a.is_empty() || !ct_eq_slice(a, b).is_all() {
+        if a.iter().all(|&x| x == 0) || !ct_eq_slice(a, b).is_all() {
             return Err(RefusalCode::EB07SelfTestFailure);
+        }
+        // Negative check: mutated ciphertext must NOT decapsulate to same secret
+        let _w = ct_zeroize_bytes(ss_dec);
+        if let Some(first) = ct_buf.first_mut() {
+            *first ^= 0x01;
+        }
+        let bad_ct = ct_buf.get(..ct_len).ok_or(RefusalCode::EB07SelfTestFailure)?;
+        if let Some(bad_len) = decaps(bad_ct, ss_dec) {
+            if let Some(c) = ss_dec.get(..bad_len) {
+                if ct_eq_slice(a, c).is_all() {
+                    return Err(RefusalCode::EB07SelfTestFailure);
+                }
+            }
         }
         Ok(())
     })();
-    let _w1 = ct_zeroize_bytes(ss_enc);
-    let _w2 = ct_zeroize_bytes(ss_dec);
+    let _w1 = ct_zeroize_bytes(ct_buf);
+    let _w2 = ct_zeroize_bytes(ss_enc);
+    let _w3 = ct_zeroize_bytes(ss_dec);
     res
 }
 
-/// `SP 800-90B` §4.4 continuous health-test configuration.
+/// Validated `SP 800-90B` §4.4 continuous health-test configuration (private fields).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct HealthConfig {
-    /// Repetition Count Test cutoff.
-    pub rct_cutoff: u32,
-    /// Adaptive Proportion Test window size.
-    pub apt_window: u32,
-    /// Adaptive Proportion Test cutoff.
-    pub apt_cutoff: u32,
-    /// Minimum buffer length accepted.
-    pub min_len: usize,
+    rct_cutoff: u32,
+    apt_window: u32,
+    apt_cutoff: u32,
+    min_len: usize,
 }
 
 impl HealthConfig {
-    /// Validate and construct a `HealthConfig`.
+    /// Validate and construct a `HealthConfig` (`rct/window/cutoff >= 2`, `min_len >= window`).
     pub const fn new(
         rct_cutoff: u32,
         apt_window: u32,
         apt_cutoff: u32,
         min_len: usize,
     ) -> Result<Self, RefusalCode> {
-        if rct_cutoff == 0 || apt_window == 0 || apt_cutoff == 0 || min_len == 0 {
+        if rct_cutoff < 2 || apt_window < 2 || apt_cutoff < 2 || apt_cutoff > apt_window {
             return Err(RefusalCode::EB07SelfTestFailure);
         }
-        if apt_cutoff > apt_window || (min_len as u64) < (apt_window as u64) {
+        if min_len < (apt_window as usize) {
             return Err(RefusalCode::EB07SelfTestFailure);
         }
         Ok(Self {
@@ -160,11 +257,17 @@ impl HealthConfig {
             min_len,
         })
     }
+
+    /// Configured minimum input length.
+    #[must_use]
+    pub const fn min_len(&self) -> usize {
+        self.min_len
+    }
 }
 
 /// `SP 800-90B` §4.4.1 Repetition Count Test.
 pub fn repetition_count_test(samples: &[u8], cutoff: u32) -> Result<(), RefusalCode> {
-    if cutoff == 0 {
+    if cutoff < 2 || samples.is_empty() {
         return Err(RefusalCode::EB07SelfTestFailure);
     }
     let mut prev: Option<u8> = None;
@@ -183,18 +286,21 @@ pub fn repetition_count_test(samples: &[u8], cutoff: u32) -> Result<(), RefusalC
     Ok(())
 }
 
-/// `SP 800-90B` §4.4.2 Adaptive Proportion Test.
+/// `SP 800-90B` §4.4.2 Adaptive Proportion Test (requires full windows; no weak partial tail).
 pub fn adaptive_proportion_test(
     samples: &[u8],
     window: u32,
     cutoff: u32,
 ) -> Result<(), RefusalCode> {
-    if window == 0 || cutoff == 0 || cutoff > window {
+    if window < 2 || cutoff < 2 || cutoff > window {
         return Err(RefusalCode::EB07SelfTestFailure);
     }
     let win = usize::try_from(window).map_err(|_| RefusalCode::EB07SelfTestFailure)?;
     let cut = usize::try_from(cutoff).map_err(|_| RefusalCode::EB07SelfTestFailure)?;
-    for chunk in samples.chunks(win) {
+    if samples.len() < win {
+        return Err(RefusalCode::EB07SelfTestFailure);
+    }
+    for chunk in samples.chunks_exact(win) {
         if let Some(&first) = chunk.first() {
             let count = chunk.iter().filter(|&&b| b == first).count();
             if count >= cut {

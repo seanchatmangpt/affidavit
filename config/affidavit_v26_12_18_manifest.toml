@@ -29,7 +29,7 @@ paper_export_allow_code = false
 
 [verification_standing]
 ga_eligible = false
-earl_passed = 40
+earl_passed = 55
 earl_failed = 0
 earl_untested = 0
 cross_engine_ifr_parity = "UNVERIFIED"

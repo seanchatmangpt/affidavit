@@ -19,19 +19,21 @@ impl ZeroizedWitness {
     }
 }
 
-/// Wipe `buf` using `zeroize::Zeroize` followed by an optimization barrier.
+/// Wipe `buf` using `zeroize::Zeroize` followed by an optimization barrier on the buffer pointer.
+#[inline]
 pub fn ct_zeroize_bytes(buf: &mut [u8]) -> ZeroizedWitness {
+    let len = buf.len();
     buf.zeroize();
-    black_box(&buf);
-    ZeroizedWitness {
-        bytes_cleared: buf.len(),
-    }
+    black_box(buf.as_mut_ptr());
+    black_box(len);
+    ZeroizedWitness { bytes_cleared: len }
 }
 
-/// Wipe a full 4,096-byte page using `zeroize::Zeroize` followed by an optimization barrier.
+/// Wipe a full 4,096-byte page using `zeroize::Zeroize` followed by an optimization barrier on the pointer.
+#[inline]
 pub fn ct_zeroize_page_4096(page: &mut [u8; PAGE_BYTES]) -> ZeroizedWitness {
     page.zeroize();
-    black_box(&page);
+    black_box(page.as_mut_ptr());
     ZeroizedWitness {
         bytes_cleared: PAGE_BYTES,
     }

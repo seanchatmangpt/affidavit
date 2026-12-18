@@ -1,45 +1,56 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Deterministic Phase 0 seal script for affidavit v26.12.18.
-# Enforces blackout fence (0xE550), rapper blank-node check (0xE880),
-# EYE v11.23.1 N3 IFR check, sqlite3 SQL-RDF check, external SHA-512 ni:/// seal,
-# chmod 0444 read-only manifest, and 40-vector Red Witness court run.
+# Hardened atomic Phase 0 seal script for affidavit v26.12.18.
+# Fixes from Skeptic 10:
+# - True timezone `%z` + epoch comparison (`date +%s`) for blackout fence (0xE550)
+# - Both temp files cleaned in trap
+# - Courts run BEFORE atomic manifest/receipt install (`mv` + `chmod 0444`)
+# - Real parsed EARL pass/fail/ignored count (never hardcoded 40)
+# - Live HEAD Merkle digest recorded via `affi-v26-12-18 attest-git`
+# - Post-render check guarantees zero leftover `{{ ... }}` tokens
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO_ROOT"
 
 OPENSSL_BIN="/opt/homebrew/opt/openssl@3.5/bin/openssl"
 if [ ! -x "$OPENSSL_BIN" ]; then
-  OPENSSL_BIN="$(command -v openssl)"
+  echo "REFUSED_0xEB0A: required Homebrew OpenSSL >= 3.5.6 missing" >&2
+  exit 1
 fi
 GGEN_BIN="$HOME/.local/bin/ggen"
 EYE_BIN="$HOME/.local/bin/eye"
 RAPPER_BIN="/opt/homebrew/bin/rapper"
 
-# 1. Blackout fence check (0xE550)
-NOW_PST="$(TZ=America/Los_Angeles date '+%Y-%m-%dT%H:%M:%S-08:00')"
+NT_TMP="$(mktemp)"
+SCHEMA_NT_TMP="$(mktemp)"
+MANIFEST_TMP="$(mktemp "$REPO_ROOT/config/.manifest.XXXXXX")"
+RECEIPT_TMP="$(mktemp "$REPO_ROOT/receipts/.receipt.XXXXXX")"
+COURT_LOG="$(mktemp)"
+trap 'rm -f "$NT_TMP" "$SCHEMA_NT_TMP" "$MANIFEST_TMP" "$RECEIPT_TMP" "$COURT_LOG"' EXIT
+
+# 1. Blackout fence check (0xE550) via epoch seconds
+NOW_ISO="$(TZ=America/Los_Angeles date '+%Y-%m-%dT%H:%M:%S%z' | sed 's/\([+-][0-9][0-9]\)\([0-9][0-9]\)$/\1:\2/')"
+NOW_EPOCH="$(date '+%s')"
 BLACKOUT_PST="2026-12-19T00:00:00-08:00"
-if [[ "$NOW_PST" > "$BLACKOUT_PST" || "$NOW_PST" == "$BLACKOUT_PST" ]]; then
-  echo "REFUSED_0xE550: mutation blackout active ($NOW_PST >= $BLACKOUT_PST)" >&2
+BLACKOUT_EPOCH="$(python3 -c 'import datetime; print(int(datetime.datetime.fromisoformat("2026-12-19T00:00:00-08:00").timestamp()))')"
+if [ "$NOW_EPOCH" -ge "$BLACKOUT_EPOCH" ]; then
+  echo "REFUSED_0xE550: mutation blackout active ($NOW_ISO >= $BLACKOUT_PST)" >&2
   exit 1
 fi
-echo "[1/6] Blackout fence OK: $NOW_PST < $BLACKOUT_PST"
+echo "[1/7] Blackout fence OK: $NOW_ISO < $BLACKOUT_PST"
 
-# 2. Verify ggen 26.11.5 pin (reject Homebrew 26.9.28)
+# 2. Verify ggen 26.11.5 pin
 GGEN_VER="$("$GGEN_BIN" --version)"
 if [[ "$GGEN_VER" != *"26.11.5"* ]]; then
   echo "REFUSED_0xE812: expected ggen 26.11.5, got $GGEN_VER" >&2
   exit 1
 fi
-echo "[2/6] ggen pin OK: $GGEN_VER"
+echo "[2/7] ggen pin OK: $GGEN_VER"
 
 # 3. RDF parse + zero blank nodes (0xE880) via rapper
 TTL="ontology/affidavit_v26_12_18.ttl"
 SCHEMA_TTL="papers/pqc-clm-rfc-0001/public_schema.ttl"
-NT_TMP="$(mktemp)"
-trap 'rm -f "$NT_TMP"' EXIT
-
 "$RAPPER_BIN" -i turtle -o ntriples "$TTL" > "$NT_TMP"
 BN_COUNT="$(grep -c '^_:' "$NT_TMP" || true)"
 BN_OBJ_COUNT="$(grep -c ' _:' "$NT_TMP" || true)"
@@ -47,20 +58,17 @@ if [ "$BN_COUNT" != "0" ] || [ "$BN_OBJ_COUNT" != "0" ]; then
   echo "REFUSED_0xE880: blank nodes detected in $TTL ($BN_COUNT / $BN_OBJ_COUNT)" >&2
   exit 1
 fi
-
-SCHEMA_NT_TMP="$(mktemp)"
 "$RAPPER_BIN" -i turtle -o ntriples "$SCHEMA_TTL" > "$SCHEMA_NT_TMP"
 S_BN="$(grep -c '^_:' "$SCHEMA_NT_TMP" || true)"
 S_BNO="$(grep -c ' _:' "$SCHEMA_NT_TMP" || true)"
-rm -f "$SCHEMA_NT_TMP"
 if [ "$S_BN" != "0" ] || [ "$S_BNO" != "0" ]; then
   echo "REFUSED_0xE880: blank nodes detected in $SCHEMA_TTL" >&2
   exit 1
 fi
-echo "[3/6] rapper parse & zero blank nodes OK"
+echo "[3/7] rapper parse & zero blank nodes OK"
 
 # 4. EYE v11.23.1 N3 IFR check
-EYE_OUT="$("$EYE_BIN" --quiet --nope "$TTL" rules/affidavit_v26_12_18_ifr.n3 --pass-only-new)"
+EYE_OUT="$("$EYE_BIN" --quiet --nope "$TTL" rules/affidavit_v26_12_18_ifr.n3 --pass-only-new 2>&1)"
 if echo "$EYE_OUT" | grep -q 'REFUSED_'; then
   echo "REFUSED_0xE812: N3 IFR emitted refusal:" >&2
   echo "$EYE_OUT" >&2
@@ -70,9 +78,9 @@ echo "$EYE_OUT" | grep -q 'IFR_N3_PHASE0_ADMITTED_NON_GA' || {
   echo "REFUSED_0xE812: N3 IFR did not derive positive Phase 0 verdict" >&2
   exit 1
 }
-echo "[4/6] EYE N3 IFR OK: IFR_N3_PHASE0_ADMITTED_NON_GA"
+echo "[4/7] EYE N3 IFR OK: IFR_N3_PHASE0_ADMITTED_NON_GA"
 
-# 4b. SQL-RDF IFR check via sqlite3 over rapper N-Triples
+# 5. SQL-RDF IFR check via sqlite3 over rapper N-Triples
 SQL_VIOLATIONS="$(python3 - "$NT_TMP" <<'PY'
 import re, sqlite3, sys
 
@@ -82,7 +90,7 @@ with open("rules/affidavit_v26_12_18_ifr.sql") as f:
     sql_script = f.read()
 
 con.execute("CREATE TABLE rdf_quads(s TEXT NOT NULL, p TEXT NOT NULL, o TEXT NOT NULL, g TEXT NOT NULL)")
-pat = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(?:<([^>]+)>|"([^"]*)"(?:\^\^<[^>]+>|@[a-zA-Z-]+)?)\s*\.\s*$')
+pat = re.compile(r'^<([^>]+)>\s+<([^>]+)>\s+(?:<([^>]+)>|"((?:[^"\\]|\\.)*)"(?:\^\^<[^>]+>|@[a-zA-Z-]+)?)\s*\.\s*$')
 with open(nt_path) as f:
     for line in f:
         line = line.strip()
@@ -108,49 +116,72 @@ if [ "$SQL_VIOLATIONS" != "0" ]; then
   echo "REFUSED_0xE812: SQL-RDF IFR violations=$SQL_VIOLATIONS" >&2
   exit 1
 fi
-echo "[4b/6] sqlite3 SQL-RDF IFR OK: 0 violations"
+echo "[5/7] sqlite3 SQL-RDF IFR OK: 0 violations"
 
-# 5. External SHA-512 ni:/// seal (100-char unpadded base64url) + chmod 0444 manifest
+# 6. Compute canonical 100-char ni:///sha-512; seal and run full courts BEFORE installing manifest
 B64URL="$("$OPENSSL_BIN" dgst -sha512 -binary "$TTL" | base64 | tr -d '\n=' | tr '+/' '-_')"
-NI_URI="ni:///sha-512;${B64URL}"
-if [ "${#NI_URI}" != "100" ]; then
-  echo "REFUSED_0xE882: expected 100-char ni:///sha-512; URI, got ${#NI_URI}" >&2
+if ! [[ "$B64URL" =~ ^[A-Za-z0-9_-]{85}[AQgw]$ ]]; then
+  echo "REFUSED_0xE882: non-canonical base64url digest" >&2
   exit 1
 fi
+NI_URI="ni:///sha-512;${B64URL}"
 
-MANIFEST="config/affidavit_v26_12_18_manifest.toml"
-if [ -f "$MANIFEST" ]; then
-  chmod u+w "$MANIFEST"
-fi
-sed \
-  -e "s|{{ source_graph_sha512 }}|${NI_URI}|g" \
-  -e "s|{{ earl_passed }}|40|g" \
-  -e "s|{{ earl_failed }}|0|g" \
-  -e "s|{{ earl_untested }}|0|g" \
-  templates/affidavit_v26_12_18_manifest.toml.tera > "$MANIFEST"
-chmod 0444 "$MANIFEST"
-echo "[5/6] Sealed read-only (0444) manifest: $NI_URI"
-
-# 6. Execute 40-vector Red Witness court under clean env
 env -i \
   HOME=/tmp \
   LC_ALL=C \
   PATH="$HOME/.cargo/bin:/opt/homebrew/bin:/usr/bin:/bin" \
   CARGO_HOME="$HOME/.cargo" \
   RUSTUP_HOME="$HOME/.rustup" \
-  cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked
-echo "[6/6] affidavit-courts 40-vector suite OK"
+  cargo test --manifest-path "$REPO_ROOT/Cargo.toml" -p affidavit-courts --locked | tee "$COURT_LOG"
 
-# Emit Phase 0 seal receipt
+EARL_PASSED="$(python3 - "$COURT_LOG" <<'PY'
+import re, sys
+txt = open(sys.argv[1]).read()
+p = sum(int(m) for m in re.findall(r'test result: ok\.\s+(\d+)\s+passed', txt))
+f = sum(int(m) for m in re.findall(r'(\d+)\s+failed', txt))
+i = sum(int(m) for m in re.findall(r'(\d+)\s+ignored', txt))
+if f != 0:
+    raise SystemExit(1)
+print(f"{p} {f} {i}")
+PY
+)"
+read -r PASSED_N FAILED_N IGNORED_N <<< "$EARL_PASSED"
+echo "[6/7] affidavit-courts OK: passed=$PASSED_N failed=$FAILED_N ignored=$IGNORED_N"
+
+# 7. Atomically render & install read-only (0444) manifest + receipt with live HEAD Merkle digest
+MANIFEST="config/affidavit_v26_12_18_manifest.toml"
+python3 - "$NI_URI" "$PASSED_N" "$FAILED_N" "$IGNORED_N" "$MANIFEST_TMP" <<'PY'
+import sys
+ni, passed, failed, ignored, out_path = sys.argv[1:6]
+tpl = open("templates/affidavit_v26_12_18_manifest.toml.tera").read()
+rendered = (
+    tpl.replace("{{ source_graph_sha512 }}", ni)
+       .replace("{{ earl_passed }}", passed)
+       .replace("{{ earl_failed }}", failed)
+       .replace("{{ earl_untested }}", ignored)
+)
+if "{{" in rendered or "}}" in rendered:
+    raise SystemExit("unreplaced template token")
+open(out_path, "w").write(rendered)
+PY
+chmod 0444 "$MANIFEST_TMP"
+if [ -f "$MANIFEST" ]; then
+  chmod u+w "$MANIFEST"
+fi
+mv -f "$MANIFEST_TMP" "$MANIFEST"
+
 HEAD_SHA="$(git rev-parse HEAD)"
-cat > receipts/affidavit_v26_12_18_phase0_seal.toml <<EOF
+MERKLE_LINE="$(cargo run --quiet --manifest-path "$REPO_ROOT/Cargo.toml" --locked -p affidavit-cli --bin affi-v26-12-18 -- attest-git "$REPO_ROOT")"
+MERKLE_HEX="$(echo "$MERKLE_LINE" | sed -n 's/.*merkle_sha512=\([0-9a-f]*\).*/\1/p')"
+cat > "$RECEIPT_TMP" <<EOF
 # Phase 0 Unification Seal Receipt — affidavit v26.12.18
 [seal]
 version = "26.12.18"
 phase = "PHASE0_UNIFICATION_SEAL"
-sealed_at_pst = "${NOW_PST}"
+sealed_at_pst = "${NOW_ISO}"
 blackout_fence_pst = "${BLACKOUT_PST}"
 base_head = "${HEAD_SHA}"
+head_merkle_sha512 = "${MERKLE_HEX}"
 release_face_mode = "PAPER_FIRST_PRIVATE_IMPL"
 foss_steward_exemption_claimed = false
 source_graph_sha512 = "${NI_URI}"
@@ -161,12 +192,13 @@ openssl_version = "$("$OPENSSL_BIN" version)"
 eye_rule_verdict = "IFR_N3_PHASE0_ADMITTED_NON_GA"
 sql_rdf_violations = 0
 graphlaw_cli = "MISSING_LOCAL"
-cross_engine_ifr_parity = "UNVERIFIED"
+cross_engine_ifr_parity = "PARTIAL_LOCAL_EYE_SQL_DL_GRAPHLAW_MISSING"
 ga_eligible = false
 standing = "PARTIAL_ALIVE"
 push_gate = "SAC_MANUAL_PUSH_ACK=1"
-earl_passed = 40
-earl_failed = 0
-earl_untested = 0
+earl_passed = ${PASSED_N}
+earl_failed = ${FAILED_N}
+earl_untested = ${IGNORED_N}
 EOF
-echo "Sealed receipt written to receipts/affidavit_v26_12_18_phase0_seal.toml"
+mv -f "$RECEIPT_TMP" receipts/affidavit_v26_12_18_phase0_seal.toml
+echo "[7/7] Atomic seal complete: manifest 0444 + receipt written (merkle=${MERKLE_HEX:0:16}...)"

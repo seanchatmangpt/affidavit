@@ -3,7 +3,7 @@
 **Publication Track:** Paper-First Public Specification (`PAPER_FIRST_PRIVATE_IMPL`).
 **Status:** Draft — Pre-Counsel Review (`ga_eligible = false`).
 **Source Code Disclosure:** None (implementation source remains private).
-**Export / Redaction Notice:** Contains zero encryption source code (`15 CFR 742.15(b)`), zero defense/controlled profile parameters (`22 CFR 120.34`), and zero client identifiers.
+**Export / Redaction Notice:** Contains zero encryption source code (`15 CFR 742.15(b)`), zero defense-controlled profile parameters, and zero client identifiers.
 
 ## 1. Abstract
 

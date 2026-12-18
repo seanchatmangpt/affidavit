@@ -10,6 +10,9 @@ license = "LicenseRef-ChatmanGPT-Commercial"
 [lints]
 workspace = true
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 affidavit-ring0 = { path = "../affidavit-ring0" }
 affidavit-wire = { path = "../affidavit-wire" }

@@ -9,9 +9,79 @@ use affidavit_cli::{
 };
 use affidavit_fips_selftest::run_power_up_casts;
 use affidavit_git::{attest_repo, hex128};
-use affidavit_transport_gate::check_openssl_version;
+use affidavit_ring0::sha512_digest;
+use affidavit_transport_gate::check_openssl_version_str;
 use std::path::Path;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
+
+fn probe_local_openssl() -> Result<String, u32> {
+    for path in [
+        "/opt/homebrew/opt/openssl@3.5/bin/openssl",
+        "/opt/homebrew/opt/openssl@4/bin/openssl",
+    ] {
+        if Path::new(path).exists() {
+            let out = Command::new(path)
+                .arg("version")
+                .output()
+                .map_err(|_| 0xEB0Au32)?;
+            if out.status.success() {
+                let text = String::from_utf8(out.stdout).map_err(|_| 0xEB0Au32)?;
+                let _v = check_openssl_version_str(&text).map_err(|r| r.code())?;
+                return Ok(text.trim().to_string());
+            }
+        }
+    }
+    Err(0xEB0Au32)
+}
+
+fn collect_workspace_cbom_assets(repo: &Path) -> Result<(Vec<String>, Vec<CbomAsset>), u32> {
+    let mut assets = Vec::new();
+    let mut names = Vec::new();
+    for group in ["crates", "courts"] {
+        let dir = repo.join(group);
+        if !dir.is_dir() {
+            continue;
+        }
+        let entries = std::fs::read_dir(&dir).map_err(|_| 0xEB06u32)?;
+        for entry in entries {
+            let path = entry.map_err(|_| 0xEB06u32)?.path();
+            let manifest = path.join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|s| s.to_str())
+                .ok_or(0xEB06u32)?
+                .to_string();
+            let bytes = std::fs::read(&manifest).map_err(|_| 0xEB06u32)?;
+            let digest = hex128(sha512_digest(&bytes).as_bytes());
+            names.push(name.clone());
+            assets.push(CbomAsset {
+                name,
+                algorithm: "SHA-512".to_string(),
+                sha512_hex: digest,
+                profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
+                has_conflict: false,
+            });
+        }
+    }
+    let gk = repo.join("affidavit-gatekeeper-wasm/dist/affidavit_gatekeeper_verify_witness.wasm");
+    if gk.is_file() {
+        let bytes = std::fs::read(&gk).map_err(|_| 0xEB06u32)?;
+        let digest = hex128(sha512_digest(&bytes).as_bytes());
+        let name = "affidavit_gatekeeper_verify_witness.wasm".to_string();
+        names.push(name.clone());
+        assets.push(CbomAsset {
+            name,
+            algorithm: "ML-DSA-87+SHA-512".to_string(),
+            sha512_hex: digest,
+            profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
+            has_conflict: false,
+        });
+    }
+    Ok((names, assets))
+}
 
 fn run() -> Result<(), u32> {
     let args: Vec<String> = std::env::args().collect();
@@ -24,6 +94,9 @@ fn run() -> Result<(), u32> {
             Ok(())
         }
         "verify-manifest" => {
+            if args.len() != 4 {
+                return Err(0xE501u32);
+            }
             let ttl = args.get(2).ok_or(0xE501u32)?;
             let toml = args.get(3).ok_or(0xE501u32)?;
             let ttl_bytes = std::fs::read(ttl).map_err(|_| 0xE503u32)?;
@@ -54,49 +127,17 @@ fn run() -> Result<(), u32> {
             Ok(())
         }
         "selftest" => {
-            let _w = run_power_up_casts().map_err(|r| r.code())?;
-            check_openssl_version(3, 5, 9).map_err(|r| r.code())?;
+            let w = run_power_up_casts().map_err(|r| r.code())?;
+            let ssl_ver = probe_local_openssl()?;
             check_no_legacy_duplicates(&["affi", "affi-v26-12-18"]).map_err(|r| r.code())?;
-            println!("OK: IG 10.2.A CAST + edge check + legacy check passed");
+            println!("OK: CAST checks={} openssl=\"{ssl_ver}\" legacy_clean=true", w.checks_passed());
             Ok(())
         }
         "cbom" => {
             let repo = args.get(2).map(String::as_str).unwrap_or(".");
-            let att = attest_repo(Path::new(repo)).map_err(|r| r.code())?;
-            let digest = hex128(&att.merkle_root);
-            let assets = vec![
-                CbomAsset {
-                    name: "affidavit-ring0".to_string(),
-                    algorithm: "SHA-512".to_string(),
-                    sha512_hex: digest.clone(),
-                    profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
-                    has_conflict: false,
-                },
-                CbomAsset {
-                    name: "affidavit-crypto-core".to_string(),
-                    algorithm: "ML-DSA-87+ML-KEM-1024+AES-256-GCM".to_string(),
-                    sha512_hex: digest.clone(),
-                    profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
-                    has_conflict: false,
-                },
-                CbomAsset {
-                    name: "affidavit-crypto-agility".to_string(),
-                    algorithm: "FRODOKEM_1344_AES".to_string(),
-                    sha512_hex: digest,
-                    profile_oid: "urn:oid:1.3.6.1.4.1.0.20.2".to_string(),
-                    has_conflict: false,
-                },
-            ];
-            let exp = export_cbom(
-                "1.7",
-                &[
-                    "affidavit-ring0",
-                    "affidavit-crypto-core",
-                    "affidavit-crypto-agility",
-                ],
-                &assets,
-            )
-            .map_err(|r| r.code())?;
+            let (names, assets) = collect_workspace_cbom_assets(Path::new(repo))?;
+            let expected_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let exp = export_cbom("1.7", &expected_refs, &assets).map_err(|r| r.code())?;
             print!("{}", exp.json);
             Ok(())
         }
@@ -104,9 +145,13 @@ fn run() -> Result<(), u32> {
             println!("affi-v26-12-18: {cmd} routed via unified private boundary (legacy binary retired)");
             Ok(())
         }
-        _ => {
+        "help" | "--help" | "-h" => {
             println!("usage: affi-v26-12-18 <ni-sha512|verify-manifest|paper-check|attest-git|selftest|cbom|ledger-compat|cq-compat>");
             Ok(())
+        }
+        _ => {
+            eprintln!("unknown subcommand: {cmd}");
+            Err(0xE501u32)
         }
     }
 }
