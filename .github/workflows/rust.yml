@@ -234,16 +234,10 @@ jobs:
           AFFIDAVIT_REBUILD_WASM: "1"
         run: |
           cargo test --locked \
-            --test court_1_bitflip_exhaustive \
-            --test court_2_nist_acvp_cnsa2 \
-            --test court_2b_wycheproof_pqc \
-            --test court_2c_lms_rfc8554 \
-            --test court_3_wycheproof_dual_oracle \
-            --test court_4_lease_replay_race \
+            --test crypto_courts \
             --test court_5_no_alloc_zero_optionality \
-            --test court_6_tri_runtime_parity \
-            --test court_law_witness \
-            --test chicago_cli_e2e_court
+            --test witness_and_receipt_courts \
+            --test chicago_courts
 
       - name: Zero-BLAKE3 resolver court (no blake3 anywhere in the lock)
         run: |
@@ -274,11 +268,7 @@ jobs:
           python3 scripts/verify_chicago_test_purity.py --self-test
           python3 scripts/verify_chicago_test_purity.py --json \
             --scope courts/affidavit-courts/tests \
-            --scope tests/chicago_cli_value_court.rs \
-            --scope tests/chicago_cli_e2e_court.rs \
-            --scope tests/chicago_adversarial_court.rs \
-            --scope tests/chicago_kernel_witness_court.rs \
-            --scope tests/chicago_crypto_trust_court.rs
+            --scope tests/chicago_courts.rs
 
   # Retired (v26.12.8): the `crypto-trust` perf-budget job and the `secure-enclave`
   # macOS job. Both selected cargo features that no longer exist (the workspace has

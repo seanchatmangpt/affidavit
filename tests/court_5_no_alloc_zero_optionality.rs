@@ -633,7 +633,7 @@ fn source_scan_controls_are_not_vacuous() {
             .any(|p| p.file_name().is_some_and(|n| n == name))
     };
     assert!(
-        has("ctrt_v2.rs") && has("pqc.rs") && has("hc2_webauthn.rs"),
+        has("wire_formats.rs") && has("crypto_primitives.rs") && has("runtime.rs"),
         "scan misses core sources"
     );
     // Cut logic: a `#[cfg(test)]` on a `use` must not hide later code; on a `mod` it must.

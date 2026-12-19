@@ -51,62 +51,58 @@ extern crate alloc;
 
 // Internal `outln!` / `out!` macros (route stdout through `output.rs`). Declared
 // with `#[macro_use]` before the modules below so they are in scope crate-wide.
-#[cfg(not(target_arch = "wasm32"))]
-pub mod profile_shell;
 #[macro_use]
 mod macros;
 
-pub mod admission;
+pub mod genesis_and_witness;
+pub mod governance_and_runtime;
+pub mod kernel_utils;
+pub mod quality_suite;
+pub mod sbom_suite;
+
+pub use genesis_and_witness::{
+    arena_header, cacp_receipt, fmum_witness, genesis_anchor, genesis_l1bb3, genesis_sbom,
+    portable_protocol, wire_ctrt,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use governance_and_runtime::profile_shell;
+pub use governance_and_runtime::{
+    admission, catalog, execution_manifest, fixture_db, model_mining, ocel, quantized_payoff,
+    receipts_certified, registry, serve_stdio, tracing,
+};
+pub use kernel_utils::{
+    canonical_jcs, canonical_time, causal_graph, ctdd_cli, diff, discovery, event_builder, hlc,
+    mutate, visualize,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use kernel_utils::configsec_mu_mem;
+pub use quality_suite::{
+    quality, quality_correlation, quality_extended, quality_object_level, quality_ocel,
+};
+pub use sbom_suite::{
+    sbom, sbom_artifacts, sbom_compliance, sbom_ocel, sbom_supply_chain, sbom_vulnerability,
+    slsa_provenance,
+};
+
 pub mod architecture;
 pub mod brce;
 pub mod c2_cli;
-pub mod catalog;
 pub mod chain;
 /// CVE -> requirement lifter (RFC-CVE2REQ-0001 §9 canonical band).
 pub mod cve2req;
 pub mod cli;
 pub mod dfcm;
-pub mod discovery;
 pub mod ecosystem;
 pub mod errc;
 pub mod errc_claim_assurance;
 pub mod error;
-/// Arena Control Header (RFC-L1BB-0003 §6, `L1B3` 128 B, align(64)).
-pub mod arena_header;
-pub mod event_builder;
-pub mod execution_manifest;
 pub mod federation;
-pub mod fixture_db;
-/// Genesis Anchor Record (RFC-L1BB-0000 §7.2, 128 B, align(64)).
-pub mod genesis_anchor;
-/// Deterministic canonical-Turtle SBOM/CBOM emitters (RFC-L1BB-0004).
-pub mod genesis_sbom;
-/// 280-byte sealed FMUM witness (KD-05): meter record + 24 B seal envelope.
-pub mod fmum_witness;
 /// GALL-007 evidence-only twelve-gate Chicago crown certification.
 pub mod gall;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod handlers;
 pub mod lsp;
-pub mod ocel;
-pub mod portable_protocol;
-pub mod quality;
-pub mod quality_correlation;
-pub mod quality_extended;
-pub mod quality_object_level;
-pub mod quality_ocel;
 
-// Software Bill of Materials (SBOM) — supply-chain provenance layer.
-pub mod sbom;
-pub mod sbom_artifacts;
-pub mod sbom_compliance;
-pub mod sbom_ocel;
-pub mod sbom_supply_chain;
-pub mod sbom_vulnerability;
-pub mod serve_stdio;
-pub mod slsa_provenance;
-
-pub mod tracing;
 pub mod types;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod verbs;
@@ -119,17 +115,6 @@ pub mod output;
 pub mod replay_nullifier;
 pub mod sj_record;
 pub mod standing;
-pub mod wire_ctrt;
-
-/// Native port of the excised `ctdd_ledger` CLI verbs (Phase D M2).
-pub mod ctdd_cli;
-
-pub mod diff;
-pub mod visualize;
-
-pub mod mutate;
-
-pub mod receipts_certified;
 
 // --- Cryptographic trust plane (affidavit-trust-plane-pack projections) ---
 pub mod crypto_trust_attestation;
@@ -162,14 +147,6 @@ pub mod crypto_trust_witness;
 
 // --- Witness capability modules (no deleted-crate dependencies by name) ---
 pub mod authority_fence;
-pub mod canonical_jcs;
-pub mod canonical_time;
-pub mod causal_graph;
-pub mod hlc;
-pub mod quantized_payoff;
-
-pub mod model_mining;
-pub mod registry;
 
 pub mod trajectory_folding;
 
@@ -215,7 +192,3 @@ pub use types::{
     canonical_bytes, CheckOutcome, ObjectRef, OperationEvent, ProfileId, Receipt, Sha512Hash,
     Verdict,
 };
-#[cfg(not(target_arch = "wasm32"))]
-pub mod configsec_mu_mem;
-pub mod genesis_l1bb3;
-pub mod cacp_receipt;

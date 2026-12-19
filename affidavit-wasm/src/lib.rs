@@ -45,14 +45,11 @@
     )
 )]
 
-pub mod abi;
 #[rustfmt::skip] // generated; byte-identical to the ggen render
 pub mod abi_meta;
-mod advanced;
-pub mod crypto;
-pub mod pqc;
-pub mod receipt;
-pub mod signature;
+pub mod core_abi;
+pub use core_abi::{abi, crypto, pqc, receipt, signature};
+pub(crate) use core_abi::advanced;
 
 // Hand-written FFI shell: 64-byte-aligned `af_alloc`, JSON `af_call`, numeric `affi_op`
 // dispatcher (0x0500 JSON, 0x0503 ML-DSA-87 + LMS verify, 0x0505 `.aod` v2 SHA-512

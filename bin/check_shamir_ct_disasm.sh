@@ -37,7 +37,7 @@ if [[ -z "$BIN_PATH" ]]; then
     RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}" \
     CARGO_PROFILE_RELEASE_STRIP=none \
     cargo test --release --locked --target "$TARGET" \
-      -p affidavit-courts --test shamir_ct_dudect_court --no-run --message-format=json > "$JSON_OUT"
+      -p affidavit-courts --test shamir_courts --no-run --message-format=json > "$JSON_OUT"
   BIN_PATH="$(python3 - "$JSON_OUT" <<'PY'
 import json, sys
 exe = None
@@ -46,7 +46,7 @@ for line in open(sys.argv[1]):
     if not line:
         continue
     obj = json.loads(line)
-    if obj.get("reason") == "compiler-artifact" and obj.get("target", {}).get("name") == "shamir_ct_dudect_court" and obj.get("executable"):
+    if obj.get("reason") == "compiler-artifact" and obj.get("target", {}).get("name") == "shamir_courts" and obj.get("executable"):
         exe = obj["executable"]
 print(exe or "")
 PY

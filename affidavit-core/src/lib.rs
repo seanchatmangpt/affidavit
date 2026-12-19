@@ -32,28 +32,16 @@ extern crate alloc;
 #[cfg(test)]
 extern crate std;
 
-pub mod profile;
-pub mod alg;
 pub mod aod;
-pub mod aoq1_plugin_abi;
-pub mod aoq1_v4;
 pub mod aoq1_v4_rfc;
-pub mod black_card_perimeter;
-pub mod chronon;
-pub mod ctrt_v2;
-pub mod digest;
-pub mod erase;
-pub mod gmac;
-pub mod hc2_webauthn;
-pub mod jcs;
-pub mod kem;
-pub mod lms_sp800_208;
-pub mod meter;
-pub mod pccf;
-pub mod phi_lease;
-pub mod pqc;
-pub mod receipt;
-pub mod refuse;
+pub mod crypto_primitives;
+pub mod profile;
+pub mod runtime;
+pub mod wire_formats;
+
+pub use crypto_primitives::{alg, digest, erase, gmac, kem, lms_sp800_208, pqc, refuse};
+pub use runtime::{black_card_perimeter, chronon, meter, phi_lease};
+pub use wire_formats::{aoq1_plugin_abi, aoq1_v4, ctrt_v2, hc2_webauthn, jcs, pccf, receipt};
 
 pub use alg::{
     key_id as alg_key_id, AlgId, MLDSA87_PK_LEN, MLDSA87_SEED_LEN, MLDSA87_SIG_LEN,

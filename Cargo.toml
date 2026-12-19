@@ -110,7 +110,6 @@ exclude = [
   "deny.toml",
   "rust-toolchain.toml",
   "fixtures/crypto_trust_wire_corpus.json",
-  "tests/crypto_trust_wire_fuzz.rs",
 ]
 
 [lints]
@@ -152,22 +151,10 @@ name = "ctrt_hot_path"
 harness = false
 
 [[test]]
-name = "court_1_bitflip_exhaustive"
-
-[[test]]
-name = "court_2_nist_acvp_cnsa2"
-
-[[test]]
-name = "court_3_wycheproof_dual_oracle"
-
-[[test]]
-name = "court_4_lease_replay_race"
+name = "crypto_courts"
 
 [[test]]
 name = "court_5_no_alloc_zero_optionality"
-
-[[test]]
-name = "court_6_tri_runtime_parity"
 
 [features]
 default = ["profile-cnsa2-nss"]
