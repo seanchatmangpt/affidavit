@@ -853,8 +853,8 @@ mod court_2_nist_acvp_cnsa2 {
             let mut salt = nonce.to_vec();
             salt.extend_from_slice(&1u32.to_be_bytes());
             salt.extend_from_slice(&42u64.to_be_bytes());
-            let okm =
-                hkdf_sha512_ref(&ikm, &salt, b"affidavit/gmac256/v1info", 32).expect("32-byte expand");
+            let okm = hkdf_sha512_ref(&ikm, &salt, b"affidavit/gmac256/v1info", 32)
+                .expect("32-byte expand");
             let key: [u8; 32] = okm.as_slice().try_into().expect("32 bytes");
             let want = gmac_tag(&gmac_key_from_raw(&key), &iv, b"aad");
             let got = derive_epoch_key(&ss, orthog, &nonce, 1, 42, b"info");
@@ -880,8 +880,9 @@ mod court_2_nist_acvp_cnsa2 {
                 let ikm = unhex(jstr(t, "ikm"));
                 let salt = unhex(jstr(t, "salt"));
                 let info = unhex(jstr(t, "info"));
-                let size = usize::try_from(t.get("size").and_then(|x| x.as_u64()).unwrap_or(u64::MAX))
-                    .unwrap_or(usize::MAX);
+                let size =
+                    usize::try_from(t.get("size").and_then(|x| x.as_u64()).unwrap_or(u64::MAX))
+                        .unwrap_or(usize::MAX);
                 let got = hkdf_sha512_ref(&ikm, &salt, &info, size);
                 match jstr(t, "result") {
                     "valid" => {
@@ -1006,8 +1007,9 @@ mod court_2_nist_acvp_cnsa2 {
             if c.valid {
                 let tag = gmac_tag(&key, &c.iv, &c.aad);
                 assert_eq!(hex(&tag), hex(&c.tag), "aes_gcm tcId {}: gmac_tag", c.tc);
-                let t16: [u8; 16] = <[u8; 16]>::try_from(c.tag.as_slice())
-                    .unwrap_or_else(|_| panic!("aes_gcm tcId {}: valid tag must be 16 bytes", c.tc));
+                let t16: [u8; 16] = <[u8; 16]>::try_from(c.tag.as_slice()).unwrap_or_else(|_| {
+                    panic!("aes_gcm tcId {}: valid tag must be 16 bytes", c.tc)
+                });
                 assert_eq!(
                     gmac_verify(&key, &c.iv, &c.aad, &t16),
                     Ok(()),
@@ -1030,8 +1032,9 @@ mod court_2_nist_acvp_cnsa2 {
                 valid += 1;
             } else {
                 // In-scope groups have tagSize 128, so every tag must be presentable to the API.
-                let t16: [u8; 16] = <[u8; 16]>::try_from(c.tag.as_slice())
-                    .unwrap_or_else(|_| panic!("aes_gcm tcId {}: in-scope tag must be 16 bytes", c.tc));
+                let t16: [u8; 16] = <[u8; 16]>::try_from(c.tag.as_slice()).unwrap_or_else(|_| {
+                    panic!("aes_gcm tcId {}: in-scope tag must be 16 bytes", c.tc)
+                });
                 assert_eq!(
                     gmac_verify(&key, &c.iv, &c.aad, &t16),
                     Err(Refusal::CtrtGmacFail),
@@ -1419,7 +1422,8 @@ mod court_2b_wycheproof_pqc {
                                     );
                                 }
                                 (_, Some(mu)) => {
-                                    let mu64: [u8; 64] = mu.clone().try_into().expect("mu is 64 bytes");
+                                    let mu64: [u8; 64] =
+                                        mu.clone().try_into().expect("mu is 64 bytes");
                                     assert!(
                                         mldsa87_verify_external_mu(pk, &mu64, &sig).is_ok(),
                                         "tcId {id}: hedged external-mu signature rejected"
@@ -1434,7 +1438,8 @@ mod court_2b_wycheproof_pqc {
                                 .expect("Internal vector carries mu")
                                 .try_into()
                                 .expect("mu is 64 bytes");
-                            let got = mldsa87_sign_external_mu(sk, &mu64).expect("external-mu sign");
+                            let got =
+                                mldsa87_sign_external_mu(sk, &mu64).expect("external-mu sign");
                             assert_eq!(
                                 got, sig,
                                 "tcId {id}: external-mu deterministic signature differs"
@@ -1665,8 +1670,9 @@ mod court_2b_wycheproof_pqc {
                                 "tcId {id}: ek differs from keygen"
                             );
                         }
-                        let ss =
-                            r.unwrap_or_else(|e| panic!("tcId {id}: valid ciphertext refused: {e:?}"));
+                        let ss = r.unwrap_or_else(|e| {
+                            panic!("tcId {id}: valid ciphertext refused: {e:?}")
+                        });
                         assert_eq!(
                             &(*ss)[..],
                             bytes_of(t, "K").expect("K").as_slice(),
@@ -1807,7 +1813,6 @@ mod court_2c_lms_rfc8554 {
     // TC2 level1 (H5/W8): four real RFC verifications. The HSS chaining itself (levels, Nspk) is
     // checked structurally here but HSS verification as a whole is not claimed.
 
-
     use affidavit_core::digest::sha512;
     use affidavit_core::lms_sp800_208::lms_verify;
     use affidavit_core::refuse::Refusal;
@@ -1843,7 +1848,8 @@ mod court_2c_lms_rfc8554 {
         let pins_path = root().join("fixtures/VECTOR_PINS.json");
         let pins_raw = std::fs::read_to_string(&pins_path)
             .unwrap_or_else(|e| panic!("cannot read {pins_path:?}: {e}"));
-        let pins: serde_json::Value = serde_json::from_str(&pins_raw).expect("VECTOR_PINS.json parses");
+        let pins: serde_json::Value =
+            serde_json::from_str(&pins_raw).expect("VECTOR_PINS.json parses");
         let pin = pins
             .get(PIN_KEY)
             .and_then(serde_json::Value::as_str)
@@ -2257,8 +2263,9 @@ mod court_3_wycheproof_dual_oracle {
             let msg = [tag; 97];
             let ctx = b"court3";
             let sig = mldsa87_sign(&sk, &msg, ctx, SignMode::Deterministic).expect("sign");
-            let oracle_sig = libcrux_ml_dsa::ml_dsa_87::sign(&oracle.signing_key, &msg, ctx, [0u8; 32])
-                .expect("oracle sign");
+            let oracle_sig =
+                libcrux_ml_dsa::ml_dsa_87::sign(&oracle.signing_key, &msg, ctx, [0u8; 32])
+                    .expect("oracle sign");
             assert_eq!(
                 sig.as_slice(),
                 oracle_sig.as_ref().as_slice(),
@@ -2728,8 +2735,8 @@ mod court_6_tri_runtime_parity {
     //
     // Golden bless flow (operator-only, never automatic):
     //   1. Change the corpus or an op deliberately; the native golden test then fails with a diff hint.
-    //   2. Run: `AFFIDAVIT_BLESS_GOLDEN=1 cargo test --test court_6_tri_runtime_parity
-    //      native_responses_match_golden` (rewrites `tests/golden/parity_v26_12_8.hex` from the native leg).
+    //   2. Run: `AFFIDAVIT_BLESS_GOLDEN=1 cargo test --test crypto_courts --
+    //      court_6_tri_runtime_parity::native_responses_match_golden` (rewrites `tests/golden/parity_v26_12_8.hex` from the native leg).
     //   3. Review `git diff tests/golden/` line by line (one hex line per golden case, corpus order).
     //   4. Re-run the whole court without the env var: the wasmi leg must reproduce the same file.
     //   5. Commit the golden with the corpus change. Do not bless to silence an unexplained diff.
@@ -2857,7 +2864,9 @@ mod court_6_tri_runtime_parity {
                     r#"{"op":"jcs_canonicalize","json":"{\"b\":[3,2,1],\"a\":{\"z\":null,\"y\":true},\"\\u00e9\":\"x\"}"}"#,
                 ),
                 golden: true,
-                expect: jcs_expect("{\"a\":{\"y\":true,\"z\":null},\"b\":[3,2,1],\"\u{e9}\":\"x\"}"),
+                expect: jcs_expect(
+                    "{\"a\":{\"y\":true,\"z\":null},\"b\":[3,2,1],\"\u{e9}\":\"x\"}",
+                ),
             },
             Case {
                 name: "mutation/duplicate_key",
@@ -2957,7 +2966,9 @@ mod court_6_tri_runtime_parity {
         });
         v.push(Case {
             name: "derive_subject_digest/uppercase_hex",
-            req: j(json!({"op": "derive_subject_digest", "domain_tag": dt, "subject_hex": "00FF10AB"})),
+            req: j(
+                json!({"op": "derive_subject_digest", "domain_tag": dt, "subject_hex": "00FF10AB"}),
+            ),
             golden: true,
             expect: derive_expect(dt, &[0x00, 0xff, 0x10, 0xab]),
         });
@@ -3432,7 +3443,7 @@ mod court_6_tri_runtime_parity {
 
     /// The only command that rewrites the golden file.
     const BLESS_HINT: &str =
-        "AFFIDAVIT_BLESS_GOLDEN=1 cargo test --test court_6_tri_runtime_parity native_responses_match_golden";
+        "AFFIDAVIT_BLESS_GOLDEN=1 cargo test --test crypto_courts -- court_6_tri_runtime_parity::native_responses_match_golden";
 
     /// The committed golden. Missing or empty is a hard failure (no self-bootstrap).
     fn read_golden() -> String {

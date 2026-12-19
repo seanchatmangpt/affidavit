@@ -28,7 +28,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -254,12 +254,23 @@ impl Actuator for FileActuator {
     }
 
     fn execute(&mut self, action: &ConstructedAction) -> std::io::Result<ActuationResult> {
+        let rel = Path::new(&action.consequence_id);
+        if action.consequence_id.is_empty()
+            || action.consequence_id.contains('\0')
+            || rel.is_absolute()
+            || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("invalid consequence_id path: {:?}", action.consequence_id),
+            ));
+        }
         let content = action
             .parameters
             .get("content")
             .cloned()
             .unwrap_or_default();
-        let path = self.root.join(&action.consequence_id);
+        let path = self.root.join(rel);
         let changed = std::fs::read(&path).ok().as_deref() != Some(content.as_bytes());
         if changed {
             std::fs::write(&path, content.as_bytes())?;
@@ -582,17 +593,24 @@ impl BrceLedger {
             digest,
         };
         if let Some(path) = &self.path {
-            let mut f = OpenOptions::new().create(true).append(true).open(path)?;
             let mut line = serde_json::to_vec(&rec).map_err(|e| BrceError::Malformed {
                 line: 0,
                 reason: e.to_string(),
             })?;
             line.push(b'\n');
-            f.write_all(&line)?;
-            f.sync_all()?;
+            let mut f = OpenOptions::new().create(true).append(true).open(path)?;
+            let prev_len = f.metadata()?.len();
+            if let Err(err) = f.write_all(&line).and_then(|()| f.sync_all()) {
+                let _ = f.set_len(prev_len);
+                let _ = f.sync_all();
+                return Err(err.into());
+            }
         }
         self.records.push(rec);
-        Ok(self.records.last().expect("just pushed"))
+        self.records.last().ok_or_else(|| BrceError::Malformed {
+            line: 0,
+            reason: "ledger record missing after push".to_string(),
+        })
     }
 
     /// Records in append order.

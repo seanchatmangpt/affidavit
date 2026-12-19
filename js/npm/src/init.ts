@@ -37,7 +37,12 @@ export async function initAffidavit(options: AffidavitInitOptions = {}): Promise
       throw new AffidavitInitError('affidavit: init failed', { cause: e });
     }
   })();
-  if (options.wasmBytes === undefined) cached = promise;
+  if (options.wasmBytes === undefined) {
+    cached = promise;
+    promise.catch(() => {
+      if (cached === promise) cached = undefined;
+    });
+  }
   return promise;
 }
 

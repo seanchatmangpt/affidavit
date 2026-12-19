@@ -145,8 +145,8 @@ pub mod execution_manifest {
         /// serialized witness deterministic for the same manifest value.
         pub fn digest(&self) -> Result<String, ManifestRefusal> {
             self.validate()?;
-            let bytes =
-                serde_json::to_vec(self).map_err(|_| ManifestRefusal::InvalidManifest("serialize"))?;
+            let bytes = serde_json::to_vec(self)
+                .map_err(|_| ManifestRefusal::InvalidManifest("serialize"))?;
             Ok(crate::types::hex_lower(&affidavit_core::digest::sha512(
                 &bytes,
             )))
@@ -193,7 +193,8 @@ pub mod execution_manifest {
     ) -> Result<Option<ManifestRefusal>, ManifestRefusal> {
         before.validate()?;
         after.validate()?;
-        if before.exact_subject != after.exact_subject || before.subject_digest != after.subject_digest
+        if before.exact_subject != after.exact_subject
+            || before.subject_digest != after.subject_digest
         {
             return Ok(Some(ManifestRefusal::SubjectIdentityChanged));
         }
@@ -389,7 +390,9 @@ pub mod fixture_db {
 
             let mut filtered = Vec::new();
             for idx in results {
-                let f = &self.db.fixtures[idx];
+                let Some(f) = self.db.fixtures.get(idx) else {
+                    continue;
+                };
 
                 if let Some(ref name_sub) = query.name_contains {
                     if !f.name.to_lowercase().contains(&name_sub.to_lowercase()) {
@@ -424,14 +427,14 @@ pub mod fixture_db {
         pub fn get_by_name(&self, name: &str) -> Option<Fixture> {
             self.index_by_name
                 .get(name)
-                .map(|&idx| self.db.fixtures[idx].clone())
+                .and_then(|&idx| self.db.fixtures.get(idx).cloned())
         }
 
         /// Retrieve a fixture by chain_hash hex string.
         pub fn get_by_chain_hash(&self, chain_hash: &str) -> Option<Fixture> {
             self.index_by_chain_hash
                 .get(chain_hash)
-                .map(|&idx| self.db.fixtures[idx].clone())
+                .and_then(|&idx| self.db.fixtures.get(idx).cloned())
         }
 
         /// Return all fixtures, in insertion order.
@@ -497,7 +500,10 @@ pub mod fixture_db {
     /// Perform an atomic write by writing to a temporary file and renaming it.
     fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        let mut tmp_path = parent.join(path.file_name().unwrap());
+        let file_name = path
+            .file_name()
+            .context("destination path has no file name")?;
+        let mut tmp_path = parent.join(file_name);
         tmp_path.set_extension("tmp");
 
         fs::write(&tmp_path, data).context("failed to write temporary file")?;
@@ -577,7 +583,7 @@ pub mod fixture_db {
                 ..Default::default()
             });
             assert_eq!(search_res.len(), 1);
-            assert_eq!(search_res[0].name, "fix-2");
+            assert_eq!(search_res.first().map(|f| f.name.as_str()), Some("fix-2"));
 
             db.save().unwrap();
 
@@ -721,7 +727,9 @@ pub mod model_mining {
                 ends.insert(last.clone());
             }
             for window in trace.windows(2) {
-                causal_pairs.insert((window[0].clone(), window[1].clone()));
+                if let [a, b] = window {
+                    causal_pairs.insert((a.clone(), b.clone()));
+                }
             }
         }
 
@@ -734,7 +742,9 @@ pub mod model_mining {
             ends.insert(last.clone());
         }
         for window in global_trace.windows(2) {
-            causal_pairs.insert((window[0].clone(), window[1].clone()));
+            if let [a, b] = window {
+                causal_pairs.insert((a.clone(), b.clone()));
+            }
         }
 
         // Stage 4: Synthesis of Places and Arcs.
@@ -794,7 +804,8 @@ pub mod profile_shell {
     #[cfg(not(feature = "profile-eu-nato-hybrid"))]
     pub const AFFI_PROFILE_BIN: &str = "affi-shell:profile-cnsa2-nss";
 
-    const HELP: &str = "commands: help | profile | admit <alg>... | admit-hsm <level> <alg>... | exit | quit";
+    const HELP: &str =
+        "commands: help | profile | admit <alg>... | admit-hsm <level> <alg>... | exit | quit";
 
     /// Exit code used when any admission is refused or the profile mismatches.
     const EXIT_REFUSED: i32 = 3;
@@ -1203,9 +1214,9 @@ pub mod quantized_payoff {
             assert_eq!(good.nodes(), 2, "N rows");
             assert_eq!(good.lenses(), 2);
             let bits = good.bits();
-            assert_eq!(bits[0].len(), 4, "2*Q columns");
-            assert_eq!(bits[0][0], 32768);
-            assert_eq!(bits[1][3], 0xFFFF);
+            assert_eq!(bits.first().map(Vec::len), Some(4), "2*Q columns");
+            assert_eq!(bits.first().and_then(|r| r.first()).copied(), Some(32768));
+            assert_eq!(bits.get(1).and_then(|r| r.get(3)).copied(), Some(0xFFFF));
 
             let bad = vec![vec![0.5, 0.5, 0.5, 0.5], vec![0.5, 0.5, f64::NAN, 0.5]];
             assert!(matches!(
@@ -1241,14 +1252,15 @@ pub mod quantized_payoff {
 
         #[test]
         fn matrix_from_fractions_is_total() {
-            let m = PayoffMatrix::from_fractions(2, 1, &[vec![(1, 2), (1, 3)], vec![(3, 4), (1, 1)]])
-                .expect("dimensions match");
+            let m =
+                PayoffMatrix::from_fractions(2, 1, &[vec![(1, 2), (1, 3)], vec![(3, 4), (1, 1)]])
+                    .expect("dimensions match");
             assert_eq!(m.lenses(), 1);
             let bits = m.bits();
-            assert_eq!(bits[0][0], 32768);
-            assert_eq!(bits[0][1], 21845);
-            assert_eq!(bits[1][0], 49152);
-            assert_eq!(bits[1][1], 0xFFFF);
+            assert_eq!(bits.first().and_then(|r| r.first()).copied(), Some(32768));
+            assert_eq!(bits.first().and_then(|r| r.get(1)).copied(), Some(21845));
+            assert_eq!(bits.get(1).and_then(|r| r.first()).copied(), Some(49152));
+            assert_eq!(bits.get(1).and_then(|r| r.get(1)).copied(), Some(0xFFFF));
         }
     }
 }
@@ -1279,8 +1291,8 @@ pub mod receipts_certified {
     };
     use crate::crypto_trust_lifecycle::RevocationList;
     use crate::crypto_trust_verify::{
-        CryptoStandingReceipt, CryptographicStanding, TrustPolicy, VerificationEngine, VerifyRefusal,
-        ENVELOPE_SIGN_CTX,
+        CryptoStandingReceipt, CryptographicStanding, TrustPolicy, VerificationEngine,
+        VerifyRefusal, ENVELOPE_SIGN_CTX,
     };
 
     /// Domain prefix of the certified subject string. Versioned: a change to the
@@ -1476,7 +1488,9 @@ pub mod receipts_certified {
             certified
                 .envelope
                 .signing_input_checked()
-                .map_err(|err| VerifyRefusal::Provider(format!("envelope canonicalization: {err}")))?
+                .map_err(|err| {
+                    VerifyRefusal::Provider(format!("envelope canonicalization: {err}"))
+                })?
                 .as_slice(),
         ));
         if certified.receipt.envelope_commitment != envelope_commitment
@@ -1485,7 +1499,8 @@ pub mod receipts_certified {
             || certified.receipt.algorithm != certified.envelope.algorithm.as_str()
         {
             return Err(VerifyRefusal::Provider(
-                "receipt-envelope linkage mismatch: receipt does not bind this envelope".to_string(),
+                "receipt-envelope linkage mismatch: receipt does not bind this envelope"
+                    .to_string(),
             ));
         }
         certified
@@ -1574,7 +1589,7 @@ pub mod receipts_certified {
     }
 
     fn decode_hex(s: &str) -> Option<Vec<u8>> {
-        if s.len() % 2 != 0 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        if !s.len().is_multiple_of(2) || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
         let bytes = s.as_bytes();
@@ -1799,7 +1814,11 @@ pub mod tracing {
         ///
         /// Refuses stage names outside `VERIFY_STAGES` — an unknown stage cannot
         /// carry a band, because no span can ever name it.
-        pub fn declare(&mut self, stage: &'static str, max_nanos: u64) -> Result<(), TimingViolation> {
+        pub fn declare(
+            &mut self,
+            stage: &'static str,
+            max_nanos: u64,
+        ) -> Result<(), TimingViolation> {
             if !VERIFY_STAGES.contains(&stage) {
                 return Err(TimingViolation {
                     stage: stage.to_string(),
@@ -2110,7 +2129,10 @@ pub mod admission {
                     if prev != o.obj_type.as_str() {
                         return Err(AffidavitRefusal::StructuralLawViolation {
                             stage: "object_typing".to_string(),
-                            reason: format!("object {} is typed both {prev} and {}", o.id, o.obj_type),
+                            reason: format!(
+                                "object {} is typed both {prev} and {}",
+                                o.id, o.obj_type
+                            ),
                         });
                     }
                 }
@@ -2204,8 +2226,9 @@ pub mod admission {
             let mut asm = crate::chain::ChainAssembler::new();
             let mut counter = SeqCounter::new();
             for (kind, payload) in [("artifact", b"a".as_slice()), ("seal", b"b".as_slice())] {
-                let event = build_event("create", vec![object_ref("o", kind)], payload, &mut counter)
-                    .expect("build event");
+                let event =
+                    build_event("create", vec![object_ref("o", kind)], payload, &mut counter)
+                        .expect("build event");
                 asm.append(event).expect("append");
             }
             match admit(asm.finalize()).err() {
@@ -2469,8 +2492,10 @@ pub mod ocel {
         fn build_event_yields_stable_commitment_for_fixed_bytes() {
             let mut c1 = SeqCounter::new();
             let mut c2 = SeqCounter::new();
-            let e1 = build_event("write", vec![object_ref("o1", "file")], b"hello", &mut c1).unwrap();
-            let e2 = build_event("write", vec![object_ref("o1", "file")], b"hello", &mut c2).unwrap();
+            let e1 =
+                build_event("write", vec![object_ref("o1", "file")], b"hello", &mut c1).unwrap();
+            let e2 =
+                build_event("write", vec![object_ref("o1", "file")], b"hello", &mut c2).unwrap();
             assert_eq!(e1.payload_commitment, e2.payload_commitment);
             assert_eq!(e1.payload_commitment, Sha512Hash::from_bytes(b"hello"));
             assert_ne!(e1.payload_commitment, Sha512Hash::from_bytes(b"world"));
@@ -4186,30 +4211,49 @@ pub mod registry {
         ("why", include_str!("verbs/why.rs")),
     ];
 
+    /// Const-context prefix match over the first `remaining` bytes of `needle`.
+    const fn const_starts_with(
+        mut haystack: &[u8],
+        mut needle: &[u8],
+        mut remaining: usize,
+    ) -> bool {
+        while remaining > 0 {
+            match (haystack.split_first(), needle.split_first()) {
+                (Some((&hb, hrest)), Some((&nb, nrest))) if hb == nb => {
+                    haystack = hrest;
+                    needle = nrest;
+                    remaining -= 1;
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// Const-context substring search over bytes.
     const fn const_contains(haystack: &str, needle: &[u8], nlen: usize) -> bool {
         let h = haystack.as_bytes();
         if nlen == 0 {
             return true;
         }
-        if h.len() < nlen {
+        if h.len() < nlen || needle.len() < nlen {
             return false;
         }
-        let mut i = 0;
-        while i + nlen <= h.len() {
-            let mut j = 0;
-            while j < nlen && h[i + j] == needle[j] {
-                j += 1;
-            }
-            if j == nlen {
+        let mut rest = h;
+        while rest.len() >= nlen {
+            if const_starts_with(rest, needle, nlen) {
                 return true;
             }
-            i += 1;
+            match rest.split_first() {
+                Some((_, next)) => rest = next,
+                None => return false,
+            }
         }
         false
     }
 
     /// Append bytes into the fixed-size needle buffer (const context).
+    #[allow(clippy::indexing_slicing)]
     const fn push_part(buf: &mut [u8; 128], n: &mut usize, part: &[u8]) {
         assert!(*n + part.len() <= 128, "needle buffer overflow");
         let mut k = 0;
@@ -4227,19 +4271,27 @@ pub mod registry {
 
     /// Count non-overlapping occurrences of a byte pattern (const context).
     const fn const_count(haystack: &str, needle: &[u8]) -> usize {
-        let h = haystack.as_bytes();
+        if needle.is_empty() {
+            return haystack.len() + 1;
+        }
+        let mut rest = haystack.as_bytes();
         let mut count = 0;
-        let mut i = 0;
-        while i + needle.len() <= h.len() {
-            let mut j = 0;
-            while j < needle.len() && h[i + j] == needle[j] {
-                j += 1;
-            }
-            if j == needle.len() {
+        while rest.len() >= needle.len() {
+            if const_starts_with(rest, needle, needle.len()) {
                 count += 1;
-                i += needle.len();
+                let mut skip = needle.len();
+                while skip > 0 {
+                    match rest.split_first() {
+                        Some((_, next)) => rest = next,
+                        None => return count,
+                    }
+                    skip -= 1;
+                }
             } else {
-                i += 1;
+                match rest.split_first() {
+                    Some((_, next)) => rest = next,
+                    None => return count,
+                }
             }
         }
         count
@@ -4268,15 +4320,14 @@ pub mod registry {
          add/remove the include_str! entry for the changed module"
         );
 
-        let mut i = 0;
-        while i < VERB_SOURCES.len() {
-            let (name, _) = VERB_SOURCES[i];
+        let mut sources = VERB_SOURCES;
+        while let Some((&(name, _), rest)) = sources.split_first() {
             let (needle, nlen) = mod_decl_needle(name);
             assert!(
                 const_contains(VERBS_MOD_RS, &needle, nlen),
                 "verb module not declared in src/verbs/mod.rs"
             );
-            i += 1;
+            sources = rest;
         }
     };
     /// Look up a verb by `(verb, noun)` pair.
@@ -4300,7 +4351,8 @@ pub mod registry {
         let mut matches: Vec<&'static VerbEntry> = REGISTRY
             .iter()
             .filter(|e| {
-                e.verb.contains(&*input_lower) || e.keywords.iter().any(|k| k.contains(&*input_lower))
+                e.verb.contains(&*input_lower)
+                    || e.keywords.iter().any(|k| k.contains(&*input_lower))
             })
             .collect();
         matches.sort_by_key(|e| {
@@ -4653,7 +4705,7 @@ pub mod registry {
             let suggestions = did_you_mean("emit");
             assert!(!suggestions.is_empty());
             // "emit" itself should appear first as an exact prefix match
-            assert_eq!(suggestions[0].verb, "emit");
+            assert_eq!(suggestions.first().map(|e| e.verb), Some("emit"));
         }
 
         #[test]
@@ -4724,7 +4776,8 @@ pub mod registry {
                 }
                 if let Some(rest) = trimmed.strip_prefix("cnv:belongsToNoun ") {
                     let resource = rest.trim_end_matches([';', '.', ' ']).trim();
-                    if let (Some(verb), Some(noun)) = (verb_name.as_ref(), noun_names.get(resource)) {
+                    if let (Some(verb), Some(noun)) = (verb_name.as_ref(), noun_names.get(resource))
+                    {
                         pairs.insert((verb.clone(), noun.clone()));
                     }
                     in_verb = false;
@@ -4749,7 +4802,9 @@ pub mod registry {
 
             let undeclared: Vec<String> = REGISTRY
                 .iter()
-                .filter(|entry| !declared.contains(&(entry.verb.to_string(), entry.noun.to_string())))
+                .filter(|entry| {
+                    !declared.contains(&(entry.verb.to_string(), entry.noun.to_string()))
+                })
                 .map(|entry| format!("{} {}", entry.noun, entry.verb))
                 .collect();
             assert!(
@@ -4794,7 +4849,8 @@ pub mod registry {
                         continue;
                     };
                     let mut parts = rest.split('"');
-                    let (Some(verb), Some(_), Some(noun)) = (parts.next(), parts.next(), parts.next())
+                    let (Some(verb), Some(_), Some(noun)) =
+                        (parts.next(), parts.next(), parts.next())
                     else {
                         continue;
                     };
@@ -4808,7 +4864,9 @@ pub mod registry {
             // prints something the operator cannot type.
             let unprojected: Vec<String> = REGISTRY
                 .iter()
-                .filter(|entry| !projected.contains(&(entry.verb.to_string(), entry.noun.to_string())))
+                .filter(|entry| {
+                    !projected.contains(&(entry.verb.to_string(), entry.noun.to_string()))
+                })
                 .map(|entry| format!("{} {}", entry.noun, entry.verb))
                 .collect();
             assert!(

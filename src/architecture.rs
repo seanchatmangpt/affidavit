@@ -278,7 +278,9 @@ fn canonical_set(
 }
 
 fn is_canonical(digests: &[String]) -> bool {
-    digests.windows(2).all(|pair| pair[0] < pair[1])
+    digests
+        .windows(2)
+        .all(|pair| matches!(pair, [a, b] if a < b))
 }
 
 impl ArchitectureQualificationReceipt {

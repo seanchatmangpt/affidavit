@@ -39,20 +39,37 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Vec<u8> {
-    assert!(s.len() % 2 == 0, "odd-length hex");
-    (0..s.len() / 2)
-        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).expect("hex digit pair"))
+    let (chunks, remainder) = s.as_bytes().as_chunks::<2>();
+    assert!(remainder.is_empty(), "odd-length hex");
+    chunks
+        .iter()
+        .map(|pair| {
+            let text = std::str::from_utf8(pair)
+                .unwrap_or_else(|e| panic!("hex digit pair is not UTF-8: {e:?}"));
+            u8::from_str_radix(text, 16).unwrap_or_else(|e| panic!("hex digit pair: {e:?}"))
+        })
         .collect()
 }
 
 /// (lane prefix, 8-byte tail) of a sealed token's GMAC IV.
 fn iv_parts(ctrt: &[u8; 384]) -> (u32, u64) {
-    let iv = CtrtV2::decode(ctrt).expect("decodes as CTRT v2").gmac_iv();
+    let iv = CtrtV2::decode(ctrt)
+        .unwrap_or_else(|e| panic!("decodes as CTRT v2: {e:?}"))
+        .gmac_iv();
     let mut lane = [0u8; 4];
-    lane.copy_from_slice(&iv[..4]);
+    lane.copy_from_slice(iv.get(..4).unwrap_or_else(|| panic!("iv lane slice")));
     let mut tail = [0u8; 8];
-    tail.copy_from_slice(&iv[4..]);
+    tail.copy_from_slice(iv.get(4..).unwrap_or_else(|| panic!("iv tail slice")));
     (u32::from_be_bytes(lane), u64::from_be_bytes(tail))
+}
+
+/// Copy `src` into `buf[range]` without direct indexing/slicing.
+fn write_range(buf: &mut [u8], range: std::ops::Range<usize>, src: &[u8]) {
+    let buf_len = buf.len();
+    let dst = buf
+        .get_mut(range.clone())
+        .unwrap_or_else(|| panic!("slice out of bounds: {range:?} in len {buf_len}"));
+    dst.copy_from_slice(src);
 }
 
 /// Fixed 368-byte big-endian admit context (ffi.rs `admit_and_seal_core`).
@@ -60,45 +77,49 @@ const CTX_LEN: usize = 368;
 
 fn admit_ctx() -> Vec<u8> {
     let mut c = vec![0u8; CTX_LEN];
-    c[..32].copy_from_slice(&[7u8; 32]);
-    c[64..80].copy_from_slice(&[9u8; 16]);
-    c[80..84].copy_from_slice(&5u32.to_be_bytes());
-    c[84..92].copy_from_slice(&42u64.to_be_bytes());
-    c[96..104].copy_from_slice(&3u64.to_be_bytes());
-    c[104..112].copy_from_slice(&77u64.to_be_bytes());
-    c[160..224].copy_from_slice(&[0xA1; 64]);
-    c[224..288].copy_from_slice(&[0xC3; 64]);
-    c[288..352].copy_from_slice(&[0xE5; 64]);
+    write_range(&mut c, 0..32, &[7u8; 32]);
+    write_range(&mut c, 64..80, &[9u8; 16]);
+    write_range(&mut c, 80..84, &5u32.to_be_bytes());
+    write_range(&mut c, 84..92, &42u64.to_be_bytes());
+    write_range(&mut c, 96..104, &3u64.to_be_bytes());
+    write_range(&mut c, 104..112, &77u64.to_be_bytes());
+    write_range(&mut c, 160..224, &[0xA1; 64]);
+    write_range(&mut c, 224..288, &[0xC3; 64]);
+    write_range(&mut c, 288..352, &[0xE5; 64]);
     // iv_lane (352..356) and iv_base (356..364): the host-supplied, nonzero IV
     // range that keeps (key, IV) pairs disjoint across instances.
-    c[352..356].copy_from_slice(&1u32.to_be_bytes());
-    c[356..364].copy_from_slice(&1000u64.to_be_bytes());
+    write_range(&mut c, 352..356, &1u32.to_be_bytes());
+    write_range(&mut c, 356..364, &1000u64.to_be_bytes());
     c
 }
 
 impl RawGate {
     fn new() -> Self {
-        let bytes = std::fs::read(common::wasm_path()).expect("wasm artifact");
+        let bytes =
+            std::fs::read(common::wasm_path()).unwrap_or_else(|e| panic!("wasm artifact: {e:?}"));
         let engine = Engine::default();
-        let module = Module::new(&engine, &bytes[..]).expect("valid wasm");
+        let module =
+            Module::new(&engine, bytes.as_slice()).unwrap_or_else(|e| panic!("valid wasm: {e:?}"));
         let mut store = Store::new(&engine, WasiCtxBuilder::new().build());
         let mut linker = <Linker<WasiCtx>>::new(&engine);
-        wasmi_wasi::add_to_linker(&mut linker, |ctx| ctx).expect("links WASI");
+        wasmi_wasi::add_to_linker(&mut linker, |ctx| ctx)
+            .unwrap_or_else(|e| panic!("links WASI: {e:?}"));
         let instance: Instance = linker
             .instantiate_and_start(&mut store, &module)
-            .expect("instantiates");
+            .unwrap_or_else(|e| panic!("instantiates: {e:?}"));
         if let Ok(init) = instance.get_typed_func::<(), ()>(&store, "_initialize") {
-            init.call(&mut store, ()).expect("_initialize");
+            init.call(&mut store, ())
+                .unwrap_or_else(|e| panic!("_initialize: {e:?}"));
         }
         let memory = instance
             .get_memory(&store, "memory")
-            .expect("exports memory");
+            .unwrap_or_else(|| panic!("exports memory"));
         let gate = instance
             .get_typed_func::<(i32, i32, i64, i32, i32, i32), u32>(&store, "affi_admit_and_seal")
-            .expect("exports affi_admit_and_seal");
+            .unwrap_or_else(|e| panic!("exports affi_admit_and_seal: {e:?}"));
         let op = instance
             .get_typed_func::<(i32, i32, i32, i32, i32, i32), u32>(&store, "affi_op")
-            .expect("exports affi_op");
+            .unwrap_or_else(|e| panic!("exports affi_op: {e:?}"));
         RawGate {
             store,
             memory,
@@ -121,15 +142,15 @@ impl RawGate {
         let in_ptr = self.alloc_scratch(input.len().max(1));
         self.memory
             .write(&mut self.store, in_ptr, input)
-            .expect("writes input");
+            .unwrap_or_else(|e| panic!("writes input: {e:?}"));
         let out_ptr = self.alloc_scratch(out_cap.max(1));
         self.memory
             .write(&mut self.store, out_ptr, &vec![fill; out_cap])
-            .expect("fills output slot");
+            .unwrap_or_else(|e| panic!("fills output slot: {e:?}"));
         let len_ptr = self.alloc_scratch(4);
         self.memory
             .write(&mut self.store, len_ptr, &[0u8; 4])
-            .expect("clears out_len");
+            .unwrap_or_else(|e| panic!("clears out_len: {e:?}"));
         let status = self
             .op
             .call(
@@ -143,15 +164,15 @@ impl RawGate {
                     len_ptr as i32,
                 ),
             )
-            .expect("affi_op does not trap");
+            .unwrap_or_else(|e| panic!("affi_op does not trap: {e:?}"));
         let mut len_bytes = [0u8; 4];
         self.memory
             .read(&self.store, len_ptr, &mut len_bytes)
-            .expect("reads out_len");
+            .unwrap_or_else(|e| panic!("reads out_len: {e:?}"));
         let mut slot = vec![0u8; out_cap];
         self.memory
             .read(&self.store, out_ptr, &mut slot)
-            .expect("reads output slot");
+            .unwrap_or_else(|e| panic!("reads output slot: {e:?}"));
         (status, u32::from_le_bytes(len_bytes) as usize, slot)
     }
 
@@ -176,11 +197,11 @@ impl RawGate {
         let delta_ptr = self.alloc_scratch(delta.len());
         self.memory
             .write(&mut self.store, delta_ptr, delta)
-            .expect("writes delta");
+            .unwrap_or_else(|e| panic!("writes delta: {e:?}"));
         let ctx_ptr = self.alloc_scratch(CTX_LEN);
         self.memory
             .write(&mut self.store, ctx_ptr, ctx)
-            .expect("writes ctx");
+            .unwrap_or_else(|e| panic!("writes ctx: {e:?}"));
         let out_ptr = self.alloc_scratch(384);
         let code = self
             .gate
@@ -195,11 +216,11 @@ impl RawGate {
                     out_ptr as i32,
                 ),
             )
-            .expect("gate call does not trap");
+            .unwrap_or_else(|e| panic!("gate call does not trap: {e:?}"));
         let mut ctrt = [0u8; 384];
         self.memory
             .read(&self.store, out_ptr, &mut ctrt)
-            .expect("reads CTRT");
+            .unwrap_or_else(|e| panic!("reads CTRT: {e:?}"));
         (code, ctrt)
     }
 
@@ -207,7 +228,9 @@ impl RawGate {
     /// pages are zeroed, so they are disjoint from anything the module's heap
     /// has handed out) and return the byte offset of the last `len` bytes.
     fn alloc_scratch(&mut self, len: usize) -> usize {
-        self.memory.grow(&mut self.store, 1).expect("grows memory");
+        self.memory
+            .grow(&mut self.store, 1)
+            .unwrap_or_else(|e| panic!("grows memory: {e:?}"));
         self.memory.data(&self.store).len() - len
     }
 }
@@ -229,7 +252,12 @@ fn assemble_request() -> Value {
 #[test]
 fn json_happy_path_assemble_then_verify() {
     let mut host = Host::new();
-    assert_eq!(host.abi_version.call(&mut host.store, ()).unwrap(), 1);
+    assert_eq!(
+        host.abi_version
+            .call(&mut host.store, ())
+            .unwrap_or_else(|e| panic!("abi_version call failed: {e:?}")),
+        1
+    );
 
     let resp = host.call(assemble_request());
     assert_eq!(resp["ok"], Value::Bool(true), "assemble: {resp}");
@@ -266,7 +294,8 @@ fn forge_rejections_are_typed_not_traps() {
     );
 
     let bad = host.call_raw(b"{not json");
-    let parsed: Value = serde_json::from_slice(&bad).expect("typed error JSON");
+    let parsed: Value =
+        serde_json::from_slice(&bad).unwrap_or_else(|e| panic!("typed error JSON: {e:?}"));
     assert_eq!(parsed["ok"], Value::Bool(false), "bad_json: {parsed}");
     assert_eq!(
         parsed["error"]["code"],
@@ -294,7 +323,7 @@ fn ctrt_happy_path_seals_expected_layout() {
     let (code, ctrt) = gate.admit_and_seal(delta, 4242, 3);
 
     assert_eq!(code, 0x0000, "gate success code");
-    let t = CtrtV2::decode(&ctrt).expect("decodes as CTRT v2");
+    let t = CtrtV2::decode(&ctrt).unwrap_or_else(|e| panic!("decodes as CTRT v2: {e:?}"));
     assert_eq!(t.tariff_basis_cents(), 4242, "tariff");
     assert_eq!(t.modality(), 3, "deontic modality byte");
     assert_eq!(t.verdict(), 1, "ACCEPT byte");
@@ -330,7 +359,7 @@ fn ctrt_structural_refusals_write_no_token() {
     assert_ne!(ok_token, [0u8; 384], "positive control writes a token");
 
     let mut zero_iv = admit_ctx();
-    zero_iv[356..364].copy_from_slice(&0u64.to_be_bytes());
+    write_range(&mut zero_iv, 356..364, &0u64.to_be_bytes());
     let (code, token) = gate.admit_and_seal_ctx(delta, 1, 3, &zero_iv);
     assert_ne!(code, 0, "zero iv_base must be refused");
     assert_eq!(token, [0u8; 384], "refusal wrote a token");
@@ -376,7 +405,7 @@ fn ctrt_ivs_are_unique_per_call_and_disjoint_across_host_bases() {
 
     // Fresh instance, disjoint host base: no overlap with the first instance's range.
     let mut hi_ctx = admit_ctx();
-    hi_ctx[356..364].copy_from_slice(&1_000_000u64.to_be_bytes());
+    write_range(&mut hi_ctx, 356..364, &1_000_000u64.to_be_bytes());
     let mut fresh = RawGate::new();
     let (code, token) = fresh.admit_and_seal_ctx(delta, 1, 3, &hi_ctx);
     assert_eq!(code, 0x0000);
@@ -397,7 +426,10 @@ fn ctrt_ivs_are_unique_per_call_and_disjoint_across_host_bases() {
     assert_eq!(code, 0x0000);
     assert_eq!(
         iv_parts(&token).1,
-        tails[0],
+        tails
+            .first()
+            .copied()
+            .unwrap_or_else(|| panic!("tails is non-empty")),
         "fresh instance + same iv_base is the host's reuse hazard"
     );
 }
@@ -410,10 +442,10 @@ fn ctrt_alg_suite_is_validated_not_passed_through() {
     let mut gate = RawGate::new();
     for suite in [0u16, 0x0087] {
         let mut ctx = admit_ctx();
-        ctx[140..142].copy_from_slice(&suite.to_be_bytes());
+        write_range(&mut ctx, 140..142, &suite.to_be_bytes());
         let (code, token) = gate.admit_and_seal_ctx(delta, 1, 3, &ctx);
         assert_eq!(code, 0x0000, "suite {suite:#06x} must seal");
-        let t = CtrtV2::decode(&token).expect("decodes");
+        let t = CtrtV2::decode(&token).unwrap_or_else(|e| panic!("decodes: {e:?}"));
         assert_eq!(
             t.alg_suite_id(),
             0x0087,
@@ -422,7 +454,7 @@ fn ctrt_alg_suite_is_validated_not_passed_through() {
     }
     for suite in [0xFFFFu16, 0x1234] {
         let mut ctx = admit_ctx();
-        ctx[140..142].copy_from_slice(&suite.to_be_bytes());
+        write_range(&mut ctx, 140..142, &suite.to_be_bytes());
         let (code, token) = gate.admit_and_seal_ctx(delta, 1, 3, &ctx);
         assert_eq!(code, 0xE515, "suite {suite:#06x} must be BadAlgSuite");
         assert_eq!(
@@ -443,7 +475,7 @@ fn aod_request(buffers: &[&[u8]]) -> (Vec<u8>, [u8; 64], [u8; 64], [u8; 64]) {
         "buffers_hex": buffers.iter().map(|b| hex(b)).collect::<Vec<_>>(),
     });
     (
-        serde_json::to_vec(&req).expect("request serializes"),
+        serde_json::to_vec(&req).unwrap_or_else(|e| panic!("request serializes: {e:?}")),
         onto,
         nullifier,
         folded,
@@ -470,18 +502,25 @@ fn affi_op_aod_seal_exact_layout_commitment_and_truncation() {
         status,
         0,
         "seal status; body {}",
-        String::from_utf8_lossy(&slot[..len.min(CAP)])
+        String::from_utf8_lossy(
+            slot.get(..len.min(CAP))
+                .unwrap_or_else(|| panic!("slot slice out of bounds"))
+        )
     );
     assert!(len > 0 && len <= CAP);
-    let v: Value = serde_json::from_slice(&slot[..len]).expect("body is JSON");
+    let v: Value = serde_json::from_slice(
+        slot.get(..len)
+            .unwrap_or_else(|| panic!("slot slice out of bounds")),
+    )
+    .unwrap_or_else(|e| panic!("body is JSON: {e:?}"));
     assert_eq!(v["ok"], true, "{v}");
     assert_eq!(v["authenticated"], false, "unkeyed seal must say so: {v}");
     assert_eq!(v["seal_kind"], "sha512-commitment");
 
-    let raw = unhex(v["aod_hex"].as_str().expect("aod_hex"));
+    let raw = unhex(v["aod_hex"].as_str().unwrap_or_else(|| panic!("aod_hex")));
     assert_eq!(v["len"].as_u64(), Some(raw.len() as u64));
     let trailer = raw.len() - AOD_SHADOW_LEN;
-    let header = AodHeader::decode(&raw).expect("header decodes");
+    let header = AodHeader::decode(&raw).unwrap_or_else(|e| panic!("header decodes: {e:?}"));
     assert_eq!(header.trailer_offset as usize, trailer);
     assert_eq!(header.row_count, 2);
     assert_eq!(header.buffer_count, 1);
@@ -489,17 +528,27 @@ fn affi_op_aod_seal_exact_layout_commitment_and_truncation() {
 
     // Payload sits after the 64-aligned directory; padding to 64 is zero.
     let payload_at = align64(AOD_HEADER_LEN + AOD_DIR_ENTRY_LEN);
-    assert_eq!(&raw[payload_at..payload_at + buffer.len()], buffer);
+    assert_eq!(
+        raw.get(payload_at..payload_at + buffer.len())
+            .unwrap_or_else(|| panic!("payload slice")),
+        buffer
+    );
     assert_eq!(trailer, payload_at + align64(buffer.len()));
     assert!(
-        raw[payload_at + buffer.len()..trailer]
+        raw.get(payload_at + buffer.len()..trailer)
+            .unwrap_or_else(|| panic!("padding slice"))
             .iter()
             .all(|&b| b == 0),
         "pad is zero"
     );
 
     // Independent recomputation of the digest and the commitment from the raw bytes.
-    let leaves: Vec<[u8; 64]> = raw[..trailer].chunks(1024).map(merkle_leaf).collect();
+    let leaves: Vec<[u8; 64]> = raw
+        .get(..trailer)
+        .unwrap_or_else(|| panic!("header+payload slice"))
+        .chunks(1024)
+        .map(merkle_leaf)
+        .collect();
     let digest = merkle_root(&leaves);
     assert_eq!(v["payload_digest_hex"], hex(&digest));
     let commit = sha512_domain(
@@ -507,27 +556,36 @@ fn affi_op_aod_seal_exact_layout_commitment_and_truncation() {
         &[&digest, &9u64.to_le_bytes(), &nullifier, &folded],
     );
     assert_eq!(v["commitment_hex"], hex(&commit));
-    let shadow = AodShadow::decode(&raw[trailer..]).expect("shadow decodes");
+    let shadow = AodShadow::decode(
+        raw.get(trailer..)
+            .unwrap_or_else(|| panic!("trailer slice")),
+    )
+    .unwrap_or_else(|e| panic!("shadow decodes: {e:?}"));
     assert_eq!(shadow.lease_epoch, 9);
     assert_eq!(shadow.payload_digest, digest);
     assert_eq!(shadow.lease_nullifier, nullifier);
     assert_eq!(shadow.folded_receipt, folded);
-    assert_eq!(&shadow.pqc_seal[..64], &commit[..]);
-    assert!(shadow.pqc_seal[64..].iter().all(|&b| b == 0));
+    assert_eq!(shadow.pqc_seal.get(..64), Some(commit.as_slice()));
+    assert!(shadow
+        .pqc_seal
+        .get(64..)
+        .unwrap_or_else(|| panic!("pqc_seal tail"))
+        .iter()
+        .all(|&b| b == 0));
 
     // A different epoch moves the commitment (the seal binds the lease epoch).
     let (req2, ..) = aod_request(&[buffer]);
-    let mut v2: Value = serde_json::from_slice(&req2).expect("re-parse");
+    let mut v2: Value = serde_json::from_slice(&req2).unwrap_or_else(|e| panic!("re-parse: {e:?}"));
     v2["lease_epoch"] = json!(10);
-    let (s2, l2, slot2) = gate.affi_op(
-        OP_AOD_SEAL,
-        &serde_json::to_vec(&v2).unwrap(),
-        CAP,
-        false,
-        0,
-    );
+    let req2_bytes = serde_json::to_vec(&v2).unwrap_or_else(|e| panic!("re-serialize: {e:?}"));
+    let (s2, l2, slot2) = gate.affi_op(OP_AOD_SEAL, &req2_bytes, CAP, false, 0);
     assert_eq!(s2, 0);
-    let b2: Value = serde_json::from_slice(&slot2[..l2]).unwrap();
+    let b2: Value = serde_json::from_slice(
+        slot2
+            .get(..l2)
+            .unwrap_or_else(|| panic!("slot2 slice out of bounds")),
+    )
+    .unwrap_or_else(|e| panic!("response JSON: {e:?}"));
     assert_ne!(b2["commitment_hex"], v["commitment_hex"], "epoch unbound");
 
     // Size probe: null out pointer, cap 0 -> E002 with the needed length.
@@ -552,9 +610,10 @@ fn affi_op_aod_seal_refusals_are_typed_and_write_nothing() {
     let mut gate = RawGate::new();
     let (good, ..) = aod_request(&[&[1, 2, 3]]);
     fn mutate(good: &[u8], f: impl FnOnce(&mut Value)) -> Vec<u8> {
-        let mut v: Value = serde_json::from_slice(good).expect("good request parses");
+        let mut v: Value =
+            serde_json::from_slice(good).unwrap_or_else(|e| panic!("good request parses: {e:?}"));
         f(&mut v);
-        serde_json::to_vec(&v).expect("mutated request serializes")
+        serde_json::to_vec(&v).unwrap_or_else(|e| panic!("mutated request serializes: {e:?}"))
     }
     fn remove(v: &mut Value, key: &str) {
         if let Some(o) = v.as_object_mut() {
@@ -592,7 +651,11 @@ fn affi_op_aod_seal_refusals_are_typed_and_write_nothing() {
     for (name, body, want) in cases {
         let (status, len, slot) = gate.affi_op(OP_AOD_SEAL, &body, 4096, false, 0);
         assert_eq!(status, want, "{name}");
-        let v: Value = serde_json::from_slice(&slot[..len]).expect("typed body");
+        let v: Value = serde_json::from_slice(
+            slot.get(..len)
+                .unwrap_or_else(|| panic!("slot slice out of bounds")),
+        )
+        .unwrap_or_else(|e| panic!("typed body: {e:?}"));
         assert_eq!(v["ok"], false, "{name}: {v}");
         assert_eq!(v["error"]["code"], format!("{want:04X}"), "{name}: {v}");
     }
@@ -608,7 +671,8 @@ fn affi_op_pqc_verify_real_mldsa87_inside_wasm() {
     use affidavit_core::pqc::{mldsa87_keygen, mldsa87_sign, SignMode};
     let (sk, pk) = mldsa87_keygen(&[5u8; 32]);
     let msg = b"smalt wasm pqc payload";
-    let sig = mldsa87_sign(&sk, msg, b"ctx-1", SignMode::Deterministic).expect("signs");
+    let sig = mldsa87_sign(&sk, msg, b"ctx-1", SignMode::Deterministic)
+        .unwrap_or_else(|e| panic!("signs: {e:?}"));
     let req = |payload: &[u8], sig: &[u8], ctx: Option<&str>| {
         let mut v = json!({
             "payload_hex": hex(payload),
@@ -618,7 +682,7 @@ fn affi_op_pqc_verify_real_mldsa87_inside_wasm() {
         if let Some(c) = ctx {
             v["ctx_hex"] = json!(hex(c.as_bytes()));
         }
-        serde_json::to_vec(&v).unwrap()
+        serde_json::to_vec(&v).unwrap_or_else(|e| panic!("request serializes: {e:?}"))
     };
     let mut gate = RawGate::new();
     let (status, len, slot) = gate.affi_op(
@@ -628,13 +692,19 @@ fn affi_op_pqc_verify_real_mldsa87_inside_wasm() {
         false,
         0,
     );
-    let v: Value = serde_json::from_slice(&slot[..len]).expect("JSON");
+    let v: Value = serde_json::from_slice(
+        slot.get(..len)
+            .unwrap_or_else(|| panic!("slot slice out of bounds")),
+    )
+    .unwrap_or_else(|e| panic!("JSON: {e:?}"));
     assert_eq!(status, 0, "genuine signature refused in wasm: {v}");
     assert_eq!(v["verified"], true, "{v}");
     assert_eq!(v["suite"], "ml-dsa-87");
 
     let mut flipped = sig.to_vec();
-    flipped[0] ^= 0x01;
+    *flipped
+        .first_mut()
+        .unwrap_or_else(|| panic!("non-empty signature")) ^= 0x01;
     let bad = [
         ("flipped bit", req(msg, &flipped, Some("ctx-1"))),
         ("wrong message", req(b"other payload", &sig, Some("ctx-1"))),
@@ -644,11 +714,16 @@ fn affi_op_pqc_verify_real_mldsa87_inside_wasm() {
     for (name, body) in bad {
         let (status, len, slot) = gate.affi_op(OP_PQC_VERIFY, &body, 4096, false, 0);
         assert_ne!(status, 0, "{name} was accepted inside wasm");
-        let v: Value = serde_json::from_slice(&slot[..len]).expect("typed body");
+        let v: Value = serde_json::from_slice(
+            slot.get(..len)
+                .unwrap_or_else(|| panic!("slot slice out of bounds")),
+        )
+        .unwrap_or_else(|e| panic!("typed body: {e:?}"));
         assert_eq!(v["ok"], false, "{name}: {v}");
     }
 
-    let only_payload = serde_json::to_vec(&json!({"payload_hex": hex(msg)})).unwrap();
+    let only_payload = serde_json::to_vec(&json!({"payload_hex": hex(msg)}))
+        .unwrap_or_else(|e| panic!("only_payload serializes: {e:?}"));
     let (status, ..) = gate.affi_op(OP_PQC_VERIFY, &only_payload, 4096, false, 0);
     assert_eq!(status, 0xE51D, "no layer present must be MissingLayer");
 }
@@ -670,6 +745,6 @@ fn ctrt_rejects_null_pointers_fail_closed() {
     let code = gate
         .gate
         .call(&mut gate.store, (ptr as i32, 16, 0, 0, 0, 0))
-        .expect("no trap");
+        .unwrap_or_else(|e| panic!("no trap: {e:?}"));
     assert_eq!(code, 0xE001, "null ctx/out pointer fails closed");
 }

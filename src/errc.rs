@@ -460,7 +460,7 @@ fn direction_holds(claim: &ErrcClaim) -> bool {
 fn require_sorted_claims(claims: &[ErrcClaim]) -> Result<(), ErrcRefusal> {
     if claims
         .windows(2)
-        .any(|p| p[0].id.as_str() > p[1].id.as_str())
+        .any(|p| matches!(p, [a, b] if a.id.as_str() > b.id.as_str()))
     {
         Err(ErrcRefusal::NonCanonicalOrder("claims"))
     } else {
@@ -471,7 +471,7 @@ fn require_sorted_claims(claims: &[ErrcClaim]) -> Result<(), ErrcRefusal> {
 fn require_sorted_invariants(invariants: &[PreservedInvariant]) -> Result<(), ErrcRefusal> {
     if invariants
         .windows(2)
-        .any(|p| p[0].id.as_str() > p[1].id.as_str())
+        .any(|p| matches!(p, [a, b] if a.id.as_str() > b.id.as_str()))
     {
         Err(ErrcRefusal::NonCanonicalOrder("preserved_invariants"))
     } else {
@@ -693,7 +693,10 @@ mod tests {
     fn eliminate_must_reach_zero() {
         let admitted = admitted_receipt();
         let mut invalid = observation();
-        invalid.claims[1].measure.candidate = 1;
+        let Some(claim) = invalid.claims.get_mut(1) else {
+            panic!("missing claim 1");
+        };
+        claim.measure.candidate = 1;
         assert!(matches!(
             certify_errc(&admitted, invalid),
             Err(ErrcRefusal::DirectionViolation {
@@ -707,7 +710,10 @@ mod tests {
     fn reduce_must_remain_present() {
         let admitted = admitted_receipt();
         let mut invalid = observation();
-        invalid.claims[3].measure.candidate = 0;
+        let Some(claim) = invalid.claims.get_mut(3) else {
+            panic!("missing claim 3");
+        };
+        claim.measure.candidate = 0;
         assert!(matches!(
             certify_errc(&admitted, invalid),
             Err(ErrcRefusal::DirectionViolation {
@@ -721,7 +727,10 @@ mod tests {
     fn raise_requires_an_existing_factor() {
         let admitted = admitted_receipt();
         let mut invalid = observation();
-        invalid.claims[0].measure.baseline = 0;
+        let Some(claim) = invalid.claims.first_mut() else {
+            panic!("missing claim 0");
+        };
+        claim.measure.baseline = 0;
         assert!(matches!(
             certify_errc(&admitted, invalid),
             Err(ErrcRefusal::DirectionViolation {
@@ -735,7 +744,9 @@ mod tests {
     fn duplicate_claim_id_is_typed() {
         let admitted = admitted_receipt();
         let mut invalid = observation();
-        let mut duplicate = invalid.claims[0].clone();
+        let Some(mut duplicate) = invalid.claims.first().cloned() else {
+            panic!("missing claim 0");
+        };
         duplicate.target = "other-target".to_string();
         duplicate.measure.metric = "other-metric".to_string();
         invalid.claims.push(duplicate);
@@ -749,7 +760,9 @@ mod tests {
     fn duplicate_factor_coordinate_is_refused() {
         let admitted = admitted_receipt();
         let mut invalid = observation();
-        let mut duplicate = invalid.claims[0].clone();
+        let Some(mut duplicate) = invalid.claims.first().cloned() else {
+            panic!("missing claim 0");
+        };
         duplicate.id = "other-id".to_string();
         invalid.claims.push(duplicate);
         assert!(matches!(
@@ -774,7 +787,10 @@ mod tests {
         let admitted = admitted_receipt();
         let receipt = certify_errc(&admitted, observation()).expect("receipt");
         let mut json = serde_json::to_value(&receipt).expect("json");
-        json["claims"][0]["measure"]["candidate"] = serde_json::Value::from(99_u64);
+        match json.pointer_mut("/claims/0/measure/candidate") {
+            Some(slot) => *slot = serde_json::Value::from(99_u64),
+            None => panic!("missing claims[0].measure.candidate"),
+        }
         assert!(serde_json::from_value::<ErrcReceipt>(json).is_err());
     }
 

@@ -7,16 +7,13 @@
 use affidavit_ring0::{sha512_digest, RefusalCode};
 use affidavit_wire::validate_ni_sha512_uri;
 use std::collections::BTreeMap;
+use std::path::Path;
 
 /// Unpadded Base64url alphabet (RFC 4648 §5).
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 /// Legacy retired binaries/scripts whose active presence triggers `0xEB0D`.
-pub const RETIRED_LEGACY_ARTIFACTS: &[&str] = &[
-    "ctdd_ledger",
-    "cq",
-    "approver_wire_reference.py",
-];
+pub const RETIRED_LEGACY_ARTIFACTS: &[&str] = &["ctdd_ledger", "cq", "approver_wire_reference.py"];
 
 /// Fenced-out crates/subsystems forbidden in `affidavit-ring0` or production WASM (`0xEB0E`).
 pub const FENCED_OUT_CRATES: &[&str] = &[
@@ -51,8 +48,14 @@ pub const BANNED_CONSUMER_CRYPTO_DEPS: &[&str] = &[
     "rsa",
     "p256",
     "ring",
+    "rustls",
     "openssl",
+    ":crypto",
 ];
+
+/// Directory names skipped during recursive consumer crypto scans (`0xEB09`).
+const CONSUMER_SCAN_SKIP_DIRS: &[&str] =
+    &["target", ".git", "node_modules", "deps", "_build", "dist"];
 
 /// Compute unpadded Base64url `ni:///sha-512;<86 chars>` (exact length `100`).
 #[must_use]
@@ -260,26 +263,52 @@ pub fn verify_manifest_seal_with_rules(
     if kv.get("projection_seal.blank_nodes").map(String::as_str) != Some("0") {
         return Err(RefusalCode::E880BlankNode);
     }
-    if kv.get("projection_seal.private_http_iris").map(String::as_str) != Some("0") {
+    if kv
+        .get("projection_seal.private_http_iris")
+        .map(String::as_str)
+        != Some("0")
+    {
         return Err(RefusalCode::E881PrivateIriOrDcat);
     }
-    if kv.get("verification_standing.earl_failed").map(String::as_str) != Some("0") {
+    if kv
+        .get("verification_standing.earl_failed")
+        .map(String::as_str)
+        != Some("0")
+    {
         return Err(RefusalCode::E811ManifestDrift);
     }
-    if kv.get("affidavit_v26_12_18.key_custody_tier").map(String::as_str) != Some("\"PHASE0_WORKSTATION\"") {
+    if kv
+        .get("affidavit_v26_12_18.key_custody_tier")
+        .map(String::as_str)
+        != Some("\"PHASE0_WORKSTATION\"")
+    {
         return Err(RefusalCode::E548CustodyTierForbidden);
     }
-    if kv.get("affidavit_v26_12_18.fips_207_finalized").map(String::as_str) != Some("false") {
+    if kv
+        .get("affidavit_v26_12_18.fips_207_finalized")
+        .map(String::as_str)
+        != Some("false")
+    {
         return Err(RefusalCode::EB01HqcApprovedModeBlocked);
     }
-    if kv.get("affidavit_v26_12_18.consumer_direct_crypto_deps_allowed").map(String::as_str) != Some("0") {
+    if kv
+        .get("affidavit_v26_12_18.consumer_direct_crypto_deps_allowed")
+        .map(String::as_str)
+        != Some("0")
+    {
         return Err(RefusalCode::EB09ConsumerDirectCryptoDep);
     }
-    if kv.get("affidavit_v26_12_18.blackboard_alignment_bytes").map(String::as_str) != Some("64") {
+    if kv
+        .get("affidavit_v26_12_18.blackboard_alignment_bytes")
+        .map(String::as_str)
+        != Some("64")
+    {
         return Err(RefusalCode::EB10BlackboardAlignment);
     }
     if let Some(wbytes) = kv.get("affidavit_v26_12_18.wasm_max_bytes") {
-        let n: usize = wbytes.parse().map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
+        let n: usize = wbytes
+            .parse()
+            .map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
         if n == 0 || n > 524_288 {
             return Err(RefusalCode::E507SizeOrTrapLimit);
         }
@@ -290,7 +319,9 @@ pub fn verify_manifest_seal_with_rules(
     // Do NOT raise this ceiling: the prebuilt `affidavit_gatekeeper_verify_witness.wasm`
     // currently contains 107 decoded `unreachable` ops (PARTIAL_ALIVE until reduced).
     if let Some(wtraps) = kv.get("affidavit_v26_12_18.wasm_max_traps") {
-        let n: usize = wtraps.parse().map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
+        let n: usize = wtraps
+            .parse()
+            .map_err(|_| RefusalCode::E507SizeOrTrapLimit)?;
         if n == 0 || n > 64 {
             return Err(RefusalCode::E507SizeOrTrapLimit);
         }
@@ -386,7 +417,10 @@ pub fn scan_dirs_for_legacy_artifacts(
 pub fn check_fenced_boundaries(deps: &[&str]) -> Result<(), RefusalCode> {
     for &d in deps {
         let lower = d.to_ascii_lowercase();
-        if FENCED_OUT_CRATES.iter().any(|&f| lower == f || lower.contains(f)) {
+        if FENCED_OUT_CRATES
+            .iter()
+            .any(|&f| lower == f || lower.contains(f))
+        {
             return Err(RefusalCode::EB0EFencedCodeBoundary);
         }
     }
@@ -397,11 +431,991 @@ pub fn check_fenced_boundaries(deps: &[&str]) -> Result<(), RefusalCode> {
 pub fn check_consumer_crypto_deps(deps: &[&str]) -> Result<(), RefusalCode> {
     for &d in deps {
         let lower = d.to_ascii_lowercase();
-        if BANNED_CONSUMER_CRYPTO_DEPS.iter().any(|&b| lower == b) {
+        let hyphenated = lower.replace('_', "-");
+        if BANNED_CONSUMER_CRYPTO_DEPS
+            .iter()
+            .any(|&b| lower == b || hyphenated == b)
+        {
             return Err(RefusalCode::EB09ConsumerDirectCryptoDep);
         }
     }
     Ok(())
+}
+
+/// Summary counts from a recursive filesystem scan for banned direct crypto dependencies
+/// and imports (`0xEB09`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ConsumerCryptoScanReport {
+    /// Existing directories opened and traversed.
+    pub dirs_scanned: usize,
+    /// Matching lockfiles, manifests, and source files inspected.
+    pub files_scanned: usize,
+    /// Subdirectories skipped because they matched [`CONSUMER_SCAN_SKIP_DIRS`].
+    pub dirs_skipped: usize,
+}
+
+fn is_ident_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_'
+}
+
+fn strip_hash_comment(line: &str) -> &str {
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut esc = false;
+    for (idx, ch) in line.char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if (in_dq || in_sq) && ch == '\\' {
+            esc = true;
+            continue;
+        }
+        match ch {
+            '"' if !in_sq => in_dq = !in_dq,
+            '\'' if !in_dq => in_sq = !in_sq,
+            '#' if !in_dq && !in_sq => return line.get(..idx).unwrap_or(""),
+            _ => {}
+        }
+    }
+    line
+}
+
+fn unquote_toml_str(s: &str) -> &str {
+    let t = s.trim();
+    t.strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .or_else(|| t.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')))
+        .unwrap_or(t)
+}
+
+fn extract_quoted_items(s: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let Some(&q) = bytes.get(i) else {
+            break;
+        };
+        if q == b'"' || q == b'\'' {
+            let start = i + 1;
+            let mut j = start;
+            let mut esc = false;
+            while j < bytes.len() {
+                let Some(&b) = bytes.get(j) else {
+                    break;
+                };
+                if esc {
+                    esc = false;
+                    j += 1;
+                    continue;
+                }
+                if q == b'"' && b == b'\\' {
+                    esc = true;
+                    j += 1;
+                    continue;
+                }
+                if b == q {
+                    if let Some(item) = s.get(start..j) {
+                        out.push(item);
+                    }
+                    i = j;
+                    break;
+                }
+                j += 1;
+            }
+            if j >= bytes.len() {
+                break;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn scan_cargo_lock(content: &str) -> Result<(), RefusalCode> {
+    let mut in_deps_array = false;
+    for raw_line in content.lines() {
+        let line = strip_hash_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            in_deps_array = false;
+            continue;
+        }
+        if in_deps_array {
+            for item in extract_quoted_items(line) {
+                if let Some(pkg) = item.split_whitespace().next() {
+                    check_consumer_crypto_deps(&[pkg])?;
+                }
+            }
+            if line.contains(']') {
+                in_deps_array = false;
+            }
+            continue;
+        }
+        if let Some((k, v)) = line.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if key == "name" {
+                let pkg = unquote_toml_str(val);
+                check_consumer_crypto_deps(&[pkg])?;
+            } else if key == "dependencies" {
+                for item in extract_quoted_items(val) {
+                    if let Some(pkg) = item.split_whitespace().next() {
+                        check_consumer_crypto_deps(&[pkg])?;
+                    }
+                }
+                if val.contains('[') && !val.contains(']') {
+                    in_deps_array = true;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CargoTomlSection {
+    Other,
+    DepsMap,
+    DepTable,
+}
+
+fn is_cargo_deps_key(seg: &str) -> bool {
+    matches!(
+        seg,
+        "dependencies" | "dev-dependencies" | "build-dependencies"
+    )
+}
+
+fn split_toml_table_path(header: &str) -> Vec<&str> {
+    let mut parts = Vec::new();
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut start = 0usize;
+    for (idx, ch) in header.char_indices() {
+        match ch {
+            '"' if !in_sq => in_dq = !in_dq,
+            '\'' if !in_dq => in_sq = !in_sq,
+            '.' if !in_dq && !in_sq => {
+                if let Some(seg) = header.get(start..idx) {
+                    let trimmed = seg.trim();
+                    if !trimmed.is_empty() {
+                        parts.push(trimmed);
+                    }
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(seg) = header.get(start..) {
+        let trimmed = seg.trim();
+        if !trimmed.is_empty() {
+            parts.push(trimmed);
+        }
+    }
+    parts
+}
+
+fn classify_cargo_dep_header(header: &str) -> (CargoTomlSection, Option<&str>) {
+    let parts = split_toml_table_path(header);
+    match parts.as_slice() {
+        [d] if is_cargo_deps_key(d) => (CargoTomlSection::DepsMap, None),
+        ["workspace", d] if is_cargo_deps_key(d) => (CargoTomlSection::DepsMap, None),
+        ["target", _, d] if is_cargo_deps_key(d) => (CargoTomlSection::DepsMap, None),
+        [d, pkg] if is_cargo_deps_key(d) => {
+            (CargoTomlSection::DepTable, Some(unquote_toml_str(pkg)))
+        }
+        ["workspace", d, pkg] if is_cargo_deps_key(d) => {
+            (CargoTomlSection::DepTable, Some(unquote_toml_str(pkg)))
+        }
+        ["target", _, d, pkg] if is_cargo_deps_key(d) => {
+            (CargoTomlSection::DepTable, Some(unquote_toml_str(pkg)))
+        }
+        _ => (CargoTomlSection::Other, None),
+    }
+}
+
+fn extract_toml_inline_package(val: &str) -> Option<&str> {
+    let inner = val.trim().strip_prefix('{')?;
+    let body = inner.strip_suffix('}').unwrap_or(inner);
+    let mut in_dq = false;
+    let mut in_sq = false;
+    let mut esc = false;
+    let mut bracket_depth = 0usize;
+    let mut brace_depth = 0usize;
+    let mut start = 0usize;
+    let mut entries = Vec::new();
+    for (idx, ch) in body.char_indices() {
+        if esc {
+            esc = false;
+            continue;
+        }
+        if (in_dq || in_sq) && ch == '\\' {
+            esc = true;
+            continue;
+        }
+        match ch {
+            '"' if !in_sq => in_dq = !in_dq,
+            '\'' if !in_dq => in_sq = !in_sq,
+            '[' if !in_dq && !in_sq => bracket_depth += 1,
+            ']' if !in_dq && !in_sq => bracket_depth = bracket_depth.saturating_sub(1),
+            '{' if !in_dq && !in_sq => brace_depth += 1,
+            '}' if !in_dq && !in_sq => brace_depth = brace_depth.saturating_sub(1),
+            ',' if !in_dq && !in_sq && bracket_depth == 0 && brace_depth == 0 => {
+                if let Some(seg) = body.get(start..idx) {
+                    entries.push(seg);
+                }
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    if let Some(seg) = body.get(start..) {
+        entries.push(seg);
+    }
+    for entry in entries {
+        if let Some((ek, ev)) = entry.split_once('=') {
+            if unquote_toml_str(ek) == "package" {
+                return Some(unquote_toml_str(ev));
+            }
+        }
+    }
+    None
+}
+
+fn scan_cargo_toml(content: &str) -> Result<(), RefusalCode> {
+    let mut section = CargoTomlSection::Other;
+    let mut in_inline_dep_table = false;
+    let mut in_triple_dq = false;
+    let mut in_triple_sq = false;
+
+    for raw_line in content.lines() {
+        if in_triple_dq {
+            if raw_line.matches("\"\"\"").count() % 2 == 1 {
+                in_triple_dq = false;
+            }
+            continue;
+        }
+        if in_triple_sq {
+            if raw_line.matches("'''").count() % 2 == 1 {
+                in_triple_sq = false;
+            }
+            continue;
+        }
+        let line = strip_hash_comment(raw_line).trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.matches("\"\"\"").count() % 2 == 1 {
+            in_triple_dq = true;
+            continue;
+        }
+        if line.matches("'''").count() % 2 == 1 {
+            in_triple_sq = true;
+            continue;
+        }
+        if line.starts_with('[') {
+            in_inline_dep_table = false;
+            if line.starts_with("[[") {
+                section = CargoTomlSection::Other;
+                continue;
+            }
+            if let Some(header) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) {
+                let (sec, dep_opt) = classify_cargo_dep_header(header.trim());
+                section = sec;
+                if let Some(pkg) = dep_opt {
+                    check_consumer_crypto_deps(&[pkg])?;
+                }
+            } else {
+                section = CargoTomlSection::Other;
+            }
+            continue;
+        }
+        if in_inline_dep_table {
+            if let Some((k, v)) = line.split_once('=') {
+                if unquote_toml_str(k) == "package" {
+                    let trimmed = v.trim_end_matches(|c: char| {
+                        c == ',' || c == '}' || c.is_ascii_whitespace()
+                    });
+                    check_consumer_crypto_deps(&[unquote_toml_str(trimmed)])?;
+                }
+            }
+            if line.contains('}') {
+                in_inline_dep_table = false;
+            }
+            continue;
+        }
+        match section {
+            CargoTomlSection::Other => {}
+            CargoTomlSection::DepTable => {
+                if let Some((k, v)) = line.split_once('=') {
+                    if unquote_toml_str(k) == "package" {
+                        check_consumer_crypto_deps(&[unquote_toml_str(v)])?;
+                    }
+                }
+            }
+            CargoTomlSection::DepsMap => {
+                if let Some((k, v)) = line.split_once('=') {
+                    let key_parts = split_toml_table_path(k.trim());
+                    if let Some(&first) = key_parts.first() {
+                        check_consumer_crypto_deps(&[unquote_toml_str(first)])?;
+                    }
+                    if key_parts.len() == 2
+                        && key_parts
+                            .get(1)
+                            .is_some_and(|&s| unquote_toml_str(s) == "package")
+                    {
+                        check_consumer_crypto_deps(&[unquote_toml_str(v)])?;
+                    }
+                    let val = v.trim();
+                    if val.starts_with('{') {
+                        if let Some(pkg) = extract_toml_inline_package(val) {
+                            check_consumer_crypto_deps(&[pkg])?;
+                        }
+                        if !val.ends_with('}') {
+                            in_inline_dep_table = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn strip_rust_comments_and_literals(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let Some(&b) = bytes.get(i) else {
+            break;
+        };
+        if b == b'/' && bytes.get(i + 1) == Some(&b'/') {
+            i += 2;
+            while i < bytes.len() && bytes.get(i) != Some(&b'\n') {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'/' && bytes.get(i + 1) == Some(&b'*') {
+            out.push(' ');
+            i += 2;
+            let mut depth = 1usize;
+            while i < bytes.len() && depth > 0 {
+                if bytes.get(i) == Some(&b'/') && bytes.get(i + 1) == Some(&b'*') {
+                    depth += 1;
+                    i += 2;
+                } else if bytes.get(i) == Some(&b'*') && bytes.get(i + 1) == Some(&b'/') {
+                    depth -= 1;
+                    i += 2;
+                } else {
+                    if bytes.get(i) == Some(&b'\n') {
+                        out.push('\n');
+                    }
+                    i += 1;
+                }
+            }
+            continue;
+        }
+        if b == b'r' {
+            let prev_ok = i == 0
+                || !is_ident_byte(bytes.get(i - 1).copied().unwrap_or(0))
+                || (bytes.get(i - 1) == Some(&b'b')
+                    && (i < 2 || !is_ident_byte(bytes.get(i - 2).copied().unwrap_or(0))));
+            if prev_ok {
+                let mut h = 0usize;
+                let mut p = i + 1;
+                while bytes.get(p) == Some(&b'#') {
+                    h += 1;
+                    p += 1;
+                }
+                if bytes.get(p) == Some(&b'"') {
+                    out.push(' ');
+                    i = p + 1;
+                    while i < bytes.len() {
+                        if bytes.get(i) == Some(&b'"')
+                            && bytes
+                                .get(i + 1..i + 1 + h)
+                                .is_some_and(|slice| slice.iter().all(|&x| x == b'#'))
+                        {
+                            out.push(' ');
+                            i += 1 + h;
+                            break;
+                        }
+                        if bytes.get(i) == Some(&b'\n') {
+                            out.push('\n');
+                        }
+                        i += 1;
+                    }
+                    continue;
+                }
+            }
+        }
+        if b == b'"' {
+            out.push(' ');
+            i += 1;
+            let mut esc = false;
+            while i < bytes.len() {
+                let Some(&sb) = bytes.get(i) else {
+                    break;
+                };
+                if esc {
+                    esc = false;
+                    if sb == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                    continue;
+                }
+                if sb == b'\\' {
+                    esc = true;
+                    i += 1;
+                    continue;
+                }
+                if sb == b'"' {
+                    i += 1;
+                    break;
+                }
+                if sb == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'\'' {
+            if bytes.get(i + 1) == Some(&b'\\') {
+                let mut j = i + 2;
+                let limit = (i + 14).min(bytes.len());
+                let mut closed = false;
+                while j < limit {
+                    let Some(&cb) = bytes.get(j) else {
+                        break;
+                    };
+                    if cb == b'\n' {
+                        break;
+                    }
+                    if cb == b'\'' && j > i + 2 {
+                        i = j + 1;
+                        out.push(' ');
+                        closed = true;
+                        break;
+                    }
+                    j += 1;
+                }
+                if closed {
+                    continue;
+                }
+            } else if let Some(ch) = src.get(i + 1..).and_then(|s| s.chars().next()) {
+                let end = i + 1 + ch.len_utf8();
+                if bytes.get(end) == Some(&b'\'') {
+                    out.push(' ');
+                    i = end + 1;
+                    continue;
+                }
+            }
+        }
+        if let Some(ch) = src.get(i..).and_then(|s| s.chars().next()) {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RsTok<'a> {
+    Ident(&'a str),
+    ColonColon,
+    Dot,
+    LBrace,
+    RBrace,
+    Comma,
+    Other(u8),
+}
+
+fn tokenize_rust(code: &str) -> Vec<RsTok<'_>> {
+    let bytes = code.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let Some(&b) = bytes.get(i) else {
+            break;
+        };
+        if b.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            i += 1;
+            while bytes.get(i).is_some_and(|&nb| is_ident_byte(nb)) {
+                i += 1;
+            }
+            if let Some(ident) = code.get(start..i) {
+                out.push(RsTok::Ident(ident));
+            }
+            continue;
+        }
+        if b == b':' && bytes.get(i + 1) == Some(&b':') {
+            out.push(RsTok::ColonColon);
+            i += 2;
+            continue;
+        }
+        match b {
+            b'.' => out.push(RsTok::Dot),
+            b'{' => out.push(RsTok::LBrace),
+            b'}' => out.push(RsTok::RBrace),
+            b',' => out.push(RsTok::Comma),
+            _ => out.push(RsTok::Other(b)),
+        }
+        i += 1;
+    }
+    out
+}
+
+fn scan_rust_source(content: &str) -> Result<(), RefusalCode> {
+    let stripped = strip_rust_comments_and_literals(content);
+    let tokens = tokenize_rust(&stripped);
+    let mut i = 0usize;
+    while i < tokens.len() {
+        match tokens.get(i) {
+            Some(RsTok::Ident("use")) => {
+                let mut j = i + 1;
+                if tokens.get(j) == Some(&RsTok::ColonColon) {
+                    j += 1;
+                }
+                match tokens.get(j) {
+                    Some(RsTok::Ident(root)) => {
+                        check_consumer_crypto_deps(&[root])?;
+                    }
+                    Some(RsTok::LBrace) => {
+                        let mut depth = 1usize;
+                        let mut expect_root = true;
+                        let mut k = j + 1;
+                        while k < tokens.len() && depth > 0 {
+                            match tokens.get(k) {
+                                Some(RsTok::LBrace) => {
+                                    depth += 1;
+                                    expect_root = false;
+                                }
+                                Some(RsTok::RBrace) => {
+                                    depth -= 1;
+                                }
+                                Some(RsTok::Comma) if depth == 1 => {
+                                    expect_root = true;
+                                }
+                                Some(RsTok::ColonColon) if depth == 1 && expect_root => {}
+                                Some(RsTok::Ident(root)) if depth == 1 && expect_root => {
+                                    check_consumer_crypto_deps(&[root])?;
+                                    expect_root = false;
+                                }
+                                _ if depth == 1 => {
+                                    expect_root = false;
+                                }
+                                _ => {}
+                            }
+                            k += 1;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Some(RsTok::Ident("extern")) => {
+                if tokens.get(i + 1) == Some(&RsTok::Ident("crate")) {
+                    if let Some(RsTok::Ident(krate)) = tokens.get(i + 2) {
+                        check_consumer_crypto_deps(&[krate])?;
+                    }
+                }
+            }
+            Some(RsTok::Ident(ident)) => {
+                let prev = i.checked_sub(1).and_then(|p| tokens.get(p));
+                let is_root = !matches!(prev, Some(RsTok::ColonColon | RsTok::Dot));
+                if is_root && tokens.get(i + 1) == Some(&RsTok::ColonColon) {
+                    check_consumer_crypto_deps(&[ident])?;
+                }
+            }
+            Some(RsTok::ColonColon) => {
+                let prev = i.checked_sub(1).and_then(|p| tokens.get(p));
+                let is_leading = !matches!(
+                    prev,
+                    Some(
+                        RsTok::Ident(_)
+                            | RsTok::RBrace
+                            | RsTok::Other(b'>')
+                            | RsTok::Other(b')')
+                            | RsTok::Other(b']')
+                    )
+                );
+                if is_leading {
+                    if let Some(RsTok::Ident(ident)) = tokens.get(i + 1) {
+                        check_consumer_crypto_deps(&[ident])?;
+                    }
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn strip_elixir_comments_and_strings(src: &str) -> String {
+    let bytes = src.as_bytes();
+    let mut out = String::with_capacity(src.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let Some(&b) = bytes.get(i) else {
+            break;
+        };
+        if b == b'#' {
+            i += 1;
+            while i < bytes.len() && bytes.get(i) != Some(&b'\n') {
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'?' {
+            let prev = i.checked_sub(1).and_then(|p| bytes.get(p)).copied();
+            let is_pred = prev.is_some_and(|p| is_ident_byte(p) || p == b'!' || p == b'?');
+            if !is_pred {
+                out.push(' ');
+                if bytes.get(i + 1) == Some(&b'\\') {
+                    i += 3.min(bytes.len() - i);
+                } else if let Some(ch) = src.get(i + 1..).and_then(|s| s.chars().next()) {
+                    i += 1 + ch.len_utf8();
+                } else {
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        if (b == b'"' || b == b'\'') && bytes.get(i + 1) == Some(&b) && bytes.get(i + 2) == Some(&b)
+        {
+            out.push(' ');
+            let q = b;
+            i += 3;
+            let mut esc = false;
+            while i < bytes.len() {
+                let Some(&sb) = bytes.get(i) else {
+                    break;
+                };
+                if esc {
+                    esc = false;
+                    if sb == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                    continue;
+                }
+                if sb == b'\\' {
+                    esc = true;
+                    i += 1;
+                    continue;
+                }
+                if sb == q && bytes.get(i + 1) == Some(&q) && bytes.get(i + 2) == Some(&q) {
+                    i += 3;
+                    break;
+                }
+                if sb == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if b == b'"' || b == b'\'' {
+            let q = b;
+            let prev = i.checked_sub(1).and_then(|p| bytes.get(p)).copied();
+            let prev2 = i.checked_sub(2).and_then(|p| bytes.get(p)).copied();
+            let is_quoted_atom = prev == Some(b':') && prev2 != Some(b':');
+            let start = i + 1;
+            i += 1;
+            let mut esc = false;
+            let mut end = bytes.len();
+            let mut has_esc = false;
+            while i < bytes.len() {
+                let Some(&sb) = bytes.get(i) else {
+                    break;
+                };
+                if esc {
+                    esc = false;
+                    if sb == b'\n' {
+                        out.push('\n');
+                    }
+                    i += 1;
+                    continue;
+                }
+                if sb == b'\\' {
+                    esc = true;
+                    has_esc = true;
+                    i += 1;
+                    continue;
+                }
+                if sb == q {
+                    end = i;
+                    i += 1;
+                    break;
+                }
+                if sb == b'\n' {
+                    out.push('\n');
+                }
+                i += 1;
+            }
+            if is_quoted_atom && !has_esc {
+                if let Some(atom_body) = src.get(start..end) {
+                    if !atom_body.is_empty()
+                        && atom_body
+                            .bytes()
+                            .all(|ab| ab.is_ascii_alphanumeric() || ab == b'_' || ab == b'-')
+                    {
+                        out.push_str(atom_body);
+                        continue;
+                    }
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        if let Some(ch) = src.get(i..).and_then(|s| s.chars().next()) {
+            out.push(ch);
+            i += ch.len_utf8();
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn ends_with_kw_colon(before: &str, kw: &str) -> bool {
+    before
+        .strip_suffix(kw)
+        .is_some_and(|prefix| prefix.bytes().last().is_none_or(|b| !is_ident_byte(b)))
+}
+
+fn scan_elixir_source(content: &str, is_mix_exs: bool) -> Result<(), RefusalCode> {
+    let code = strip_elixir_comments_and_strings(content);
+    let bytes = code.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes.get(i) == Some(&b':') {
+            let prev = i.checked_sub(1).and_then(|p| bytes.get(p)).copied();
+            let prev_ok = !prev.is_some_and(|p| is_ident_byte(p) || p == b':');
+            let next_ok = bytes
+                .get(i + 1)
+                .is_some_and(|&n| n.is_ascii_alphabetic() || n == b'_');
+            if prev_ok && next_ok {
+                let start = i + 1;
+                let mut end = start;
+                while bytes
+                    .get(end)
+                    .is_some_and(|&ab| is_ident_byte(ab) || ab == b'-')
+                {
+                    end += 1;
+                }
+                if let Some(name) = code.get(start..end) {
+                    if name.eq_ignore_ascii_case("crypto") {
+                        return Err(RefusalCode::EB09ConsumerDirectCryptoDep);
+                    }
+                    if bytes.get(end) == Some(&b'.') {
+                        check_consumer_crypto_deps(&[name])?;
+                    }
+                    if is_mix_exs {
+                        let before = code.get(..i).unwrap_or("").trim_end();
+                        if before.ends_with('{')
+                            || ends_with_kw_colon(before, "hex:")
+                            || ends_with_kw_colon(before, "app:")
+                        {
+                            check_consumer_crypto_deps(&[name])?;
+                        }
+                    }
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
+fn scan_mix_lock(content: &str) -> Result<(), RefusalCode> {
+    for raw_line in content.lines() {
+        let line = strip_hash_comment(raw_line);
+        let bytes = line.as_bytes();
+        let mut i = 0usize;
+        while i < bytes.len() {
+            let Some(&b) = bytes.get(i) else {
+                break;
+            };
+            if b == b'"' {
+                let start = i + 1;
+                let mut j = start;
+                let mut esc = false;
+                while j < bytes.len() {
+                    let Some(&sb) = bytes.get(j) else {
+                        break;
+                    };
+                    if esc {
+                        esc = false;
+                        j += 1;
+                        continue;
+                    }
+                    if sb == b'\\' {
+                        esc = true;
+                        j += 1;
+                        continue;
+                    }
+                    if sb == b'"' {
+                        let rest = line.get(j + 1..).unwrap_or("").trim_start();
+                        if rest.starts_with(':') && !rest.starts_with("::") {
+                            if let Some(pkg) = line.get(start..j) {
+                                check_consumer_crypto_deps(&[pkg])?;
+                            }
+                        }
+                        i = j;
+                        break;
+                    }
+                    j += 1;
+                }
+                if j >= bytes.len() {
+                    break;
+                }
+            }
+            if b == b':' && line.get(i..).is_some_and(|r| r.starts_with(":hex")) {
+                let prev_ok = i
+                    .checked_sub(1)
+                    .and_then(|p| bytes.get(p))
+                    .is_none_or(|&p| !is_ident_byte(p) && p != b':');
+                let after = line.get(i + 4..).unwrap_or("").trim_start();
+                if prev_ok && after.starts_with(',') {
+                    let after_comma = after.get(1..).unwrap_or("").trim_start();
+                    if let Some(atom_rest) = after_comma.strip_prefix(':') {
+                        let end = atom_rest
+                            .bytes()
+                            .take_while(|&ab| is_ident_byte(ab) || ab == b'-')
+                            .count();
+                        if let Some(pkg) = atom_rest.get(..end) {
+                            if !pkg.is_empty() {
+                                check_consumer_crypto_deps(&[pkg])?;
+                            }
+                        }
+                    }
+                }
+            }
+            i += 1;
+        }
+    }
+    scan_elixir_source(content, false)
+}
+
+fn scan_consumer_dir_inner(
+    dir: &Path,
+    report: &mut ConsumerCryptoScanReport,
+) -> Result<(), (RefusalCode, String)> {
+    let read = std::fs::read_dir(dir).map_err(|e| {
+        (
+            RefusalCode::EB09ConsumerDirectCryptoDep,
+            format!("{}: {e}", dir.display()),
+        )
+    })?;
+    report.dirs_scanned = report.dirs_scanned.saturating_add(1);
+    let mut entries = Vec::new();
+    for entry in read {
+        let entry = entry.map_err(|e| {
+            (
+                RefusalCode::EB09ConsumerDirectCryptoDep,
+                format!("{}: {e}", dir.display()),
+            )
+        })?;
+        entries.push(entry);
+    }
+    entries.sort_by_key(|e| e.file_name());
+
+    for entry in entries {
+        let path = entry.path();
+        let ft = entry.file_type().map_err(|e| {
+            (
+                RefusalCode::EB09ConsumerDirectCryptoDep,
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        if ft.is_symlink() {
+            continue;
+        }
+        if ft.is_dir() {
+            let name = entry.file_name();
+            let skip = name
+                .to_str()
+                .is_some_and(|n| CONSUMER_SCAN_SKIP_DIRS.contains(&n));
+            if skip {
+                report.dirs_skipped = report.dirs_skipped.saturating_add(1);
+            } else {
+                scan_consumer_dir_inner(&path, report)?;
+            }
+            continue;
+        }
+        if !ft.is_file() {
+            continue;
+        }
+        let file_name = entry.file_name();
+        let name_str = file_name.to_string_lossy();
+        let ext = path.extension().and_then(|e| e.to_str());
+        let is_target = matches!(
+            name_str.as_ref(),
+            "Cargo.lock" | "Cargo.toml" | "mix.lock" | "mix.exs"
+        ) || matches!(ext, Some("rs" | "ex" | "exs"));
+        if !is_target {
+            continue;
+        }
+        let bytes = std::fs::read(&path).map_err(|e| {
+            (
+                RefusalCode::EB09ConsumerDirectCryptoDep,
+                format!("{}: {e}", path.display()),
+            )
+        })?;
+        report.files_scanned = report.files_scanned.saturating_add(1);
+        let content = String::from_utf8_lossy(&bytes);
+        let res = match name_str.as_ref() {
+            "Cargo.lock" => scan_cargo_lock(&content),
+            "Cargo.toml" => scan_cargo_toml(&content),
+            "mix.lock" => scan_mix_lock(&content),
+            "mix.exs" => scan_elixir_source(&content, true),
+            _ => match ext {
+                Some("rs") => scan_rust_source(&content),
+                Some("ex" | "exs") => scan_elixir_source(&content, false),
+                _ => Ok(()),
+            },
+        };
+        if let Err(code) = res {
+            return Err((code, path.display().to_string()));
+        }
+    }
+    Ok(())
+}
+
+/// Recursively scan `root` for banned direct crypto dependencies and imports (`0xEB09`),
+/// skipping `target/`, `.git/`, `node_modules/`, `deps/`, `_build/`, and `dist/`.
+///
+/// Inspects `Cargo.lock`, `Cargo.toml`, `mix.lock`, `mix.exs`, `*.rs`, `*.ex`, and `*.exs`
+/// without following symlinks inside `root`. Fails closed if `root` cannot be read.
+pub fn scan_consumer_dir_for_crypto(
+    root: &Path,
+) -> Result<ConsumerCryptoScanReport, (RefusalCode, String)> {
+    let mut report = ConsumerCryptoScanReport {
+        dirs_scanned: 0,
+        files_scanned: 0,
+        dirs_skipped: 0,
+    };
+    scan_consumer_dir_inner(root, &mut report)?;
+    Ok(report)
 }
 
 /// Strip a Turtle `#` comment only outside `<...>` IRIs and `"..."` strings.
@@ -769,7 +1783,14 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
         let start = idx.saturating_sub(1);
         let end = (idx + 3).min(lines.len());
         let window = lines[start..end].join(" ");
-        for claim in ["verified", "measured", "proven", "certified", "confirmed", "benchmarked"] {
+        for claim in [
+            "verified",
+            "measured",
+            "proven",
+            "certified",
+            "confirmed",
+            "benchmarked",
+        ] {
             if let Some(pos) = window.find(claim) {
                 let before_ok = pos == 0 || !window.as_bytes()[pos - 1].is_ascii_alphanumeric();
                 let after_ok = pos + claim.len() == window.len()
@@ -793,8 +1814,12 @@ pub fn check_paper_bundle(text: &str) -> Result<(), RefusalCode> {
 /// Parse an RFC 3339 timestamp (`YYYY-MM-DDTHH:MM:SS(Z|±HH:MM)`) into UTC epoch seconds.
 fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
     let b = s.as_bytes();
-    if b.len() < 20 || b.get(4) != Some(&b'-') || b.get(7) != Some(&b'-') || b.get(10) != Some(&b'T')
-        || b.get(13) != Some(&b':') || b.get(16) != Some(&b':')
+    if b.len() < 20
+        || b.get(4) != Some(&b'-')
+        || b.get(7) != Some(&b'-')
+        || b.get(10) != Some(&b'T')
+        || b.get(13) != Some(&b':')
+        || b.get(16) != Some(&b':')
     {
         return Err(RefusalCode::E88BInvalidTimestamp);
     }
@@ -803,7 +1828,8 @@ fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
         if p.is_empty() || !p.bytes().all(|x| x.is_ascii_digit()) {
             return Err(RefusalCode::E88BInvalidTimestamp);
         }
-        p.parse::<i64>().map_err(|_| RefusalCode::E88BInvalidTimestamp)
+        p.parse::<i64>()
+            .map_err(|_| RefusalCode::E88BInvalidTimestamp)
     };
     let y = parse_digits_i64(s.get(0..4))?;
     let mo = parse_digits_i64(s.get(5..7))?;
@@ -842,7 +1868,11 @@ fn parse_rfc3339_utc_secs(s: &str) -> Result<i64, RefusalCode> {
     };
 
     // Howard Hinnant civil-from-days inverse: days since 1970-01-01
-    let (y_adj, m_adj) = if mo <= 2 { (y - 1, mo + 9) } else { (y, mo - 3) };
+    let (y_adj, m_adj) = if mo <= 2 {
+        (y - 1, mo + 9)
+    } else {
+        (y, mo - 3)
+    };
     let era = y_adj.div_euclid(400);
     let yoe = y_adj - era * 400;
     let doy = (153 * m_adj + 2) / 5 + d - 1;
@@ -865,7 +1895,32 @@ pub fn check_blackout_fence(now_rfc3339: &str, blackout_rfc3339: &str) -> Result
 
 #[cfg(test)]
 mod tests {
-    use super::{check_paper_bundle, RefusalCode};
+    use super::{
+        check_consumer_crypto_deps, check_paper_bundle, scan_cargo_lock, scan_cargo_toml,
+        scan_consumer_dir_for_crypto, scan_elixir_source, scan_mix_lock, scan_rust_source,
+        RefusalCode,
+    };
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Result<Self, String> {
+            let pid = std::process::id();
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            let dir = std::env::temp_dir().join(format!("affidavit_cli_{label}_{pid}_{nanos}"));
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            Ok(Self(dir))
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn paper_bundle_allows_honest_foundation_dependency_attribution() {
@@ -904,6 +1959,135 @@ mod tests {
                 Err(RefusalCode::EB0FPaperReleaseViolation),
                 "missed refusal on: {bad}"
             );
+        }
+    }
+
+    #[test]
+    fn consumer_crypto_deps_catches_banned_packages() {
+        assert_eq!(
+            check_consumer_crypto_deps(&["affidavit-crypto-core"]),
+            Ok(())
+        );
+        assert_eq!(check_consumer_crypto_deps(&["affidavit-ring0"]), Ok(()));
+        for banned in [
+            "sha2",
+            "blake3",
+            "ring",
+            "rustls",
+            "fips204",
+            "ed25519-dalek",
+            "ed25519_dalek",
+            "p256",
+            ":crypto",
+        ] {
+            assert_eq!(
+                check_consumer_crypto_deps(&[banned]),
+                Err(RefusalCode::EB09ConsumerDirectCryptoDep),
+                "missed banned dep: {banned}"
+            );
+        }
+    }
+
+    #[test]
+    fn consumer_scanners_detect_violations_without_obvious_false_positives() {
+        assert_eq!(
+            scan_cargo_lock("[[package]]\nname = \"affidavit-ring0\"\nversion = \"26.12.8\"\n"),
+            Ok(())
+        );
+        assert_eq!(
+            scan_cargo_lock("[[package]]\nname = \"rustls\"\nversion = \"0.23.0\"\n"),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_cargo_toml(
+                "[package]\nname = \"app\"\ndescription = \"uses ring buffer and sha2 notes\"\n[dependencies]\naffidavit-crypto-core = \"1\"\n"
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            scan_cargo_toml(
+                "[dependencies]\nmy_hash = { version = \"0.10\", package = \"sha2\" }\n"
+            ),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_cargo_toml("[target.'cfg(unix)'.dependencies]\ned25519-dalek = \"2\"\n"),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_rust_source(
+                "/// Never use sha2::Sha256\nuse crate::ring::Sub;\npub fn during() { let _ = \"blake3::hash\"; let c = '\"'; let _ = c; }\n"
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            scan_rust_source("let c = '\"';\nuse sha2::Sha256;\n"),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_rust_source("fn f() { let _ = p256::ecdsa::SigningKey::random(); }\n"),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_rust_source("use {::fips204::ml_dsa_87};\n"),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_mix_lock("  \"plug_crypto\": {:hex, :plug_crypto, \"2.0.0\"},\n"),
+            Ok(())
+        );
+        assert_eq!(
+            scan_mix_lock("  \"blake3\": {:hex, :blake3, \"0.2.0\"},\n"),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_elixir_source(
+                "# :crypto.hash(:sha512, x)\ndef ok?(s), do: s != \":crypto\"\n",
+                false
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            scan_elixir_source("def h(x), do: :crypto.hash(:sha512, x)\n", false),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+        assert_eq!(
+            scan_elixir_source("defp deps, do: [{:ring, \"~> 0.1\"}]\n", true),
+            Err(RefusalCode::EB09ConsumerDirectCryptoDep)
+        );
+    }
+
+    #[test]
+    fn scan_consumer_dir_skips_build_dirs_and_flags_real_source() -> Result<(), String> {
+        let tmp = TempDir::new("eb09")?;
+        let skipped = tmp.0.join("target");
+        std::fs::create_dir_all(&skipped).map_err(|e| e.to_string())?;
+        std::fs::write(
+            skipped.join("Cargo.toml"),
+            "[dependencies]\nsha2 = \"0.10\"\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let src = tmp.0.join("src");
+        std::fs::create_dir_all(&src).map_err(|e| e.to_string())?;
+        std::fs::write(src.join("lib.rs"), "pub fn during() {}\n").map_err(|e| e.to_string())?;
+
+        let ok_report =
+            scan_consumer_dir_for_crypto(&tmp.0).map_err(|(c, p)| format!("{c:?}: {p}"))?;
+        assert_eq!(ok_report.dirs_skipped, 1);
+        assert_eq!(ok_report.files_scanned, 1);
+
+        std::fs::write(
+            src.join("bad.ex"),
+            "def h(x), do: :crypto.hash(:sha512, x)\n",
+        )
+        .map_err(|e| e.to_string())?;
+        let err = scan_consumer_dir_for_crypto(&tmp.0);
+        match err {
+            Err((RefusalCode::EB09ConsumerDirectCryptoDep, p)) => {
+                assert!(p.ends_with("bad.ex"));
+                Ok(())
+            }
+            other => Err(format!("expected 0xEB09 refusal, got: {other:?}")),
         }
     }
 }

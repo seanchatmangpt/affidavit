@@ -5,6 +5,10 @@
 // registry_artifacts.rs, wasm_abi.rs.
 
 #![cfg(not(target_arch = "wasm32"))]
+// Remaining `.unwrap()`/`.expect()` calls in this 2,295-line consolidated test
+// file are kept under an explicit allow; `indexing_slicing` and
+// `manual_is_multiple_of` remain denied and fixed in place.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 mod common;
 
@@ -173,7 +177,8 @@ mod crypto_abi {
         assert_eq!(req(&pk, &sig, "msg")["valid"], true);
         for i in [0usize, sig.len() / 2, sig.len() - 1] {
             let mut t = sig.to_vec();
-            t[i] ^= 0x80;
+            *t.get_mut(i)
+                .unwrap_or_else(|| panic!("sig index {i} out of bounds")) ^= 0x80;
             assert_eq!(
                 req(&pk, &t, "msg")["valid"],
                 false,
@@ -186,7 +191,7 @@ mod crypto_abi {
             "message flip accepted"
         );
         let mut bad_pk = pk.to_vec();
-        bad_pk[0] ^= 0x01;
+        *bad_pk.first_mut().unwrap_or_else(|| panic!("empty pk")) ^= 0x01;
         assert_eq!(
             req(&bad_pk, &sig, "msg")["valid"],
             false,
@@ -207,7 +212,7 @@ mod crypto_abi {
         let (sk, pk) = mldsa87_keygen(&[3u8; 32]);
         let msig = mldsa87_sign(&sk, b"msg", b"c", SignMode::Deterministic).unwrap();
         let mut mflip = msig.to_vec();
-        mflip[7] ^= 0x01;
+        *mflip.get_mut(7).unwrap_or_else(|| panic!("sig len <= 7")) ^= 0x01;
         let cases: Vec<(&str, Value, bool)> = vec![
             (
                 "es256 retired",
@@ -314,7 +319,7 @@ mod crypto_abi {
     #[test]
     fn the_abi_stays_total_over_hostile_inputs() {
         for junk in [
-            &b""[..],
+            b"".as_slice(),
             b"\xff\xfe",
             b"{\"op\":\"verify_signature\"}",
             b"{\"op\":\"derive_subject_digest\",\"domain_tag\":\"\\\"\",\"subject_hex\":\"00\"}",
@@ -897,8 +902,11 @@ mod jcs_parity {
         }
 
         // The lawful sibling-name row canonicalizes untouched.
-        let (canonical, _) = call_jcs(corpus[4].twin);
-        assert_eq!(canonical, corpus[4].twin);
+        let lawful = corpus
+            .get(4)
+            .unwrap_or_else(|| panic!("missing lawful control row"));
+        let (canonical, _) = call_jcs(lawful.twin);
+        assert_eq!(canonical, lawful.twin);
 
         // Vacuity sweep: this court can fail in both directions — stripping the
         // scan flips every refusal row, and a scan that refused a lawful row
@@ -1020,7 +1028,7 @@ pub extern "C" fn probe_len() -> u32 {
                 bytes.len()
             );
             let engine = wasmi::Engine::default();
-            let module = wasmi::Module::new(&engine, &bytes[..])
+            let module = wasmi::Module::new(&engine, bytes.as_slice())
                 .unwrap_or_else(|e| panic!("wasmi rejects probe module for {target}: {e}"));
             let mut store = wasmi::Store::new(&engine, ());
             let instance = wasmi::Linker::<()>::new(&engine)
@@ -1063,7 +1071,8 @@ pub extern "C" fn probe_len() -> u32 {
                 // Flip leg: linkme now supports wasm — demand runtime proof.
                 let bytes = std::fs::read(wasm_artifact(&dir, target, "linkme_probe")).unwrap();
                 let engine = wasmi::Engine::default();
-                let module = wasmi::Module::new(&engine, &bytes[..]).expect("module validates");
+                let module =
+                    wasmi::Module::new(&engine, bytes.as_slice()).expect("module validates");
                 let mut store = wasmi::Store::new(&engine, ());
                 let instance = wasmi::Linker::<()>::new(&engine)
                     .instantiate_and_start(&mut store, &module)
@@ -1268,7 +1277,7 @@ mod op_differential {
     fn every_error_code_the_module_emits_is_declared() {
         let mut h = Host::new();
         for raw in [
-            &b"junk"[..],
+            b"junk".as_slice(),
             b"{}",
             br#"{"op":"nope"}"#,
             br#"{"op":"verify"}"#,
@@ -1348,7 +1357,7 @@ mod pqc_abi {
     fn pqc_verify_refuses_a_single_flipped_bit() {
         let (pk, sk) = keypair();
         let mut sig = sign(&sk, b"envelope bytes", b"");
-        sig[0] ^= 0x01;
+        *sig.first_mut().unwrap_or_else(|| panic!("empty sig")) ^= 0x01;
         let (r, _) = run(json!({
             "op": "pqc_verify",
             "msg_hex": hex_encode(b"envelope bytes"),
@@ -1450,7 +1459,7 @@ mod pqc_abi {
         let (pk, sk) = keypair();
         let events = json!([{"event_type": "build", "payload": "pqc-sealed"}]);
         let mut sig = sign(&sk, &bound_bytes(&events), b"");
-        sig[100] ^= 0x02;
+        *sig.get_mut(100).unwrap_or_else(|| panic!("sig len <= 100")) ^= 0x02;
         let (r, _) = run(json!({
             "op": "pqc_assemble",
             "events": events,
@@ -1539,11 +1548,13 @@ mod pqc_abi {
         let sig = sign(&sk, b"envelope bytes", b"");
         let ctx_sig = sign(&sk, b"envelope bytes", b"affidavit-core/seal/v2");
         let mut flipped = sig.clone();
-        flipped[0] ^= 0x01;
+        *flipped.first_mut().unwrap_or_else(|| panic!("empty sig")) ^= 0x01;
         let events = json!([{"event_type": "build", "payload": "pqc-sealed"}]);
         let asm_sig = sign(&sk, &bound_bytes(&events), b"");
         let mut asm_flipped = asm_sig.clone();
-        asm_flipped[100] ^= 0x02;
+        *asm_flipped
+            .get_mut(100)
+            .unwrap_or_else(|| panic!("sig len <= 100")) ^= 0x02;
 
         let verify = |msg: &str, sig: &[u8], ctx: Option<&str>| {
             let mut v = json!({
@@ -1782,7 +1793,7 @@ mod registry_artifacts {
         let _host = common::Host::new();
         let bytes = std::fs::read(common::wasm_path()).unwrap();
         let engine = wasmi::Engine::default();
-        let module = wasmi::Module::new(&engine, &bytes[..]).unwrap();
+        let module = wasmi::Module::new(&engine, bytes.as_slice()).unwrap();
         let mut exports: Vec<String> = module
             .exports()
             .filter(|e| e.ty().func().is_some())
@@ -1819,12 +1830,14 @@ mod registry_artifacts {
                 continue;
             }
             let f: Vec<&str> = t.split_whitespace().collect();
-            assert_eq!(f.len(), 4, "malformed ARTIFACTS.sha256 line: {t:?}");
-            if f[0] == kind {
+            let &[line_kind, digest, size, name] = f.as_slice() else {
+                panic!("malformed ARTIFACTS.sha256 line: {t:?}");
+            };
+            if line_kind == kind {
                 found.push(PinLine {
-                    digest: f[1].to_string(),
-                    size: f[2].to_string(),
-                    name: f[3].to_string(),
+                    digest: digest.to_string(),
+                    size: size.to_string(),
+                    name: name.to_string(),
                 });
             }
         }
@@ -2109,7 +2122,10 @@ mod wasm_abi {
         let mut h = Host::new();
         let stored = golden()["chain_hash"].as_str().unwrap().to_string();
         let mut events = oracle_events();
-        events[1]["event_type"] = json!("tampered");
+        events
+            .get_mut(1)
+            .unwrap_or_else(|| panic!("oracle_events has < 2 events"))["event_type"] =
+            json!("tampered");
         let recomputed = oracle_chain(&events);
         assert_ne!(recomputed, stored, "the mutation must move the chain hash");
         let v = h.call(json!({"op": "verify", "receipt": receipt_of(events, &stored)}));
@@ -2247,7 +2263,7 @@ mod wasm_abi {
     fn errors_cross_the_boundary_as_structured_json() {
         let mut h = Host::new();
         for (raw, code) in [
-            (&b"garbage"[..], "bad_json"),
+            (b"garbage".as_slice(), "bad_json"),
             (b"{}", "missing_field"),
             (br#"{"op":"nope"}"#, "unknown_op"),
             (b"", "bad_json"),
@@ -2283,7 +2299,11 @@ mod wasm_abi {
         let mut h = Host::new();
         let events: Vec<Value> = (0..2000)
             .map(|i| {
-                let ty = ["build", "test", "deploy"][i % 3];
+                let ty = match i % 3 {
+                    0 => "build",
+                    1 => "test",
+                    _ => "deploy",
+                };
                 json!({"event_type": ty, "payload": format!("p{i}")})
             })
             .collect();

@@ -140,7 +140,8 @@ pub mod canonical_time {
     const MS_PER_DAY: i64 = 24 * MS_PER_HOUR;
 
     fn is_leap(y: i64) -> bool {
-        (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+        let abs = y.unsigned_abs();
+        (abs.is_multiple_of(4) && !abs.is_multiple_of(100)) || abs.is_multiple_of(400)
     }
 
     fn days_in_month(y: i64, m: i64) -> i64 {
@@ -288,8 +289,11 @@ pub mod canonical_time {
         }
 
         let days = days_from_civil(year, month, day);
-        let local =
-            days * MS_PER_DAY + hour * MS_PER_HOUR + minute * MS_PER_MIN + second * MS_PER_SEC + millis;
+        let local = days * MS_PER_DAY
+            + hour * MS_PER_HOUR
+            + minute * MS_PER_MIN
+            + second * MS_PER_SEC
+            + millis;
         local.checked_sub(offset_ms)
     }
 
@@ -528,7 +532,8 @@ pub mod causal_graph {
                     continue;
                 }
                 state.insert(root, Visit::Active);
-                let mut stack: Vec<(K, std::vec::IntoIter<K>)> = vec![(root, self.successors(root))];
+                let mut stack: Vec<(K, std::vec::IntoIter<K>)> =
+                    vec![(root, self.successors(root))];
                 while let Some((node, children)) = stack.last_mut() {
                     let node = *node;
                     match children.next() {
@@ -756,7 +761,9 @@ pub mod configsec_mu_mem {
                 return Err(ConfigSecMemError::e80c("slab is not dump-excluded"));
             }
             if !self.read_only {
-                return Err(ConfigSecMemError::e80c("slab is writable (PROT_READ missing)"));
+                return Err(ConfigSecMemError::e80c(
+                    "slab is writable (PROT_READ missing)",
+                ));
             }
             Ok(())
         }
@@ -812,7 +819,7 @@ pub mod configsec_mu_mem {
         pub fn active_slab(&self) -> Arc<MuMemSlab> {
             self.active
                 .read()
-                .expect("MuMemDualGen lock poisoned")
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .clone()
         }
 
@@ -823,7 +830,10 @@ pub mod configsec_mu_mem {
         /// Atomically swap in `next`, then zeroize + drop the previous generation once readers release.
         pub fn swap(&self, next: MuMemSlab) -> Result<(), ConfigSecMemError> {
             next.verify_hardened()?;
-            let mut guard = self.active.write().expect("MuMemDualGen lock poisoned");
+            let mut guard = self
+                .active
+                .write()
+                .map_err(|_| ConfigSecMemError::e80c("MuMemDualGen lock poisoned"))?;
             *guard = Arc::new(next);
             Ok(())
         }
@@ -1067,7 +1077,10 @@ pub mod event_builder {
         ///
         /// Returns `Err` when [`build_event`] rejects the event (e.g. an empty
         /// `event_type`, or an object reference with an empty id or type).
-        pub fn build(self, counter: &mut SeqCounter) -> Result<OperationEvent, crate::ocel::OcelError> {
+        pub fn build(
+            self,
+            counter: &mut SeqCounter,
+        ) -> Result<OperationEvent, crate::ocel::OcelError> {
             build_event(&self.event_type, self.objects, &self.payload, counter)
         }
     }
@@ -1231,16 +1244,16 @@ pub mod hlc {
             let physical_ms = now.max(self.last.physical_ms).max(received.physical_ms);
             // Saturating at the u32 logical ceiling keeps the causal order total
             // (timestamps remain comparable); overflow can never panic here.
-            let logical = if physical_ms == self.last.physical_ms && physical_ms == received.physical_ms
-            {
-                self.last.logical.max(received.logical).saturating_add(1)
-            } else if physical_ms == self.last.physical_ms {
-                self.last.logical.saturating_add(1)
-            } else if physical_ms == received.physical_ms {
-                received.logical.saturating_add(1)
-            } else {
-                0
-            };
+            let logical =
+                if physical_ms == self.last.physical_ms && physical_ms == received.physical_ms {
+                    self.last.logical.max(received.logical).saturating_add(1)
+                } else if physical_ms == self.last.physical_ms {
+                    self.last.logical.saturating_add(1)
+                } else if physical_ms == received.physical_ms {
+                    received.logical.saturating_add(1)
+                } else {
+                    0
+                };
             self.last = HlcTimestamp {
                 physical_ms,
                 logical,
@@ -1665,9 +1678,12 @@ pub mod visualize {
         }
 
         // 2. Build edges from consecutive event pairs
-        for i in 0..receipt.events.len().saturating_sub(1) {
-            let from_type = receipt.events[i].event_type.clone();
-            let to_type = receipt.events[i + 1].event_type.clone();
+        for pair in receipt.events.windows(2) {
+            let (Some(from_event), Some(to_event)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            let from_type = from_event.event_type.clone();
+            let to_type = to_event.event_type.clone();
 
             let edge = edges
                 .entry((from_type.clone(), to_type.clone()))

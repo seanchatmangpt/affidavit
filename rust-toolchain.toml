@@ -3,4 +3,5 @@
 # Reproducibility is part of receipt identity; do not float this silently.
 channel = "nightly-2026-08-12"
 components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown", "wasm32-wasip1"]
 profile = "minimal"

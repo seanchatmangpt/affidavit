@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate shell completions (bash/zsh/fish/PowerShell/Nushell) for the `affi` CLI.
 
-Single source of truth: the static REGISTRY in src/registry.rs. This script
+Single source of truth: the static REGISTRY in `pub mod registry` of
+src/governance_and_runtime.rs. This script
 parses the `VerbEntry::new(...)` rows out of it (same text format the
 registry's own drift tests parse) and emits completions/affi.bash,
 completions/affi.zsh, completions/affi.fish, completions/affi.ps1 and
@@ -27,7 +28,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-REGISTRY_PATH = REPO_ROOT / "src" / "registry.rs"
+REGISTRY_PATH = REPO_ROOT / "src" / "governance_and_runtime.rs"
 COMPLETIONS_DIR = REPO_ROOT / "completions"
 
 # One `VerbEntry::new("verb", "noun", VerbGroup::Group, "summary", &[...])`
@@ -62,9 +63,43 @@ def rust_unescape(literal: str) -> str:
     return "".join(out)
 
 
+def extract_registry_slice(src: str) -> str:
+    """Slice `src` to the `REGISTRY` array body inside `pub mod registry`."""
+    mod_match = re.search(r"^pub mod registry\s*\{", src, re.MULTILINE)
+    if mod_match is None:
+        sys.exit(
+            f"REFUSED_NO_REGISTRY_MODULE: could not find `pub mod registry {{` "
+            f"in {REGISTRY_PATH}."
+        )
+    mod_src = src[mod_match.end():]
+    next_mod = re.search(r"^pub mod \w+\s*\{", mod_src, re.MULTILINE)
+    if next_mod is not None:
+        mod_src = mod_src[:next_mod.start()]
+    reg_match = re.search(
+        r"^([ \t]*)pub static REGISTRY:\s*&\[VerbEntry\]\s*=\s*&\[",
+        mod_src,
+        re.MULTILINE,
+    )
+    if reg_match is None:
+        sys.exit(
+            f"REFUSED_NO_REGISTRY_ARRAY: could not find `pub static REGISTRY: "
+            f"&[VerbEntry] = &[` in `pub mod registry` of {REGISTRY_PATH}."
+        )
+    indent = reg_match.group(1)
+    reg_src = mod_src[reg_match.end():]
+    end_match = re.search(rf"^{re.escape(indent)}\];", reg_src, re.MULTILINE)
+    if end_match is None:
+        sys.exit(
+            f"REFUSED_UNTERMINATED_REGISTRY_ARRAY: could not find closing `];` "
+            f"for `REGISTRY` in {REGISTRY_PATH}."
+        )
+    return reg_src[:end_match.start()]
+
+
 def parse_registry() -> list[dict[str, str]]:
     """Return one row per REGISTRY entry: verb, noun, group, summary."""
     src = REGISTRY_PATH.read_text(encoding="utf-8")
+    registry_src = extract_registry_slice(src)
     rows = [
         {
             "verb": rust_unescape(verb),
@@ -72,7 +107,7 @@ def parse_registry() -> list[dict[str, str]]:
             "group": group,
             "summary": rust_unescape(summary),
         }
-        for verb, noun, group, summary in ENTRY_RE.findall(src)
+        for verb, noun, group, summary in ENTRY_RE.findall(registry_src)
     ]
     if not rows:
         sys.exit(
@@ -101,7 +136,7 @@ def header(shell_filename: str, first_line: str, verb_count: int, noun_count: in
         "#",
         "# GENERATED FILE — DO NOT EDIT.",
         "# Generator: python3 scripts/generate_completions.py",
-        f"# Source: src/registry.rs — Registry verbs: {verb_count}, Registry nouns: {noun_count}",
+        f"# Source: src/governance_and_runtime.rs (pub mod registry) — Registry verbs: {verb_count}, Registry nouns: {noun_count}",
         "# Regenerate after every registry change; tests/completions_drift.rs enforces it.",
     ]
     return "\n".join(lines)
@@ -148,7 +183,7 @@ def emit_bash(nouns: dict[str, list[dict[str, str]]]) -> str:
         '        prev="${COMP_WORDS[COMP_CWORD-1]}"',
         "    fi",
         "",
-        "    # Nouns (top-level subcommands), then verbs per noun — from src/registry.rs.",
+        "    # Nouns (top-level subcommands), then verbs per noun — from src/governance_and_runtime.rs (pub mod registry).",
         f'    local nouns="{shell_quote_single(" ".join(nouns))}"',
         "",
     ]
@@ -331,7 +366,7 @@ def emit_powershell(nouns: dict[str, list[dict[str, str]]]) -> str:
         "#",
         "# Install: add `. /path/to/completions/affi.ps1` to your $PROFILE.",
         "",
-        "# noun -> ordered (verb -> summary) table, from src/registry.rs.",
+        "# noun -> ordered (verb -> summary) table, from src/governance_and_runtime.rs (pub mod registry).",
         "$script:AffiCompletions = [ordered]@{",
     ]
     for noun, rows in nouns.items():

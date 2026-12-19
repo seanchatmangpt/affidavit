@@ -232,12 +232,6 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha3]
 opt-level = 3
-[profile.dev.package.crypto-bigint]
-opt-level = 3
-[profile.dev.package.elliptic-curve]
-opt-level = 3
-[profile.dev.package.primeorder]
-opt-level = 3
 [profile.dev.package.keccak]
 opt-level = 3
 

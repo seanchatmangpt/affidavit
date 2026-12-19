@@ -320,15 +320,15 @@ gate 05 "ML-KEM-1024 + HKDF-SHA-512; X-Wing removed" \
 gate 06 "LMS no_std verifier" \
   'tests_min 1 -p affidavit-core lms'
 gate 07 "CtrtV2 384 B + bitflip court" \
-  'tests_min 1 -p affidavit-core ctrt_v2 && tests_min 1 --test court_1_bitflip_exhaustive'
+  'tests_min 1 -p affidavit-core ctrt_v2 && tests_min 1 --test crypto_courts court_1_bitflip_exhaustive::'
 gate 08 ".aod v2 Merkle digest" \
   'tests_min 1 -p affidavit-core aod'
 gate 09 "AFFI-HC2 verify strict" \
   'tests_min 1 -p affidavit-core hc2'
 gate 10 "binding record / RDFC refusal / one digest family" \
-  'tests_min 1 -p affidavit-core digest && tests_min 1 --test court_2_nist_acvp_cnsa2'
+  'tests_min 1 -p affidavit-core digest && tests_min 1 --test crypto_courts court_2_nist_acvp_cnsa2::'
 gate 11 "lease burn table + bitmap replay" \
-  'tests_min 1 --test court_4_lease_replay_race'
+  'tests_min 1 --test crypto_courts court_4_lease_replay_race::'
 gate 12 "UsageMeterState + waiver" \
   'tests_min 1 -p affidavit-core meter'
 gate 13 "PCCf single Rust source" \
@@ -337,8 +337,10 @@ gate 14 "refusal registry unified" \
   'tests_min 1 -p affidavit-core refuse && tests_min 1 --lib registry'
 gate 15 "zeroize/subtle sweep; erase verb; no Clone/Debug on secret types (positive-controlled)" \
   'tests_min 1 -p affidavit-core erase && g15neg .'
-gate 16 "CLI verbs parity" \
-  'cargo build --bin affi && cargo test --test completions_drift --test docs_verb_parity --test release_identity --test value_matrix_index'
+# Scope: docs_verb_parity, release_identity, and value_matrix_index were deleted in commit
+# 900f823c with no consolidated replacement; only completions_drift is attested here.
+gate 16 "CLI verbs parity (completions_drift only; 3 deleted targets not attested)" \
+  'cargo build --bin affi && tests_min 1 --test witness_and_receipt_courts completions_drift::'
 # Host dependence removed: the old `[ ! -e $HOME/.venvs/tai-py ]` clause depended on the
 # machine, not the checkout. It is advisory only (below). The ash_a2a checkout must EXIST for
 # the gate to be judged; a missing sibling is FAIL, not PASS.
@@ -355,7 +357,7 @@ gate 18 "DIV-LOUPE-04 row removed (Loupe divergence register; file must exist)" 
 # artifact first so a stale artifact cannot be compared, then requires it to exist. Scope: court 6
 # is native vs wasmi only; the BEAM leg lives in a sibling repo and is NOT attested by this gate.
 gate 19 "five courts + court 6 native/wasmi leg, fresh wasm32 artifact (BEAM leg not attested)" \
-  'cargo build -p affidavit-wasm --release --target wasm32-unknown-unknown && [ -s target/wasm32-unknown-unknown/release/affidavit_wasm.wasm ] && cargo test --test court_1_bitflip_exhaustive --test court_2_nist_acvp_cnsa2 --test court_3_wycheproof_dual_oracle --test court_4_lease_replay_race --test court_5_no_alloc_zero_optionality --test court_6_tri_runtime_parity'
+  'cargo build -p affidavit-wasm --release --target wasm32-unknown-unknown && [ -s target/wasm32-unknown-unknown/release/affidavit_wasm.wasm ] && cargo test --test crypto_courts --test court_5_no_alloc_zero_optionality'
 gate 20 "version bump, DFARS doc, CBOM + receipt present, deny.toml (CNSA map/902(13) not gated)" \
   'g20static . && cargo deny check'
 

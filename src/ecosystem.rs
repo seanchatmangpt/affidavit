@@ -501,7 +501,7 @@ fn validate_member_authority(
 fn require_sorted_requirements(requirements: &[RoleRequirement]) -> Result<(), EcosystemRefusal> {
     if requirements
         .windows(2)
-        .any(|pair| pair[0].role > pair[1].role)
+        .any(|pair| matches!(pair, [a, b] if a.role > b.role))
     {
         Err(EcosystemRefusal::NonCanonicalOrder("requirements"))
     } else {
@@ -534,7 +534,7 @@ fn compare_members(left: &EcosystemMember, right: &EcosystemMember) -> core::cmp
 fn require_sorted_members(members: &[EcosystemMember]) -> Result<(), EcosystemRefusal> {
     if members
         .windows(2)
-        .any(|pair| compare_members(&pair[0], &pair[1]).is_gt())
+        .any(|pair| matches!(pair, [a, b] if compare_members(a, b).is_gt()))
     {
         Err(EcosystemRefusal::NonCanonicalOrder("members"))
     } else {
@@ -891,7 +891,10 @@ mod tests {
     fn duplicate_exact_member_is_typed_refusal() {
         let admitted = admitted_receipt();
         let mut observation = observation(&admitted);
-        observation.members.push(observation.members[0].clone());
+        let Some(first) = observation.members.first().cloned() else {
+            panic!("missing member 0");
+        };
+        observation.members.push(first);
         assert!(matches!(
             certify_ecosystem(&admitted, observation),
             Err(EcosystemRefusal::DuplicateMember { .. })
@@ -902,8 +905,17 @@ mod tests {
     fn one_receipt_cannot_satisfy_two_role_quorums() {
         let admitted = admitted_receipt();
         let mut observation = observation(&admitted);
-        let shared = observation.members[0].standing_receipt.clone();
-        observation.members[1] = EcosystemMember {
+        let Some(shared) = observation
+            .members
+            .first()
+            .map(|member| member.standing_receipt.clone())
+        else {
+            panic!("missing member 0");
+        };
+        let Some(second) = observation.members.get_mut(1) else {
+            panic!("missing member 1");
+        };
+        *second = EcosystemMember {
             role: EcosystemRole::Manufacture,
             standing_receipt: shared,
         };
@@ -974,8 +986,11 @@ mod tests {
             "fixture must produce a distinct admitted chain"
         );
         let mut observation = observation(&admitted);
-        observation.members[0] = EcosystemMember {
-            role: observation.members[0].role,
+        let Some(first) = observation.members.first_mut() else {
+            panic!("missing member 0");
+        };
+        *first = EcosystemMember {
+            role: first.role,
             standing_receipt: member_receipt(&foreign_admitted, "forged/member", Standing::Alive),
         };
         assert!(matches!(
@@ -1000,7 +1015,10 @@ mod tests {
         let admitted = admitted_receipt();
         let receipt = certify_ecosystem(&admitted, observation(&admitted)).expect("receipt");
         let mut json = serde_json::to_value(&receipt).expect("json");
-        json["subject"]["candidate"] = serde_json::Value::String("tampered".to_string());
+        match json.pointer_mut("/subject/candidate") {
+            Some(slot) => *slot = serde_json::Value::String("tampered".to_string()),
+            None => panic!("missing subject.candidate"),
+        }
         assert!(serde_json::from_value::<EcosystemReceipt>(json).is_err());
     }
 
@@ -1008,7 +1026,10 @@ mod tests {
     fn zero_quorum_is_refused_instead_of_becoming_vacuous_success() {
         let admitted = admitted_receipt();
         let mut observation = observation(&admitted);
-        observation.requirements[0].minimum_alive = 0;
+        let Some(first_req) = observation.requirements.first_mut() else {
+            panic!("missing requirement 0");
+        };
+        first_req.minimum_alive = 0;
         assert!(matches!(
             certify_ecosystem(&admitted, observation),
             Err(EcosystemRefusal::ZeroAliveRequirement(_))
@@ -1034,8 +1055,11 @@ mod tests {
 
         // Rewrite the derived topology: claim an unsatisfied role is satisfied.
         let mut coverage = receipt.coverage.clone();
-        coverage[0].alive += 7;
-        coverage[0].satisfied = true;
+        let Some(first_coverage) = coverage.first_mut() else {
+            panic!("missing coverage 0");
+        };
+        first_coverage.alive += 7;
+        first_coverage.satisfied = true;
         assert_ne!(
             coverage, receipt.coverage,
             "the tamper must actually change coverage"
@@ -1080,7 +1104,10 @@ mod tests {
         let admitted = admitted_receipt();
         let mut base = observation(&admitted);
         // Downgrade one member so the honest federation is NOT Alive.
-        base.members[1].standing_receipt =
+        let Some(second) = base.members.get_mut(1) else {
+            panic!("missing member 1");
+        };
+        second.standing_receipt =
             member_receipt(&admitted, "seanchatmangpt/ggen", Standing::PartialAlive);
         let receipt = certify_ecosystem(&admitted, base).expect("certified");
         assert_ne!(
@@ -1123,7 +1150,10 @@ mod tests {
     fn a_forged_standing_cannot_be_deserialized_from_json() {
         let admitted = admitted_receipt();
         let mut base = observation(&admitted);
-        base.members[1].standing_receipt =
+        let Some(second) = base.members.get_mut(1) else {
+            panic!("missing member 1");
+        };
+        second.standing_receipt =
             member_receipt(&admitted, "seanchatmangpt/ggen", Standing::PartialAlive);
         let receipt = certify_ecosystem(&admitted, base).expect("certified");
 

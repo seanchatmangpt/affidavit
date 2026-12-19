@@ -94,17 +94,21 @@ pub mod arena_header {
     const _: () = assert!(offset_of!(ArenaControlHeader, magic) == OFF_MAGIC);
     const _: () = assert!(offset_of!(ArenaControlHeader, spec_major) == OFF_SPEC_MAJOR);
     const _: () = assert!(offset_of!(ArenaControlHeader, cache_line_bytes) == OFF_CACHE_LINE_BYTES);
-    const _: () = assert!(offset_of!(ArenaControlHeader, ring_capacity_log2) == OFF_RING_CAPACITY_LOG2);
+    const _: () =
+        assert!(offset_of!(ArenaControlHeader, ring_capacity_log2) == OFF_RING_CAPACITY_LOG2);
     const _: () =
         assert!(offset_of!(ArenaControlHeader, deque_capacity_log2) == OFF_DEQUE_CAPACITY_LOG2);
-    const _: () = assert!(offset_of!(ArenaControlHeader, primary_lane_count) == OFF_PRIMARY_LANE_COUNT);
+    const _: () =
+        assert!(offset_of!(ArenaControlHeader, primary_lane_count) == OFF_PRIMARY_LANE_COUNT);
     const _: () = assert!(offset_of!(ArenaControlHeader, heavy_lane_count) == OFF_HEAVY_LANE_COUNT);
     const _: () = assert!(offset_of!(ArenaControlHeader, global_epoch) == OFF_GLOBAL_EPOCH);
-    const _: () = assert!(offset_of!(ArenaControlHeader, kem_ratchet_epoch) == OFF_KEM_RATCHET_EPOCH);
+    const _: () =
+        assert!(offset_of!(ArenaControlHeader, kem_ratchet_epoch) == OFF_KEM_RATCHET_EPOCH);
     const _: () = assert!(offset_of!(ArenaControlHeader, profile_oid_hash) == OFF_PROFILE_OID_HASH);
     const _: () = assert!(offset_of!(ArenaControlHeader, assurance_flags) == OFF_ASSURANCE_FLAGS);
     const _: () = assert!(offset_of!(ArenaControlHeader, reserved_zero) == OFF_RESERVED_ZERO);
-    const _: () = assert!(offset_of!(ArenaControlHeader, policy_tbox_sha512) == OFF_POLICY_TBOX_SHA512);
+    const _: () =
+        assert!(offset_of!(ArenaControlHeader, policy_tbox_sha512) == OFF_POLICY_TBOX_SHA512);
 
     /// Typed header error. The only variant is the bit-conservation refusal
     /// (`0xE502`), mirroring `genesis_anchor::AnchorError`.
@@ -130,7 +134,11 @@ pub mod arena_header {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 ArenaHeaderError::ConservationMismatch => {
-                    write!(f, "{} bit conservation mismatch", Self::CONSERVATION_MISMATCH_CODE)
+                    write!(
+                        f,
+                        "{} bit conservation mismatch",
+                        Self::CONSERVATION_MISMATCH_CODE
+                    )
                 }
             }
         }
@@ -168,7 +176,10 @@ pub mod arena_header {
         a: &[u8; ARENA_HEADER_LEN],
         b: &[u8; ARENA_HEADER_LEN],
     ) -> Result<(), ()> {
-        let acc = a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+        let acc = a
+            .iter()
+            .zip(b.iter())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y));
         if acc == 0 {
             Ok(())
         } else {
@@ -220,15 +231,47 @@ pub mod arena_header {
             let mut out = [0u8; ARENA_HEADER_LEN];
             put(&mut out, OFF_MAGIC, self.magic.to_le_bytes());
             put(&mut out, OFF_SPEC_MAJOR, self.spec_major.to_le_bytes());
-            put(&mut out, OFF_CACHE_LINE_BYTES, self.cache_line_bytes.to_le_bytes());
-            put(&mut out, OFF_RING_CAPACITY_LOG2, self.ring_capacity_log2.to_le_bytes());
-            put(&mut out, OFF_DEQUE_CAPACITY_LOG2, self.deque_capacity_log2.to_le_bytes());
-            put(&mut out, OFF_PRIMARY_LANE_COUNT, self.primary_lane_count.to_le_bytes());
-            put(&mut out, OFF_HEAVY_LANE_COUNT, self.heavy_lane_count.to_le_bytes());
+            put(
+                &mut out,
+                OFF_CACHE_LINE_BYTES,
+                self.cache_line_bytes.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_RING_CAPACITY_LOG2,
+                self.ring_capacity_log2.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_DEQUE_CAPACITY_LOG2,
+                self.deque_capacity_log2.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_PRIMARY_LANE_COUNT,
+                self.primary_lane_count.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_HEAVY_LANE_COUNT,
+                self.heavy_lane_count.to_le_bytes(),
+            );
             put(&mut out, OFF_GLOBAL_EPOCH, self.global_epoch.to_le_bytes());
-            put(&mut out, OFF_KEM_RATCHET_EPOCH, self.kem_ratchet_epoch.to_le_bytes());
-            put(&mut out, OFF_PROFILE_OID_HASH, self.profile_oid_hash.to_le_bytes());
-            put(&mut out, OFF_ASSURANCE_FLAGS, self.assurance_flags.to_le_bytes());
+            put(
+                &mut out,
+                OFF_KEM_RATCHET_EPOCH,
+                self.kem_ratchet_epoch.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_PROFILE_OID_HASH,
+                self.profile_oid_hash.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_ASSURANCE_FLAGS,
+                self.assurance_flags.to_le_bytes(),
+            );
             put(&mut out, OFF_RESERVED_ZERO, self.reserved_zero);
             put(&mut out, OFF_POLICY_TBOX_SHA512, self.policy_tbox_sha512);
             out
@@ -471,7 +514,7 @@ pub mod cacp_receipt {
 /// assertions).
 pub mod fmum_witness {
     use affidavit_core::digest::{ct_eq64, sha512_domain};
-    use affidavit_core::meter::{METER_LEN, UsageMeterStateV2};
+    use affidavit_core::meter::{UsageMeterStateV2, METER_LEN};
     use core::fmt;
 
     /// Total sealed witness size in bytes.
@@ -565,10 +608,8 @@ pub mod fmum_witness {
             if let Some(dst) = out.get_mut(OFF_SEAL_DIGEST..OFF_SEAL_DIGEST + SEAL_DIGEST_LEN) {
                 dst.copy_from_slice(&self.seal_digest);
             }
-            if let Some(dst) = out.get_mut(OFF_SEAL_TAG..OFF_SEAL_TAG + 1) {
-                if let Some(slot) = dst.first_mut() {
-                    *slot = self.seal_tag;
-                }
+            if let Some(slot) = out.get_mut(OFF_SEAL_TAG) {
+                *slot = self.seal_tag;
             }
             if let Some(dst) = out.get_mut(OFF_SEAL_RESERVED..OFF_SEAL_RESERVED + 3) {
                 dst.copy_from_slice(&self.seal_reserved);
@@ -627,7 +668,10 @@ pub mod fmum_witness {
     /// [`FmumError::SealMismatch`] (`0xE503`).
     pub fn verify_bytes(bytes: &[u8; FMUM_WITNESS_LEN]) -> Result<(), FmumError> {
         let witness = FmumSealedWitness {
-            meter: match bytes.get(..METER_LEN).and_then(|s| <[u8; METER_LEN]>::try_from(s).ok()) {
+            meter: match bytes
+                .get(..METER_LEN)
+                .and_then(|s| <[u8; METER_LEN]>::try_from(s).ok())
+            {
                 Some(m) => m,
                 None => return Err(FmumError::SealMismatch),
             },
@@ -742,11 +786,16 @@ pub mod genesis_anchor {
     const _: () = assert!(offset_of!(GenesisAnchorRecord, genesis_magic) == OFF_MAGIC);
     const _: () = assert!(offset_of!(GenesisAnchorRecord, spec_version) == OFF_SPEC_VERSION);
     const _: () = assert!(offset_of!(GenesisAnchorRecord, genesis_epoch) == OFF_GENESIS_EPOCH);
-    const _: () = assert!(offset_of!(GenesisAnchorRecord, mounted_slot_mask) == OFF_MOUNTED_SLOT_MASK);
-    const _: () = assert!(offset_of!(GenesisAnchorRecord, profile_oid_hash) == OFF_PROFILE_OID_HASH);
-    const _: () = assert!(offset_of!(GenesisAnchorRecord, logic_anchor_flags) == OFF_LOGIC_ANCHOR_FLAGS);
-    const _: () = assert!(offset_of!(GenesisAnchorRecord, prev_genesis_prefix) == OFF_PREV_GENESIS_PREFIX);
-    const _: () = assert!(offset_of!(GenesisAnchorRecord, genesis_rdfc_sha512) == OFF_GENESIS_RDFC_SHA512);
+    const _: () =
+        assert!(offset_of!(GenesisAnchorRecord, mounted_slot_mask) == OFF_MOUNTED_SLOT_MASK);
+    const _: () =
+        assert!(offset_of!(GenesisAnchorRecord, profile_oid_hash) == OFF_PROFILE_OID_HASH);
+    const _: () =
+        assert!(offset_of!(GenesisAnchorRecord, logic_anchor_flags) == OFF_LOGIC_ANCHOR_FLAGS);
+    const _: () =
+        assert!(offset_of!(GenesisAnchorRecord, prev_genesis_prefix) == OFF_PREV_GENESIS_PREFIX);
+    const _: () =
+        assert!(offset_of!(GenesisAnchorRecord, genesis_rdfc_sha512) == OFF_GENESIS_RDFC_SHA512);
 
     /// Typed anchor error. The only variant is the bit-conservation refusal.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -771,7 +820,11 @@ pub mod genesis_anchor {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
             match self {
                 AnchorError::ConservationMismatch => {
-                    write!(f, "{} bit conservation mismatch", Self::CONSERVATION_MISMATCH_CODE)
+                    write!(
+                        f,
+                        "{} bit conservation mismatch",
+                        Self::CONSERVATION_MISMATCH_CODE
+                    )
                 }
             }
         }
@@ -816,10 +869,26 @@ pub mod genesis_anchor {
             let mut out = [0u8; GENESIS_ANCHOR_LEN];
             put(&mut out, OFF_MAGIC, self.genesis_magic.to_le_bytes());
             put(&mut out, OFF_SPEC_VERSION, self.spec_version.to_le_bytes());
-            put(&mut out, OFF_GENESIS_EPOCH, self.genesis_epoch.to_le_bytes());
-            put(&mut out, OFF_MOUNTED_SLOT_MASK, self.mounted_slot_mask.to_le_bytes());
-            put(&mut out, OFF_PROFILE_OID_HASH, self.profile_oid_hash.to_le_bytes());
-            put(&mut out, OFF_LOGIC_ANCHOR_FLAGS, self.logic_anchor_flags.to_le_bytes());
+            put(
+                &mut out,
+                OFF_GENESIS_EPOCH,
+                self.genesis_epoch.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_MOUNTED_SLOT_MASK,
+                self.mounted_slot_mask.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_PROFILE_OID_HASH,
+                self.profile_oid_hash.to_le_bytes(),
+            );
+            put(
+                &mut out,
+                OFF_LOGIC_ANCHOR_FLAGS,
+                self.logic_anchor_flags.to_le_bytes(),
+            );
             put(&mut out, OFF_PREV_GENESIS_PREFIX, self.prev_genesis_prefix);
             put(&mut out, OFF_GENESIS_RDFC_SHA512, self.genesis_rdfc_sha512);
             out
@@ -836,7 +905,10 @@ pub mod genesis_anchor {
         a: &[u8; GENESIS_ANCHOR_LEN],
         b: &[u8; GENESIS_ANCHOR_LEN],
     ) -> Result<(), AnchorError> {
-        let acc = a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y));
+        let acc = a
+            .iter()
+            .zip(b.iter())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y));
         if acc == 0 {
             Ok(())
         } else {
@@ -923,24 +995,28 @@ pub mod genesis_l1bb3 {
     }
 
     fn sha512_ni(bytes: &[u8]) -> String {
-        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         let digest = Sha512::digest(bytes);
         let mut out = String::with_capacity(86);
-        let mut i = 0;
-        while i < digest.len() {
-            let b0 = digest[i];
-            let b1 = if i + 1 < digest.len() { digest[i + 1] } else { 0 };
-            let b2 = if i + 2 < digest.len() { digest[i + 2] } else { 0 };
-            let n = ((b0 as u32) << 16) | ((b1 as u32) << 8) | (b2 as u32);
-            out.push(TABLE[((n >> 18) & 0x3F) as usize] as char);
-            out.push(TABLE[((n >> 12) & 0x3F) as usize] as char);
-            if i + 1 < digest.len() {
-                out.push(TABLE[((n >> 6) & 0x3F) as usize] as char);
+        let push_b64 = |out: &mut String, idx: u32| {
+            if let Some(&ch) = TABLE.get((idx & 0x3F) as usize) {
+                out.push(ch as char);
             }
-            if i + 2 < digest.len() {
-                out.push(TABLE[(n & 0x3F) as usize] as char);
+        };
+        for chunk in digest.chunks(3) {
+            let b0 = chunk.first().copied().unwrap_or(0);
+            let b1 = chunk.get(1).copied().unwrap_or(0);
+            let b2 = chunk.get(2).copied().unwrap_or(0);
+            let n = (u32::from(b0) << 16) | (u32::from(b1) << 8) | u32::from(b2);
+            push_b64(&mut out, n >> 18);
+            push_b64(&mut out, n >> 12);
+            if chunk.len() > 1 {
+                push_b64(&mut out, n >> 6);
             }
-            i += 3;
+            if chunk.len() > 2 {
+                push_b64(&mut out, n);
+            }
         }
         format!("ni:///sha-512;{out}")
     }
@@ -1042,22 +1118,29 @@ pub mod genesis_sbom {
     /// # Panics
     /// Never (RFC 4648 base64url encoding over fixed `[u8; 64]`).
     pub fn ni_sha512_iri(digest: &[u8; 64]) -> String {
-        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         let mut s = String::with_capacity("ni:///sha-512;".len() + 86);
         s.push_str("ni:///sha-512;");
-        let mut i = 0;
-        while i + 3 <= digest.len() {
-            let n = ((digest[i] as usize) << 16) | ((digest[i + 1] as usize) << 8) | (digest[i + 2] as usize);
-            s.push(TABLE[(n >> 18) & 0x3f] as char);
-            s.push(TABLE[(n >> 12) & 0x3f] as char);
-            s.push(TABLE[(n >> 6) & 0x3f] as char);
-            s.push(TABLE[n & 0x3f] as char);
-            i += 3;
+        let push_b64 = |out: &mut String, idx: usize| {
+            if let Some(&ch) = TABLE.get(idx & 0x3f) {
+                out.push(ch as char);
+            }
+        };
+        for chunk in digest.chunks(3) {
+            let b0 = usize::from(chunk.first().copied().unwrap_or(0));
+            let b1 = usize::from(chunk.get(1).copied().unwrap_or(0));
+            let b2 = usize::from(chunk.get(2).copied().unwrap_or(0));
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            push_b64(&mut s, n >> 18);
+            push_b64(&mut s, n >> 12);
+            if chunk.len() > 1 {
+                push_b64(&mut s, n >> 6);
+            }
+            if chunk.len() > 2 {
+                push_b64(&mut s, n);
+            }
         }
-        // 64 % 3 == 1 remaining byte -> 2 base64url chars, unpadded
-        let n = (digest[63] as usize) << 16;
-        s.push(TABLE[(n >> 18) & 0x3f] as char);
-        s.push(TABLE[(n >> 12) & 0x3f] as char);
         s
     }
 
@@ -1204,7 +1287,10 @@ pub mod genesis_sbom {
         pub to: &'a str,
     }
 
-    fn dependency_cycle_present(components: &[SbomComponent<'_>], deps: &[SbomDependency<'_>]) -> bool {
+    fn dependency_cycle_present(
+        components: &[SbomComponent<'_>],
+        deps: &[SbomDependency<'_>],
+    ) -> bool {
         // Deterministic adjacency over the declared component set; unknown
         // endpoint names are ignored (only declared components are emitted).
         let mut names: Vec<&str> = components.iter().map(|c| c.name).collect();
@@ -1217,29 +1303,37 @@ pub mod genesis_sbom {
             ) else {
                 continue;
             };
-            adj[u].push(v);
+            if let Some(neighbors) = adj.get_mut(u) {
+                neighbors.push(v);
+            }
         }
         // Iterative tri-color DFS: 0 = unvisited, 1 = on stack, 2 = done.
         let mut state = vec![0u8; names.len()];
         for root in 0..names.len() {
             let mut stack: Vec<(usize, usize)> = vec![(root, 0)];
             while let Some((node, next_child)) = stack.pop() {
+                let degree = adj.get(node).map_or(0, Vec::len);
                 match next_child {
                     0 => {
-                        if state[node] == 1 {
-                            return true;
+                        match state.get(node).copied() {
+                            Some(1) => return true,
+                            Some(2) | None => continue,
+                            Some(_) => {}
                         }
-                        if state[node] == 2 {
-                            continue;
+                        if let Some(slot) = state.get_mut(node) {
+                            *slot = 1;
                         }
-                        state[node] = 1;
-                        stack.push((node, adj[node].len() + 1));
-                        for &child in adj[node].iter().rev() {
-                            stack.push((child, 0));
+                        stack.push((node, degree + 1));
+                        if let Some(neighbors) = adj.get(node) {
+                            for &child in neighbors.iter().rev() {
+                                stack.push((child, 0));
+                            }
                         }
                     }
-                    exit if exit > adj[node].len() => {
-                        state[node] = 2;
+                    exit if exit > degree => {
+                        if let Some(slot) = state.get_mut(node) {
+                            *slot = 2;
+                        }
                     }
                     _ => {
                         stack.push((node, next_child + 1));
@@ -1264,14 +1358,18 @@ pub mod genesis_sbom {
 
     /// Banned algorithm set for the CBOM gate (`0xE820`): zero-BLAKE3 law plus
     /// withdrawn / non-CNSA-2.0 primitives.
-    pub const BANNED_ALGORITHMS: [&str; 6] =
-        ["BLAKE3", "MD5", "SHA-1", "SHA-384", "ML-DSA-65", "ML-KEM-768"];
+    pub const BANNED_ALGORITHMS: [&str; 6] = [
+        "BLAKE3",
+        "MD5",
+        "SHA-1",
+        "SHA-384",
+        "ML-DSA-65",
+        "ML-KEM-768",
+    ];
 
     /// Emit the canonical-Turtle CBOM with banned-algorithm refusal (fail
     /// closed `0xE820` before any emission).
-    pub fn emit_cbom_ttl_checked(
-        algorithms: &[CbomAlgorithm<'_>],
-    ) -> Result<String, BomError> {
+    pub fn emit_cbom_ttl_checked(algorithms: &[CbomAlgorithm<'_>]) -> Result<String, BomError> {
         for alg in algorithms {
             if BANNED_ALGORITHMS.iter().any(|b| *b == alg.name) {
                 return Err(BomError::BannedAlgorithm);
@@ -1283,20 +1381,40 @@ pub mod genesis_sbom {
     /// Canonical SBOM for the `affidavit` crate surface itself.
     pub fn emit_affidavit_sbom() -> String {
         emit_sbom_ttl(&[
-                SbomComponent { name: "affidavit", version: env!("CARGO_PKG_VERSION") },
-                SbomComponent { name: "affidavit-core", version: env!("CARGO_PKG_VERSION") },
-            ],
-        )
+            SbomComponent {
+                name: "affidavit",
+                version: env!("CARGO_PKG_VERSION"),
+            },
+            SbomComponent {
+                name: "affidavit-core",
+                version: env!("CARGO_PKG_VERSION"),
+            },
+        ])
     }
 
     /// Canonical CBOM for the CNSA 2.0 algorithm surface (RFC zero-BLAKE3 law).
     pub fn emit_affidavit_cbom() -> String {
         emit_cbom_ttl(&[
-            CbomAlgorithm { name: "ML-DSA-87", version: "FIPS-204" },
-            CbomAlgorithm { name: "ML-KEM-1024", version: "FIPS-203" },
-            CbomAlgorithm { name: "LMS", version: "SP-800-208" },
-            CbomAlgorithm { name: "HKDF-SHA-512", version: "RFC-5869" },
-            CbomAlgorithm { name: "AES-256-GMAC", version: "SP-800-38D" },
+            CbomAlgorithm {
+                name: "ML-DSA-87",
+                version: "FIPS-204",
+            },
+            CbomAlgorithm {
+                name: "ML-KEM-1024",
+                version: "FIPS-203",
+            },
+            CbomAlgorithm {
+                name: "LMS",
+                version: "SP-800-208",
+            },
+            CbomAlgorithm {
+                name: "HKDF-SHA-512",
+                version: "RFC-5869",
+            },
+            CbomAlgorithm {
+                name: "AES-256-GMAC",
+                version: "SP-800-38D",
+            },
         ])
     }
 }

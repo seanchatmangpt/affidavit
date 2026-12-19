@@ -263,7 +263,7 @@ pub mod digest {
     ///
     /// The proof binds `leaf_count`: the tree shape (odd node promotion) fixes the
     /// exact number of path elements for `index`, and `path.len()` must equal it.
-    /// The walk runs a fixed [`MAX_DEPTH`] iterations with branchless hash
+    /// The walk runs a fixed `MAX_DEPTH` iterations with branchless hash
     /// selection; the final comparison is constant-time. Rejects `leaf_count == 0`,
     /// `leaf_count > 1024`, `index >= leaf_count` and `path.len() > 10`.
     pub fn verify_inclusion(
@@ -943,7 +943,7 @@ pub mod gmac {
 
     /// Compute the 16-byte GMAC tag of `aad` under `key` and `iv`.
     ///
-    /// Prefer [`compute`] when the caller can propagate errors. On a poisoned key
+    /// Prefer `compute` when the caller can propagate errors. On a poisoned key
     /// (`!key.valid`) or internal cipher error (unreachable for a valid 32-byte key,
     /// 12-byte nonce, and empty plaintext), this returns `[0xFF; 16]`. That value is
     /// NOT reserved out-of-band (a genuine AES-256-GMAC tag could equal `[0xFF; 16]`);
@@ -1006,11 +1006,11 @@ pub mod gmac {
     fn claim_binding(lane: u32, epoch_id: u32, key_id: u64) -> Result<(usize, u64)> {
         let fp = binding_fingerprint(lane, epoch_id, key_id);
         for (i, slot) in CLAIMED.iter().enumerate() {
-            let (owned, fresh) = match slot.compare_exchange(0, fp, Ordering::SeqCst, Ordering::SeqCst)
-            {
-                Ok(_) => (true, true),
-                Err(cur) => (cur == fp, false),
-            };
+            let (owned, fresh) =
+                match slot.compare_exchange(0, fp, Ordering::SeqCst, Ordering::SeqCst) {
+                    Ok(_) => (true, true),
+                    Err(cur) => (cur == fp, false),
+                };
             if !owned {
                 continue;
             }
@@ -1212,7 +1212,9 @@ pub mod gmac {
                 0x23, 0xa3, 0x12, 0x93, 0x4a, 0xc8, 0x02, 0x39, 0x21, 0x2a, 0xc3, 0xdf, 0x34, 0x21,
                 0xa2, 0x09, 0x81, 0x23,
             ];
-            let iv = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb];
+            let iv = [
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+            ];
             let aad = [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff];
             let want = [
                 0x2a, 0x7d, 0x77, 0xfa, 0x52, 0x6b, 0x82, 0x50, 0xcb, 0x29, 0x60, 0x78, 0x92, 0x6b,
@@ -1227,10 +1229,16 @@ pub mod gmac {
             assert_eq!(gmac_verify(&k, &iv, &aad, &bad), Err(Refusal::CtrtGmacFail));
             let mut bad_iv = iv;
             bad_iv[0] ^= 0x01;
-            assert_eq!(gmac_verify(&k, &bad_iv, &aad, &want), Err(Refusal::CtrtGmacFail));
+            assert_eq!(
+                gmac_verify(&k, &bad_iv, &aad, &want),
+                Err(Refusal::CtrtGmacFail)
+            );
             let mut bad_aad = aad;
             bad_aad[0] ^= 0x01;
-            assert_eq!(gmac_verify(&k, &iv, &bad_aad, &want), Err(Refusal::CtrtGmacFail));
+            assert_eq!(
+                gmac_verify(&k, &iv, &bad_aad, &want),
+                Err(Refusal::CtrtGmacFail)
+            );
         }
 
         #[test]
@@ -1240,7 +1248,9 @@ pub mod gmac {
                 0x63, 0x74, 0x29, 0x9a, 0xb4, 0x62, 0x09, 0x69, 0x1b, 0xc2, 0x8b, 0x87, 0x52, 0xd1,
                 0x7f, 0x12, 0x3c, 0x20,
             ];
-            let iv = [0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb];
+            let iv = [
+                0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb,
+            ];
             let aad = [0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff];
             let msg = [0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09];
             let want_ct = [0xe2, 0x7a, 0xbd, 0xd2, 0xd2, 0xa5, 0x3d, 0x2f, 0x13, 0x6b];
@@ -1467,7 +1477,8 @@ pub mod kem {
         let pk_arr: [u8; MLKEM1024_PK_LEN] = pk.try_into().map_err(|_| Refusal::BadLength)?;
         let ek = EncapsulationKey::<MlKem1024>::new(&pk_arr.into()).map_err(|_| Refusal::BadKey)?;
         let (ct, mut ss) = ek.encapsulate_deterministic(&B32::from(*m));
-        let ct_arr = <[u8; MLKEM1024_CT_LEN]>::try_from(ct.as_slice()).map_err(|_| Refusal::KemFailure);
+        let ct_arr =
+            <[u8; MLKEM1024_CT_LEN]>::try_from(ct.as_slice()).map_err(|_| Refusal::KemFailure);
         let ss_arr = ss_from(ss.as_slice());
         // Wipe the crate-returned shared secret before the temporary leaves scope.
         ss.as_mut_slice().zeroize();
@@ -1563,7 +1574,7 @@ pub mod kem {
 ///
 /// Supports SHA-256/256 (M32/N32, RFC 8554 typecodes) and SHA-256/192 (M24/N24, SP 800-208
 /// typecodes) with Winternitz W in {1,2,4,8}. SHA-256 is permitted in this module only.
-/// Every failure maps to [`Refusal::LmsFail`].
+/// Every failure maps to [`Refusal::LmsFail`](crate::refuse::Refusal::LmsFail).
 ///
 /// RFC 8554 / SP 800-208 known-answer vectors are NOT reproduced here; correctness is
 /// exercised by an in-test minimal signer (sign-then-verify) written from the RFC text.
@@ -1838,7 +1849,15 @@ pub mod lms_sp800_208 {
             h.finalize().iter().take(n).copied().collect()
         }
 
-        fn chain(o: &Ots, id: &[u8; 16], q: u32, i: u16, from: u32, to: u32, start: &[u8]) -> Vec<u8> {
+        fn chain(
+            o: &Ots,
+            id: &[u8; 16],
+            q: u32,
+            i: u16,
+            from: u32,
+            to: u32,
+            start: &[u8],
+        ) -> Vec<u8> {
             let mut t = start.to_vec();
             for j in from..to {
                 t = hh(
@@ -2014,8 +2033,8 @@ pub mod lms_sp800_208 {
 /// External-mu signing uses `ExpandedSigningKey::sign_mu_deterministic` and
 /// verification uses `VerifyingKey::verify_mu` (both public in `ml-dsa 0.1.2`).
 ///
-/// Unsupported surface (fail-closed, typed [`Refusal::Unsupported`]):
-/// * [`SignMode::Hedged`] — in the pinned `ml-dsa 0.1.2` a caller-chosen
+/// Unsupported surface (fail-closed, typed [`Refusal::Unsupported`](crate::refuse::Refusal::Unsupported)):
+/// * [`SignMode::Hedged`](crate::pqc::SignMode::Hedged) — in the pinned `ml-dsa 0.1.2` a caller-chosen
 ///   32-byte randomizer reaches the signer only through the crate's
 ///   internal-interface entry point (banned outside tests by court 5) or through
 ///   the `rand_core`-gated randomized entry points (the `rand_core` feature is
@@ -2088,12 +2107,10 @@ pub mod pqc {
             SignMode::Hedged(_) => Err(Refusal::Unsupported),
             SignMode::Deterministic => {
                 let esk = expand(sk);
-                let sig = esk
-                    .sign_deterministic(msg, ctx)
-                    .map_err(|_| {
-                        out.zeroize();
-                        Refusal::BadSignature
-                    })?;
+                let sig = esk.sign_deterministic(msg, ctx).map_err(|_| {
+                    out.zeroize();
+                    Refusal::BadSignature
+                })?;
                 let enc = sig.encode();
                 let src = enc.as_slice();
                 if src.len() != MLDSA87_SIG_LEN {
@@ -2110,7 +2127,12 @@ pub mod pqc {
     ///
     /// Refusals: `BadLength` (ctx too long or unexpected signature size),
     /// `BadSignature` (the crate refused to sign), `Unsupported` (hedged mode).
-    pub fn mldsa87_sign(sk: &MlDsa87Secret, msg: &[u8], ctx: &[u8], mode: SignMode) -> Result<Vec<u8>> {
+    pub fn mldsa87_sign(
+        sk: &MlDsa87Secret,
+        msg: &[u8],
+        ctx: &[u8],
+        mode: SignMode,
+    ) -> Result<Vec<u8>> {
         let mut out = [0u8; MLDSA87_SIG_LEN];
         mldsa87_sign_into(sk, msg, ctx, mode, &mut out)?;
         Ok(out.to_vec())
@@ -2125,8 +2147,8 @@ pub mod pqc {
             return Err(Refusal::BadLength);
         }
         let vk = encode_vk_checked(pk)?;
-        let parsed =
-            ml_dsa::Signature::<ml_dsa::MlDsa87>::try_from(sig).map_err(|_| Refusal::BadSignature)?;
+        let parsed = ml_dsa::Signature::<ml_dsa::MlDsa87>::try_from(sig)
+            .map_err(|_| Refusal::BadSignature)?;
         if vk.verify_with_context(msg, ctx, &parsed) {
             Ok(())
         } else {
@@ -2156,8 +2178,8 @@ pub mod pqc {
             return Err(Refusal::BadLength);
         }
         let vk = encode_vk_checked(pk)?;
-        let parsed =
-            ml_dsa::Signature::<ml_dsa::MlDsa87>::try_from(sig).map_err(|_| Refusal::BadSignature)?;
+        let parsed = ml_dsa::Signature::<ml_dsa::MlDsa87>::try_from(sig)
+            .map_err(|_| Refusal::BadSignature)?;
         let mu_arr = (*mu).into();
         if vk.verify_mu(&mu_arr, &parsed) {
             Ok(())

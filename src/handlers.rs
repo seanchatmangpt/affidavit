@@ -211,6 +211,30 @@ fn write_secret_excl(path: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Refuse private key or seed files accessible to group or others on Unix
+/// (`mode & 0o077 != 0`).
+#[cfg(unix)]
+fn check_secret_file_mode(path: &std::path::Path, code: &str, label: &str) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = std::fs::metadata(path)
+        .map_err(io_err)?
+        .permissions()
+        .mode();
+    if mode & 0o077 != 0 {
+        return Err(NounVerbError::execution_error(format!(
+            "{code}: {} is mode {:o}; {label} must be 0600",
+            path.display(),
+            mode & 0o777
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn check_secret_file_mode(_path: &std::path::Path, _code: &str, _label: &str) -> Result<()> {
+    Ok(())
+}
+
 /// `affi receipt emit` — append one operation-event to the working receipt.
 ///
 /// The legacy 352 B CTRT v1 wire format is retired (E50E LegacyV1Retired);
@@ -3862,6 +3886,11 @@ pub fn c2_approve_ref(
             )));
         }
     }
+    check_secret_file_mode(
+        std::path::Path::new(&key),
+        "REFUSED_KEY_PERMISSIONS",
+        "the private key seed file",
+    )?;
     let seed_text = zeroize::Zeroizing::new(std::fs::read_to_string(&key).map_err(io_err)?);
     let assertion_bytes = std::fs::read(&assertion).map_err(io_err)?;
     if assertion_bytes.is_empty() {
@@ -6107,7 +6136,12 @@ fn load_signing_key_file(
     crate::crypto_trust_es256::Es256SigningKey,
     crate::crypto_trust_keys::KeyRecord,
 )> {
-    let secret_text = std::fs::read_to_string(path).map_err(io_err)?;
+    check_secret_file_mode(
+        std::path::Path::new(path),
+        "REFUSED_KEY_PERMISSIONS",
+        "the signing key file",
+    )?;
+    let secret_text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io_err)?);
     load_signing_key_hex(&secret_text)
 }
 
@@ -6119,7 +6153,7 @@ fn load_signing_key_hex(
     crate::crypto_trust_es256::Es256SigningKey,
     crate::crypto_trust_keys::KeyRecord,
 )> {
-    let seed = cli_hex_decode_32(secret_text)?;
+    let seed = zeroize::Zeroizing::new(cli_hex_decode_32(secret_text)?);
     let signing = crate::crypto_trust_es256::Es256SigningKey::from_seed(&seed)
         .map_err(|e| to_noun_verb(AffidavitError::Execution(format!("signing key: {e}"))))?;
     let now = system_epoch_secs()?;
@@ -6138,7 +6172,10 @@ fn load_notary_key_from_env() -> Result<
     )>,
 > {
     match std::env::var(ENV_NOTARY_KEY) {
-        Ok(hex) if !hex.trim().is_empty() => Ok(Some(load_signing_key_hex(&hex)?)),
+        Ok(hex) if !hex.trim().is_empty() => {
+            let hex = zeroize::Zeroizing::new(hex);
+            Ok(Some(load_signing_key_hex(&hex)?))
+        }
         Ok(_) => Ok(None),
         Err(std::env::VarError::NotPresent) => Ok(None),
         Err(err) => Err(to_noun_verb(AffidavitError::Execution(format!(
@@ -6157,6 +6194,7 @@ fn resolve_signing_key_from_env() -> Result<(
     crate::crypto_trust_keys::KeyRecord,
 )> {
     if let Ok(hex) = std::env::var(ENV_NOTARY_KEY) {
+        let hex = zeroize::Zeroizing::new(hex);
         if !hex.trim().is_empty() {
             return load_signing_key_hex(&hex);
         }
@@ -6409,8 +6447,13 @@ pub fn envelope_sign(receipt: String, key_file: String, out: Option<String>) -> 
     })?;
 
     // Custody: decode the raw secret (real bytes) and derive the signing key.
-    let secret_text = std::fs::read_to_string(&key_file).map_err(io_err)?;
-    let seed = cli_hex_decode_32(&secret_text)?;
+    check_secret_file_mode(
+        std::path::Path::new(&key_file),
+        "REFUSED_KEY_PERMISSIONS",
+        "the signing key file",
+    )?;
+    let secret_text = zeroize::Zeroizing::new(std::fs::read_to_string(&key_file).map_err(io_err)?);
+    let seed = zeroize::Zeroizing::new(cli_hex_decode_32(&secret_text)?);
     let signing = Es256SigningKey::from_seed(&seed)
         .map_err(|e| to_noun_verb(AffidavitError::Execution(format!("signing key: {e}"))))?;
     let public = PublicKeyMaterial::Es256Sec1(signing.public_key_sec1());
@@ -6978,18 +7021,12 @@ pub fn keys_revoke(_kid: String, _reason: String, _store: Option<String>) -> Res
 ///    `Generated`. The old record is left in place — retirement is the
 ///    custodian's explicit `affi keys revoke` act, kept separate on purpose.
 ///
-/// Typed refusals: unknown kid, non-ES256 key (`REFUSED_UNSUPPORTED`), store
-/// errors (checksum/format/io passthrough).
+/// Typed refusals: unknown kid, non-ES256 key (`REFUSED_UNSUPPORTED`),
+/// unpersisted rotation (`REFUSED_NO_CUSTODY`), store errors
+/// (checksum/format/io passthrough).
 #[cfg(feature = "crypto-trust")]
 pub fn keys_rotate(kid: String, store: Option<String>, out: Option<String>) -> Result<()> {
-    use crate::crypto_trust_canonical::{digest, jcs};
-    use crate::crypto_trust_es256::Es256SigningKey;
-    use crate::crypto_trust_keys::{
-        fingerprint_public_key, AlgorithmId, KeyId, KeyOrigin, KeyRecord, PublicKeyMaterial,
-    };
-    use crate::crypto_trust_rotation::{
-        RotationRecord, ROTATION_DIGEST_LABEL, ROTATION_DOMAIN_TAG,
-    };
+    use crate::crypto_trust_keys::AlgorithmId;
 
     let store_path = store.as_deref().unwrap_or(KEYS_STORE_PATH);
     let records = load_key_records(store_path)?;
@@ -7010,88 +7047,10 @@ pub fn keys_rotate(kid: String, store: Option<String>, out: Option<String>) -> R
         ))));
     }
 
-    let successor = Es256SigningKey::generate()
-        .map_err(|e| to_noun_verb(AffidavitError::Execution(format!("key generation: {e}"))))?;
-    let new_public = PublicKeyMaterial::Es256Sec1(successor.public_key_sec1());
-    let new_fingerprint = fingerprint_public_key(AlgorithmId::Es256, &new_public);
-    let new_kid = KeyId::from_fingerprint(&new_fingerprint);
-    let now = system_epoch_secs()?;
-
-    // The rotation module's exact documented pre-image: JCS of the five signed
-    // fields, domain-digested under the rotation label. (The module's
-    // `SignedRotationFields`/`rotation_digest` are private; this reconstruction
-    // is pinned byte-for-byte by tests/crypto_trust_keys_cli.rs and the
-    // in-module test law "successor signs the domain-digested record".)
-    let signed_fields = serde_json::json!({
-        "old_key_id": kid,
-        "new_key_id": new_kid.to_string(),
-        "from_profile": old.algorithm.profile().as_str().to_ascii_uppercase(),
-        "to_profile": AlgorithmId::Es256.profile().as_str().to_ascii_uppercase(),
-        "rotated_at": now,
-    });
-    let canonical = jcs(&signed_fields).map_err(|e| {
-        to_noun_verb(AffidavitError::ContentAddressing(format!(
-            "rotation record canonicalization: {e}"
-        )))
-    })?;
-    let record_digest = digest(
-        ROTATION_DOMAIN_TAG,
-        &[ROTATION_DIGEST_LABEL, canonical.as_bytes()],
-    );
-    let successor_signature = successor.sign(&record_digest);
-    let record = RotationRecord {
-        old_key_id: kid.to_string(),
-        new_key_id: new_kid.to_string(),
-        from_profile: old.algorithm.profile().as_str().to_ascii_uppercase(),
-        to_profile: AlgorithmId::Es256.profile().as_str().to_ascii_uppercase(),
-        rotated_at: now,
-        successor_signature,
-    };
-
-    let new_record = KeyRecord {
-        id: new_kid.clone(),
-        algorithm: AlgorithmId::Es256,
-        fingerprint: new_fingerprint,
-        custodian: old.custodian.clone(),
-        origin: KeyOrigin::Generated,
-        public_key: new_public,
-        created_epoch: now,
-    };
-    let mut key_store = crate::crypto_trust_store::FileKeyStore::open(store_path).map_err(|e| {
-        to_noun_verb(AffidavitError::Validation(format!(
-            "key store {store_path}: {e}"
-        )))
-    })?;
-    key_store
-        .register_checked(new_record)
-        .map_err(|e| to_noun_verb(AffidavitError::Validation(format!("key refused: {e}"))))?;
-
-    let printed = serde_json::json!({
-        "rotated_from": kid,
-        "rotated_to": new_kid.to_string(),
-        "fingerprint": new_fingerprint.as_hex(),
-        "algorithm": AlgorithmId::Es256.as_str(),
-        "from_profile": record.from_profile,
-        "to_profile": record.to_profile,
-        "rotated_at": now,
-        "store": store_path,
-    });
-    let printed = adapt(serde_json::to_string(&printed).map_err(anyhow::Error::from))?;
-    outln!("{printed}");
-    let rotation_text = adapt(serde_json::to_string_pretty(&record).map_err(anyhow::Error::from))?;
-    match out.as_deref() {
-        Some(path) => {
-            std::fs::write(path, rotation_text.as_bytes()).map_err(io_err)?;
-            eprintln!("rotation record {kid} -> {new_kid} written to {path}; successor public record appended to {store_path}");
-        }
-        None => {
-            outln!("{rotation_text}");
-            eprintln!(
-                "rotation record {kid} -> {new_kid}; pass --out to write the artifact to a file"
-            );
-        }
-    }
-    Ok(())
+    let _ = out;
+    Err(to_noun_verb(AffidavitError::Validation(format!(
+        "REFUSED_NO_CUSTODY: refusing unpersisted ES256 rotation for {kid}; this handler cannot persist the generated successor Es256SigningKey to custody (O_EXCL, 0600) and will not drop it in memory"
+    ))))
 }
 
 /// `affi keys rotate` — typed refusal when the trust plane is not compiled
@@ -7374,7 +7333,7 @@ mod keys_lane_tests {
 
     #[test]
     fn rotate_produces_successor_signed_verifiable_record() {
-        let store = temp_store("rotate-happy");
+        let store = temp_store("rotate-refuse-no-custody");
         let kid = es256_kid_of(0x42);
         keys_import(
             "ES256".into(),
@@ -7387,56 +7346,19 @@ mod keys_lane_tests {
             .parent()
             .unwrap()
             .join("rotation.json");
-        keys_rotate(
+        let err = keys_rotate(
             kid.clone(),
             Some(store.clone()),
             Some(rotation_path.to_string_lossy().into_owned()),
         )
-        .expect("rotate succeeds");
-
-        // Store: old record stays, successor joined with Generated origin and
-        // inherited custodian.
-        let records = load_key_records(&store).expect("store reads back");
-        assert_eq!(records.len(), 2);
-        let successor = records
-            .iter()
-            .find(|r| r.id.0 != kid)
-            .expect("successor present");
-        assert_eq!(successor.origin, KeyOrigin::Generated);
-        assert_eq!(successor.custodian.subject, "alice");
-
-        // The record parses as the rendered RotationRecord type.
-        let record: RotationRecord =
-            serde_json::from_str(&std::fs::read_to_string(&rotation_path).expect("read rotation"))
-                .expect("parse rotation record");
-        assert_eq!(record.old_key_id, kid);
-        assert_eq!(record.new_key_id, successor.id.0);
-        assert_eq!(record.from_profile, "CLASSICAL");
-        assert_eq!(record.to_profile, "CLASSICAL");
-
-        // Recompute the module's documented pre-image and verify the
-        // successor's ES256 signature over it.
-        let signed_fields = serde_json::json!({
-            "old_key_id": record.old_key_id,
-            "new_key_id": record.new_key_id,
-            "from_profile": record.from_profile,
-            "to_profile": record.to_profile,
-            "rotated_at": record.rotated_at,
-        });
-        let canonical = jcs(&signed_fields).expect("jcs");
-        let record_digest = digest(
-            ROTATION_DOMAIN_TAG,
-            &[ROTATION_DIGEST_LABEL, canonical.as_bytes()],
-        );
-        let pk = match &successor.public_key {
-            PublicKeyMaterial::Es256Sec1(bytes) => bytes.clone(),
-            other => panic!("successor is ES256 SEC1, got {other:?}"),
-        };
+        .expect_err("unpersisted rotation refused");
         assert!(
-            verify_es256(&pk, &record_digest, &record.successor_signature)
-                .expect("well-formed signature"),
-            "the successor's signature over the documented pre-image must verify"
+            err.to_string().contains("REFUSED_NO_CUSTODY"),
+            "unexpected error: {err}"
         );
+        let records = load_key_records(&store).expect("store reads back");
+        assert_eq!(records.len(), 1);
+        assert!(!rotation_path.exists());
         let _ = std::fs::remove_file(&store);
         let _ = std::fs::remove_file(&rotation_path);
     }
@@ -7483,7 +7405,10 @@ mod keys_lane_tests {
             ["Slh", "Dsa", "128s"].concat(),
             ["Hybrid", "Es256", "Ml", "Dsa", "65"].concat(),
         ] {
-            assert!(!src.contains(&stale), "stale variant token {stale} reintroduced");
+            assert!(
+                !src.contains(&stale),
+                "stale variant token {stale} reintroduced"
+            );
         }
     }
 }
@@ -8053,10 +7978,14 @@ pub fn evidence_crl_apply(file: String, store: Option<String>) -> Result<()> {
         "issuer_kid": crl.issuer_kid,
         "crl_epoch": crl.epoch,
         "format": crate::crypto_trust_revocation::CRL_FORMAT,
+        "persisted": false,
+        "persistence": "in-memory-only",
     });
     let text = adapt(serde_json::to_string(&printed).map_err(anyhow::Error::from))?;
     outln!("{text}");
-    eprintln!("CRL admitted: {applied} records applied, revocation epoch now {new_epoch}");
+    eprintln!(
+        "CRL verified in memory only (not persisted): {applied} records admitted, in-memory revocation epoch {new_epoch}; revocation sidecar was not modified"
+    );
     Ok(())
 }
 
@@ -8212,7 +8141,8 @@ mod evidence_lane_tests {
     /// hex chars) for the key fixed by `tag`.
     fn custody_file(dir: &std::path::Path, tag: u8) -> std::path::PathBuf {
         let path = dir.join(format!("key-{tag:02x}.hex"));
-        std::fs::write(&path, cli_hex_encode(&[tag; 32])).expect("write custody file");
+        let data = cli_hex_encode(&[tag; 32]);
+        write_secret_excl(&path.to_string_lossy(), data.as_bytes()).expect("write custody file");
         path
     }
 
@@ -8839,7 +8769,10 @@ pub fn dossier_load_or_create_key_at(
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(path).map_err(io_err)?.permissions().mode();
+        let mode = std::fs::metadata(path)
+            .map_err(io_err)?
+            .permissions()
+            .mode();
         if mode & 0o077 != 0 {
             return Err(NounVerbError::execution_error(format!(
                 "REFUSED_DOSSIER_KEY_PERMISSIONS: {} is mode {:o}; the dossier seed must be 0600",
@@ -8892,11 +8825,7 @@ pub fn dossier_sign_v2(
 /// (the legacy ML-DSA-65 suite gets a migration message) is `REFUSED_UNSUPPORTED_SUITE`;
 /// a stored root mismatch, key-id mismatch, malformed signature or failed
 /// verification is a typed verification failure.
-pub fn dossier_verify_v2(
-    doc: &serde_json::Value,
-    recomputed: &[u8; 32],
-    pk: &[u8],
-) -> Result<()> {
+pub fn dossier_verify_v2(doc: &serde_json::Value, recomputed: &[u8; 32], pk: &[u8]) -> Result<()> {
     let format = doc.get("format").and_then(|v| v.as_str()).unwrap_or("");
     if format == DOSSIER_FORMAT_V1_LEGACY {
         return Err(dossier_migration_refusal("this CTT-DOSSIER-v1 dossier"));
@@ -8915,7 +8844,10 @@ pub fn dossier_verify_v2(
             "REFUSED_UNSUPPORTED_SUITE: dossier suite {suite:?}; the dossier signer is {DOSSIER_SIGNER_SUITE}"
         )));
     }
-    let stored_root = doc.get("merkle_root").and_then(|v| v.as_str()).unwrap_or("");
+    let stored_root = doc
+        .get("merkle_root")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     if stored_root != to_hex(recomputed) {
         return Err(to_noun_verb(AffidavitError::VerificationFailed(
             "dossier merkle_root does not match the recomputed root".to_string(),
@@ -9122,7 +9054,9 @@ pub fn dossier_inspect(
     let mut sig_verified: Option<bool> = None;
     if let Some(alg) = verify_pqc_signature {
         if alg == DOSSIER_LEGACY_SUITE {
-            return Err(dossier_migration_refusal("--verify-pqc-signature ML-DSA-65"));
+            return Err(dossier_migration_refusal(
+                "--verify-pqc-signature ML-DSA-65",
+            ));
         }
         if alg != DOSSIER_SIGNER_SUITE {
             return Err(to_noun_verb(AffidavitError::Validation(format!(
@@ -10184,6 +10118,11 @@ fn read_bytes_flex(path: &str) -> Result<Vec<u8>> {
 
 /// Load an ML-DSA-87 key from an explicit hex seed file (32 bytes).
 fn load_mldsa_key(path: &str) -> Result<(affidavit_core::MlDsa87Secret, [u8; 2592])> {
+    check_secret_file_mode(
+        std::path::Path::new(path),
+        "REFUSED_KEY_PERMISSIONS",
+        "the ML-DSA-87 secret key file",
+    )?;
     let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io_err)?);
     let bytes = zeroize::Zeroizing::new(hex_decode_vec(&text).ok_or_else(|| {
         refuse_err(
@@ -10390,6 +10329,11 @@ pub fn keys_generate(
 /// Decode the GMAC epoch-key spec file (`ss`, optional `ss_orthog`,
 /// `instance_nonce`, `key_id`, optional `info`) and derive the epoch key.
 fn gmac_key_from_file(path: &str, epoch: u32) -> Result<(affidavit_core::Gmac256Key, u64)> {
+    check_secret_file_mode(
+        std::path::Path::new(path),
+        "REFUSED_KEY_PERMISSIONS",
+        "the GMAC key spec file",
+    )?;
     let text = zeroize::Zeroizing::new(std::fs::read_to_string(path).map_err(io_err)?);
     let v: serde_json::Value = serde_json::from_str(&text)
         .map_err(|e| NounVerbError::execution_error(format!("REFUSED_GMAC_SPEC: {e}")))?;
@@ -10399,17 +10343,19 @@ fn gmac_key_from_file(path: &str, epoch: u32) -> Result<(affidavit_core::Gmac256
             &format!("gmac spec: {what}"),
         )
     };
-    let mut ss = v
-        .get("ss")
-        .and_then(|x| x.as_str())
-        .and_then(hex_decode_n::<32>)
-        .ok_or_else(|| bad("`ss` must be 64 hex chars"))?;
-    let mut ss2: Option<[u8; 32]> = match v.get("ss_orthog").and_then(|x| x.as_str()) {
-        Some(h) => {
-            Some(hex_decode_n::<32>(h).ok_or_else(|| bad("`ss_orthog` must be 64 hex chars"))?)
-        }
-        None => None,
-    };
+    let ss = zeroize::Zeroizing::new(
+        v.get("ss")
+            .and_then(|x| x.as_str())
+            .and_then(hex_decode_n::<32>)
+            .ok_or_else(|| bad("`ss` must be 64 hex chars"))?,
+    );
+    let ss2: Option<zeroize::Zeroizing<[u8; 32]>> =
+        match v.get("ss_orthog").and_then(|x| x.as_str()) {
+            Some(h) => Some(zeroize::Zeroizing::new(
+                hex_decode_n::<32>(h).ok_or_else(|| bad("`ss_orthog` must be 64 hex chars"))?,
+            )),
+            None => None,
+        };
     let nonce = v
         .get("instance_nonce")
         .and_then(|x| x.as_str())
@@ -10420,12 +10366,14 @@ fn gmac_key_from_file(path: &str, epoch: u32) -> Result<(affidavit_core::Gmac256
         .and_then(|x| x.as_u64())
         .ok_or_else(|| bad("`key_id` must be an unsigned integer"))?;
     let info = v.get("info").and_then(|x| x.as_str()).unwrap_or("");
-    let key =
-        affidavit_core::derive_epoch_key(&ss, ss2.as_ref(), &nonce, epoch, key_id, info.as_bytes());
-    zeroize::Zeroize::zeroize(&mut ss);
-    if let Some(s) = ss2.as_mut() {
-        zeroize::Zeroize::zeroize(s);
-    }
+    let key = affidavit_core::derive_epoch_key(
+        &ss,
+        ss2.as_deref(),
+        &nonce,
+        epoch,
+        key_id,
+        info.as_bytes(),
+    );
     Ok((key, key_id))
 }
 

@@ -348,11 +348,14 @@ pub mod quality {
             let mut increasing = true;
             let mut decreasing = true;
 
-            for i in 1..last_6.len() {
-                if last_6[i] <= last_6[i - 1] {
+            for pair in last_6.windows(2) {
+                let (Some(&prev), Some(&curr)) = (pair.first(), pair.get(1)) else {
+                    continue;
+                };
+                if curr <= prev {
                     increasing = false;
                 }
-                if last_6[i] >= last_6[i - 1] {
+                if curr >= prev {
                     decreasing = false;
                 }
             }
@@ -384,8 +387,11 @@ pub mod quality {
             }
 
             let mut alternations = 0;
-            for i in 1..last_8.len() {
-                if (last_8[i] > self.baseline_mean) != (last_8[i - 1] > self.baseline_mean) {
+            for pair in last_8.windows(2) {
+                let (Some(&prev), Some(&curr)) = (pair.first(), pair.get(1)) else {
+                    continue;
+                };
+                if (curr > self.baseline_mean) != (prev > self.baseline_mean) {
                     alternations += 1;
                 }
             }
@@ -627,8 +633,8 @@ pub mod quality {
             analyzer.add_measurement("test_metric", 8.5); // z-score > 3
             assert!(!analyzer.violations.is_empty());
             assert!(matches!(
-                analyzer.violations[0],
-                QualityViolation::Rule1Sigma { .. }
+                analyzer.violations.first(),
+                Some(QualityViolation::Rule1Sigma { .. })
             ));
         }
 
@@ -1186,8 +1192,8 @@ fn test_stubs() {
                 let (tx, rx) = mpsc::channel();
 
                 // Create watcher with simple file-change handler
-                let mut watcher =
-                    notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+                let mut watcher = notify::recommended_watcher(
+                    move |res: Result<notify::Event, notify::Error>| {
                         match res {
                             Ok(event) => {
                                 // Only report file modifications
@@ -1195,7 +1201,8 @@ fn test_stubs() {
                                 match event.kind {
                                     EventKind::Modify(_) | EventKind::Create(_) => {
                                         if let Some(path) = event.paths.first() {
-                                            let _ = tx.send(Notification::FileChanged(path.clone()));
+                                            let _ =
+                                                tx.send(Notification::FileChanged(path.clone()));
                                         }
                                     }
                                     _ => {}
@@ -1205,7 +1212,8 @@ fn test_stubs() {
                                 let _ = tx.send(Notification::Error(e.to_string()));
                             }
                         }
-                    })?;
+                    },
+                )?;
 
                 // Watch the directory recursively
                 watcher.watch(&path_buf, RecursiveMode::Recursive)?;
@@ -1319,7 +1327,8 @@ fn test_stubs() {
                     // Spawn interval task alongside the watch loop
                     let path_for_interval = path_owned.clone();
                     let interval_handle = tokio::spawn(async move {
-                        let mut interval = tokio::time::interval(Duration::from_secs(interval_secs));
+                        let mut interval =
+                            tokio::time::interval(Duration::from_secs(interval_secs));
                         loop {
                             interval.tick().await;
                             match crate::quality::measure_code_quality(&path_for_interval) {
@@ -1550,9 +1559,9 @@ pub mod quality_correlation {
         let mut sum_aa = 0.0;
         let mut sum_bb = 0.0;
 
-        for i in 0..a.len() {
-            let da = a[i] - mean_a;
-            let db = b[i] - mean_b;
+        for (&va, &vb) in a.iter().zip(b.iter()) {
+            let da = va - mean_a;
+            let db = vb - mean_b;
             sum_ab += da * db;
             sum_aa += da * da;
             sum_bb += db * db;
@@ -1609,11 +1618,8 @@ pub mod quality_correlation {
         let mut correlations = Vec::new();
 
         // Compute all pairwise correlations
-        for i in 0..metrics.len() {
-            for j in (i + 1)..metrics.len() {
-                let (metric_name_a, values_a) = &metrics[i];
-                let (metric_name_b, values_b) = &metrics[j];
-
+        for (i, (metric_name_a, values_a)) in metrics.iter().enumerate() {
+            for (metric_name_b, values_b) in metrics.iter().skip(i + 1) {
                 let (r, se) = pearson_correlation(values_a, values_b);
 
                 correlations.push(MetricCorrelation {
@@ -1647,29 +1653,31 @@ pub mod quality_correlation {
         let mut simultaneous = Vec::new();
         let mut processed = vec![false; violations.len()];
 
-        for i in 0..violations.len() {
-            if processed[i] {
+        for (i, vi) in violations.iter().enumerate() {
+            if processed.get(i).copied().unwrap_or(true) {
                 continue;
             }
 
-            let mut group_metrics = vec![violations[i].metric().to_string()];
-            let mut group_severities = vec![violations[i].severity().to_string()];
-            let mut group_timestamps = vec![get_violation_timestamp(&violations[i])];
+            let vi_ts = get_violation_timestamp(vi);
+            let mut group_metrics = vec![vi.metric().to_string()];
+            let mut group_severities = vec![vi.severity().to_string()];
+            let mut group_timestamps = vec![vi_ts];
 
-            for j in (i + 1)..violations.len() {
-                if processed[j] {
+            for (j, vj) in violations.iter().enumerate().skip(i + 1) {
+                if processed.get(j).copied().unwrap_or(true) {
                     continue;
                 }
 
-                let time_diff = (get_violation_timestamp(&violations[j]) as i64
-                    - get_violation_timestamp(&violations[i]) as i64)
-                    .unsigned_abs();
+                let vj_ts = get_violation_timestamp(vj);
+                let time_diff = (vj_ts as i64 - vi_ts as i64).unsigned_abs();
 
                 if time_diff <= time_window_secs {
-                    group_metrics.push(violations[j].metric().to_string());
-                    group_severities.push(violations[j].severity().to_string());
-                    group_timestamps.push(get_violation_timestamp(&violations[j]));
-                    processed[j] = true;
+                    group_metrics.push(vj.metric().to_string());
+                    group_severities.push(vj.severity().to_string());
+                    group_timestamps.push(vj_ts);
+                    if let Some(flag) = processed.get_mut(j) {
+                        *flag = true;
+                    }
                 }
             }
 
@@ -1682,7 +1690,9 @@ pub mod quality_correlation {
                 ));
             }
 
-            processed[i] = true;
+            if let Some(flag) = processed.get_mut(i) {
+                *flag = true;
+            }
         }
 
         simultaneous
@@ -2718,13 +2728,21 @@ pub mod quality_extended {
                 Self::Rule2of3Beyond1Sigma(m) => {
                     format!("{}: 2-of-3 beyond 1σ (stricter warning)", m)
                 }
-                Self::Rule3of3Beyond2Sigma(m) => format!("{}: 3-of-3 beyond 2σ (strongest warning)", m),
+                Self::Rule3of3Beyond2Sigma(m) => {
+                    format!("{}: 3-of-3 beyond 2σ (strongest warning)", m)
+                }
                 Self::Rule4of5Beyond1Sigma(m) => {
                     format!("{}: 4-of-5 beyond 1σ (sustained deviation)", m)
                 }
-                Self::Rule5of5Beyond1Sigma(m) => format!("{}: 5-of-5 beyond 1σ (all violations)", m),
-                Self::Rule3of5Beyond1Sigma(m) => format!("{}: 3-of-5 beyond 1σ (earlier detection)", m),
-                Self::Rule15InRowWithin1Sigma(m) => format!("{}: 15 in a row within 1σ (plateau)", m),
+                Self::Rule5of5Beyond1Sigma(m) => {
+                    format!("{}: 5-of-5 beyond 1σ (all violations)", m)
+                }
+                Self::Rule3of5Beyond1Sigma(m) => {
+                    format!("{}: 3-of-5 beyond 1σ (earlier detection)", m)
+                }
+                Self::Rule15InRowWithin1Sigma(m) => {
+                    format!("{}: 15 in a row within 1σ (plateau)", m)
+                }
                 Self::Rule20InRowWithin1Sigma(m) => {
                     format!("{}: 20 in a row within 1σ (extended plateau)", m)
                 }
@@ -3043,7 +3061,8 @@ pub mod quality_extended {
                         continue;
                     }
 
-                    let consecutive_out: usize = window.iter().filter(|&&v| v < lcl || v > ucl).count();
+                    let consecutive_out: usize =
+                        window.iter().filter(|&&v| v < lcl || v > ucl).count();
 
                     // Check if all points in window are out-of-control
                     if consecutive_out == window_size {
@@ -3078,11 +3097,14 @@ pub mod quality_extended {
                     let mut increasing = true;
                     let mut decreasing = true;
 
-                    for i in 1..values.len() {
-                        if values[i] <= values[i - 1] {
+                    for pair in values.windows(2) {
+                        let (Some(&prev), Some(&curr)) = (pair.first(), pair.get(1)) else {
+                            continue;
+                        };
+                        if curr <= prev {
                             increasing = false;
                         }
-                        if values[i] >= values[i - 1] {
+                        if curr >= prev {
                             decreasing = false;
                         }
                     }
@@ -3115,10 +3137,11 @@ pub mod quality_extended {
                 let mut alternations = 0;
                 let values: Vec<f64> = window.iter().copied().collect();
 
-                for i in 1..values.len() {
-                    if (values[i] > self.config.baseline_mean)
-                        != (values[i - 1] > self.config.baseline_mean)
-                    {
+                for pair in values.windows(2) {
+                    let (Some(&prev), Some(&curr)) = (pair.first(), pair.get(1)) else {
+                        continue;
+                    };
+                    if (curr > self.config.baseline_mean) != (prev > self.config.baseline_mean) {
                         alternations += 1;
                     }
                 }
@@ -3231,7 +3254,8 @@ pub mod quality_extended {
                     let within_1sigma = window
                         .iter()
                         .filter(|&&v| {
-                            let z = (v - self.config.baseline_mean).abs() / self.config.baseline_stddev;
+                            let z =
+                                (v - self.config.baseline_mean).abs() / self.config.baseline_stddev;
                             z <= self.config.tertiary_sigma
                         })
                         .count();
@@ -3249,7 +3273,8 @@ pub mod quality_extended {
                     let within_1sigma = window
                         .iter()
                         .filter(|&&v| {
-                            let z = (v - self.config.baseline_mean).abs() / self.config.baseline_stddev;
+                            let z =
+                                (v - self.config.baseline_mean).abs() / self.config.baseline_stddev;
                             z <= self.config.tertiary_sigma
                         })
                         .count();
@@ -3267,7 +3292,8 @@ pub mod quality_extended {
                     let within_1sigma = window
                         .iter()
                         .filter(|&&v| {
-                            let z = (v - self.config.baseline_mean).abs() / self.config.baseline_stddev;
+                            let z =
+                                (v - self.config.baseline_mean).abs() / self.config.baseline_stddev;
                             z <= self.config.tertiary_sigma
                         })
                         .count();
@@ -3799,8 +3825,8 @@ pub mod quality_extended {
 
             let storms = detect_rule_storms(&violations);
             assert_eq!(storms.len(), 1);
-            assert_eq!(storms[0].rule_count, 2);
-            assert!(!storms[0].is_severe);
+            assert_eq!(storms.first().map(|s| s.rule_count), Some(2));
+            assert_eq!(storms.first().map(|s| s.is_severe), Some(false));
         }
 
         #[test]
@@ -3827,8 +3853,8 @@ pub mod quality_extended {
 
             let storms = detect_rule_storms(&violations);
             assert_eq!(storms.len(), 1);
-            assert_eq!(storms[0].rule_count, 3);
-            assert!(storms[0].is_severe);
+            assert_eq!(storms.first().map(|s| s.rule_count), Some(3));
+            assert_eq!(storms.first().map(|s| s.is_severe), Some(true));
         }
 
         // ========================================================================
@@ -4440,7 +4466,8 @@ pub mod quality_object_level {
         metrics.comment_lines = comment_count;
 
         // Heuristic test coverage: count #[test] attributes
-        let test_count = content.matches("#[test]").count() + content.matches("#[cfg(test)]").count();
+        let test_count =
+            content.matches("#[test]").count() + content.matches("#[cfg(test)]").count();
         if function_count > 0 {
             metrics.test_coverage = (test_count as f64 / function_count as f64 * 100.0).min(100.0);
         }
@@ -5835,7 +5862,10 @@ pub mod quality_ocel {
             log.add_event(event);
 
             assert_eq!(log.events.len(), 1);
-            assert_eq!(log.events[0].event.id, "evt-0");
+            assert_eq!(
+                log.events.first().map(|e| e.event.id.as_str()),
+                Some("evt-0")
+            );
         }
 
         #[test]
@@ -5910,10 +5940,16 @@ pub mod quality_ocel {
             let correlations = correlate_violations_across_objects(&log).unwrap();
 
             assert_eq!(correlations.len(), 1);
-            assert_eq!(correlations[0].metric, "stub_ratio");
-            assert_eq!(correlations[0].severity, "CRITICAL");
-            assert_eq!(correlations[0].object_count, 2);
-            assert_eq!(correlations[0].event_ids.len(), 1);
+            assert_eq!(
+                correlations.first().map(|c| c.metric.as_str()),
+                Some("stub_ratio")
+            );
+            assert_eq!(
+                correlations.first().map(|c| c.severity.as_str()),
+                Some("CRITICAL")
+            );
+            assert_eq!(correlations.first().map(|c| c.object_count), Some(2));
+            assert_eq!(correlations.first().map(|c| c.event_ids.len()), Some(1));
         }
 
         #[test]
@@ -5998,7 +6034,8 @@ pub mod quality_ocel {
             let objects = make_test_objects();
 
             for (expected_severity, violation) in violations {
-                let event = violation_to_ocel_event("evt-x", 1, &violation, "evt-0", &objects).unwrap();
+                let event =
+                    violation_to_ocel_event("evt-x", 1, &violation, "evt-0", &objects).unwrap();
                 assert_eq!(
                     event.severity.as_deref().unwrap_or("UNKNOWN"),
                     expected_severity

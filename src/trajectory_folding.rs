@@ -167,6 +167,49 @@ pub struct CtrtReceipt {
     pub chain_hash: [u8; 32],
 }
 
+fn invalid_len(actual: usize) -> TrajectoryFoldError {
+    TrajectoryFoldError::InvalidLength {
+        expected: COURT_RECORD_LEN,
+        actual,
+    }
+}
+
+fn read_byte(slice: &[u8], offset: usize, actual: usize) -> Result<u8, TrajectoryFoldError> {
+    slice
+        .get(offset)
+        .copied()
+        .ok_or_else(|| invalid_len(actual))
+}
+
+fn read_array<const N: usize>(
+    slice: &[u8],
+    offset: usize,
+    actual: usize,
+) -> Result<[u8; N], TrajectoryFoldError> {
+    let end = offset.checked_add(N).ok_or_else(|| invalid_len(actual))?;
+    let sub = slice.get(offset..end).ok_or_else(|| invalid_len(actual))?;
+    <[u8; N]>::try_from(sub).map_err(|_| invalid_len(actual))
+}
+
+fn write_byte(slice: &mut [u8], offset: usize, value: u8) -> Result<(), TrajectoryFoldError> {
+    let actual = slice.len();
+    let dst = slice.get_mut(offset).ok_or_else(|| invalid_len(actual))?;
+    *dst = value;
+    Ok(())
+}
+
+fn write_slice(slice: &mut [u8], offset: usize, src: &[u8]) -> Result<(), TrajectoryFoldError> {
+    let actual = slice.len();
+    let end = offset
+        .checked_add(src.len())
+        .ok_or_else(|| invalid_len(actual))?;
+    let dst = slice
+        .get_mut(offset..end)
+        .ok_or_else(|| invalid_len(actual))?;
+    dst.copy_from_slice(src);
+    Ok(())
+}
+
 impl CtrtReceipt {
     /// Compute the chain hash: the first 32 bytes of
     /// `SHA-512(domain ‖ parent_receipt_hash ‖ encoded_bytes[0..304])` (wire field is 32 B).
@@ -185,21 +228,18 @@ impl CtrtReceipt {
 
     /// Decode and verify a 352-byte CTRT receipt slice.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, TrajectoryFoldError> {
-        if bytes.len() != COURT_RECORD_LEN {
-            return Err(TrajectoryFoldError::InvalidLength {
-                expected: COURT_RECORD_LEN,
-                actual: bytes.len(),
-            });
+        let actual = bytes.len();
+        if actual != COURT_RECORD_LEN {
+            return Err(invalid_len(actual));
         }
 
         // Header check
-        let mut magic = [0u8; 4];
-        magic.copy_from_slice(&bytes[0..4]);
+        let magic: [u8; 4] = read_array(bytes, 0, actual)?;
         if magic != MAGIC {
             return Err(TrajectoryFoldError::BadMagic(magic));
         }
 
-        let version = u16::from_le_bytes(bytes[4..6].try_into().unwrap());
+        let version = u16::from_le_bytes(read_array(bytes, 4, actual)?);
         if version != VERSION {
             return Err(TrajectoryFoldError::UnsupportedVersion {
                 found: version,
@@ -207,7 +247,7 @@ impl CtrtReceipt {
             });
         }
 
-        let flags = bytes[6];
+        let flags = read_byte(bytes, 6, actual)?;
         if flags & !FLAG_KNOWN_MASK != 0 {
             return Err(TrajectoryFoldError::ReservedNonzero {
                 offset: 6,
@@ -215,7 +255,7 @@ impl CtrtReceipt {
             });
         }
 
-        let reserved = bytes[7];
+        let reserved = read_byte(bytes, 7, actual)?;
         if reserved != 0 {
             return Err(TrajectoryFoldError::ReservedNonzero {
                 offset: 7,
@@ -223,7 +263,7 @@ impl CtrtReceipt {
             });
         }
 
-        let body_len = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+        let body_len = u64::from_le_bytes(read_array(bytes, 8, actual)?);
         if body_len != BODY_LEN as u64 {
             return Err(TrajectoryFoldError::BodyLenMismatch {
                 expected: BODY_LEN as u64,
@@ -232,55 +272,51 @@ impl CtrtReceipt {
         }
 
         // Body checks
-        let body = &bytes[HEADER_LEN..COURT_RECEIPT_V1_LEN];
-        if body[..BODY_PREFIX_LEN].iter().any(|&b| b != 0) {
-            let offset = HEADER_LEN
-                + body[..BODY_PREFIX_LEN]
-                    .iter()
-                    .position(|&b| b != 0)
-                    .unwrap();
+        let body = bytes
+            .get(HEADER_LEN..COURT_RECEIPT_V1_LEN)
+            .ok_or_else(|| invalid_len(actual))?;
+        let prefix = body
+            .get(..BODY_PREFIX_LEN)
+            .ok_or_else(|| invalid_len(actual))?;
+        if let Some((idx, &val)) = prefix.iter().enumerate().find(|&(_, &b)| b != 0) {
             return Err(TrajectoryFoldError::ReservedNonzero {
-                offset,
-                value: body[offset - HEADER_LEN] as u64,
+                offset: HEADER_LEN + idx,
+                value: val as u64,
             });
         }
 
-        if body[B_PAD] != 0 {
+        let pad = read_byte(body, B_PAD, actual)?;
+        if pad != 0 {
             return Err(TrajectoryFoldError::ReservedNonzero {
                 offset: HEADER_LEN + B_PAD,
-                value: body[B_PAD] as u64,
+                value: pad as u64,
             });
         }
 
         // Zero trailer check in name region (NAME_MAX..NAME_LEN)
-        if body[B_NAME + NAME_MAX..B_NAME + NAME_LEN]
-            .iter()
-            .any(|&b| b != 0)
-        {
+        let trailer = body
+            .get(B_NAME + NAME_MAX..B_NAME + NAME_LEN)
+            .ok_or_else(|| invalid_len(actual))?;
+        if trailer.iter().any(|&b| b != 0) {
             return Err(TrajectoryFoldError::ZeroTrailerViolation);
         }
 
-        let mut subject_hash = [0u8; 32];
-        subject_hash.copy_from_slice(&body[B_SUBJECT..B_SUBJECT + 32]);
+        let subject_hash: [u8; 32] = read_array(body, B_SUBJECT, actual)?;
+        let parent_receipt_hash: [u8; 32] = read_array(body, B_PARENT, actual)?;
 
-        let mut parent_receipt_hash = [0u8; 32];
-        parent_receipt_hash.copy_from_slice(&body[B_PARENT..B_PARENT + 32]);
-
-        let timestamp_ms =
-            u64::from_le_bytes(body[B_TIMESTAMP..B_TIMESTAMP + 8].try_into().unwrap());
-        let run_id = u64::from_le_bytes(body[B_RUN_ID..B_RUN_ID + 8].try_into().unwrap());
-        let total_ticks =
-            u64::from_le_bytes(body[B_TOTAL_TICKS..B_TOTAL_TICKS + 8].try_into().unwrap());
-        let wall_ms = u64::from_le_bytes(body[B_WALL_MS..B_WALL_MS + 8].try_into().unwrap());
-        let thermal = body[B_THERMAL];
-        let outcome = body[B_OUTCOME];
+        let timestamp_ms = u64::from_le_bytes(read_array(body, B_TIMESTAMP, actual)?);
+        let run_id = u64::from_le_bytes(read_array(body, B_RUN_ID, actual)?);
+        let total_ticks = u64::from_le_bytes(read_array(body, B_TOTAL_TICKS, actual)?);
+        let wall_ms = u64::from_le_bytes(read_array(body, B_WALL_MS, actual)?);
+        let thermal = read_byte(body, B_THERMAL, actual)?;
+        let outcome = read_byte(body, B_OUTCOME, actual)?;
         if outcome > 4 {
             return Err(TrajectoryFoldError::InvalidEnum {
                 field: "outcome",
                 found: outcome,
             });
         }
-        let budget_met = match body[B_BUDGET] {
+        let budget_met = match read_byte(body, B_BUDGET, actual)? {
             0 => false,
             1 => true,
             bad => {
@@ -291,8 +327,7 @@ impl CtrtReceipt {
             }
         };
 
-        let mut positive_control = [0u8; 32];
-        positive_control.copy_from_slice(&body[B_CONTROL..B_CONTROL + 32]);
+        let positive_control: [u8; 32] = read_array(body, B_CONTROL, actual)?;
 
         let control_present = positive_control != [0u8; 32];
         let flag_present = flags & FLAG_POSITIVE_CONTROL != 0;
@@ -300,23 +335,23 @@ impl CtrtReceipt {
             return Err(TrajectoryFoldError::ControlFlagMismatch { offset: 6 });
         }
 
-        let mut metadata_digest = [0u8; 32];
-        metadata_digest.copy_from_slice(&body[B_METADATA..B_METADATA + 32]);
+        let metadata_digest: [u8; 32] = read_array(body, B_METADATA, actual)?;
+        let prev_self_hash: [u8; 32] = read_array(body, B_PREV_SELF, actual)?;
 
-        let mut prev_self_hash = [0u8; 32];
-        prev_self_hash.copy_from_slice(&body[B_PREV_SELF..B_PREV_SELF + 32]);
-
-        let name_bytes = &body[B_NAME..B_NAME + NAME_MAX];
+        let name_bytes = body
+            .get(B_NAME..B_NAME + NAME_MAX)
+            .ok_or_else(|| invalid_len(actual))?;
         let name_end = name_bytes.iter().position(|&b| b == 0).unwrap_or(NAME_MAX);
-        let name = std::str::from_utf8(&name_bytes[..name_end])
+        let name_slice = name_bytes
+            .get(..name_end)
+            .ok_or(TrajectoryFoldError::InvalidName)?;
+        let name = std::str::from_utf8(name_slice)
             .map_err(|_| TrajectoryFoldError::InvalidName)?
             .to_string();
 
-        let mut stored_chain_hash = [0u8; 32];
-        stored_chain_hash.copy_from_slice(&bytes[COURT_RECEIPT_V1_LEN..COURT_RECORD_LEN]);
+        let stored_chain_hash: [u8; 32] = read_array(bytes, COURT_RECEIPT_V1_LEN, actual)?;
 
-        let mut receipt_content = [0u8; COURT_RECEIPT_V1_LEN];
-        receipt_content.copy_from_slice(&bytes[..COURT_RECEIPT_V1_LEN]);
+        let receipt_content: [u8; COURT_RECEIPT_V1_LEN] = read_array(bytes, 0, actual)?;
         let computed = Self::compute_chain_hash(&parent_receipt_hash, &receipt_content);
         if computed != stored_chain_hash {
             return Err(TrajectoryFoldError::DigestMismatch);
@@ -349,34 +384,39 @@ impl CtrtReceipt {
         }
 
         let mut out = [0u8; COURT_RECORD_LEN];
-        out[0..4].copy_from_slice(&MAGIC);
-        out[4..6].copy_from_slice(&VERSION.to_le_bytes());
-        out[6] = self.flags;
-        out[7] = 0;
-        out[8..16].copy_from_slice(&(BODY_LEN as u64).to_le_bytes());
+        write_slice(&mut out, 0, &MAGIC)?;
+        write_slice(&mut out, 4, &VERSION.to_le_bytes())?;
+        write_byte(&mut out, 6, self.flags)?;
+        write_byte(&mut out, 7, 0)?;
+        write_slice(&mut out, 8, &(BODY_LEN as u64).to_le_bytes())?;
 
-        let body = &mut out[HEADER_LEN..COURT_RECEIPT_V1_LEN];
-        body[B_SUBJECT..B_SUBJECT + 32].copy_from_slice(&self.subject_hash);
-        body[B_PARENT..B_PARENT + 32].copy_from_slice(&self.parent_receipt_hash);
-        body[B_TIMESTAMP..B_TIMESTAMP + 8].copy_from_slice(&self.timestamp_ms.to_le_bytes());
-        body[B_RUN_ID..B_RUN_ID + 8].copy_from_slice(&self.run_id.to_le_bytes());
-        body[B_TOTAL_TICKS..B_TOTAL_TICKS + 8].copy_from_slice(&self.total_ticks.to_le_bytes());
-        body[B_WALL_MS..B_WALL_MS + 8].copy_from_slice(&self.wall_ms.to_le_bytes());
-        body[B_THERMAL] = self.thermal;
-        body[B_OUTCOME] = self.outcome;
-        body[B_BUDGET] = if self.budget_met { 1 } else { 0 };
-        body[B_PAD] = 0;
-        body[B_CONTROL..B_CONTROL + 32].copy_from_slice(&self.positive_control);
-        body[B_METADATA..B_METADATA + 32].copy_from_slice(&self.metadata_digest);
-        body[B_PREV_SELF..B_PREV_SELF + 32].copy_from_slice(&self.prev_self_hash);
+        let body = out
+            .get_mut(HEADER_LEN..COURT_RECEIPT_V1_LEN)
+            .ok_or_else(|| invalid_len(COURT_RECORD_LEN))?;
+        write_slice(body, B_SUBJECT, &self.subject_hash)?;
+        write_slice(body, B_PARENT, &self.parent_receipt_hash)?;
+        write_slice(body, B_TIMESTAMP, &self.timestamp_ms.to_le_bytes())?;
+        write_slice(body, B_RUN_ID, &self.run_id.to_le_bytes())?;
+        write_slice(body, B_TOTAL_TICKS, &self.total_ticks.to_le_bytes())?;
+        write_slice(body, B_WALL_MS, &self.wall_ms.to_le_bytes())?;
+        write_byte(body, B_THERMAL, self.thermal)?;
+        write_byte(body, B_OUTCOME, self.outcome)?;
+        write_byte(body, B_BUDGET, if self.budget_met { 1 } else { 0 })?;
+        write_byte(body, B_PAD, 0)?;
+        write_slice(body, B_CONTROL, &self.positive_control)?;
+        write_slice(body, B_METADATA, &self.metadata_digest)?;
+        write_slice(body, B_PREV_SELF, &self.prev_self_hash)?;
 
-        body[B_NAME..B_NAME + name_bytes.len()].copy_from_slice(name_bytes);
+        write_slice(body, B_NAME, name_bytes)?;
 
         let mut content = [0u8; COURT_RECEIPT_V1_LEN];
-        content.copy_from_slice(&out[..COURT_RECEIPT_V1_LEN]);
+        content.copy_from_slice(
+            out.get(..COURT_RECEIPT_V1_LEN)
+                .ok_or_else(|| invalid_len(COURT_RECORD_LEN))?,
+        );
         let chain_hash = Self::compute_chain_hash(&self.parent_receipt_hash, &content);
 
-        out[COURT_RECEIPT_V1_LEN..COURT_RECORD_LEN].copy_from_slice(&chain_hash);
+        write_slice(&mut out, COURT_RECEIPT_V1_LEN, &chain_hash)?;
 
         Ok(out)
     }
@@ -497,7 +537,7 @@ fn truncate_to_char_boundary(s: &str, max: usize) -> String {
     while end > 0 && !s.is_char_boundary(end) {
         end -= 1;
     }
-    s[..end].to_string()
+    s.get(..end).unwrap_or_default().to_string()
 }
 
 /// Helper to hex encode a byte slice.
@@ -535,8 +575,9 @@ mod tests {
             chain_hash: [0u8; 32],
         };
         let encoded = r.encode().expect("valid encode");
-        r.chain_hash
-            .copy_from_slice(&encoded[COURT_RECEIPT_V1_LEN..]);
+        if let Some(chain_hash) = encoded.get(COURT_RECEIPT_V1_LEN..) {
+            r.chain_hash.copy_from_slice(chain_hash);
+        }
         r
     }
 
@@ -622,8 +663,9 @@ mod tests {
     fn with_outcome(mut r: CtrtReceipt, outcome: u8) -> CtrtReceipt {
         r.outcome = outcome;
         let encoded = r.encode().expect("valid encode");
-        r.chain_hash
-            .copy_from_slice(&encoded[COURT_RECEIPT_V1_LEN..]);
+        if let Some(chain_hash) = encoded.get(COURT_RECEIPT_V1_LEN..) {
+            r.chain_hash.copy_from_slice(chain_hash);
+        }
         r
     }
 

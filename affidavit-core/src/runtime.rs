@@ -222,7 +222,8 @@ pub mod black_card_perimeter {
             & ct_nz_u64(req.crypto.standalone_lattice_in_hybrid as u64);
         let valid_prof = ct_eq_u16(req.crypto.profile_id, PROFILE_CNSA2_NSS)
             | ct_eq_u16(req.crypto.profile_id, PROFILE_EU_NATO_HYBRID);
-        let f_prof_mix = (1u16 ^ valid_prof) | (1u16 ^ ct_eq_u16(req.crypto.profile_id, state.profile_id));
+        let f_prof_mix =
+            (1u16 ^ valid_prof) | (1u16 ^ ct_eq_u16(req.crypto.profile_id, state.profile_id));
 
         let f_holder_mismatch = ct_neq64(&card.holder_did_digest, &req.actor_did_digest);
         let f_already_revoked = ct_nz_u64(state.revoked as u64);
@@ -230,16 +231,16 @@ pub mod black_card_perimeter {
         let f_breach = ct_nz_u64(req.runtime_compliance_breach as u64);
 
         let f_vault = ct_nz_u64(req.vault_bytes_present as u64);
-        let f_tls = ct_eq_u16(req.wildcard_tls_only as u16, 0) | ct_eq_u16(req.robots_noindex as u16, 0);
-        let f_shadow_prom =
-            ct_eq_u16(req.source_graph as u16, GRAPH_G_SHADOW as u16)
-                & ct_eq_u16(req.target_graph as u16, GRAPH_O_SOVEREIGN as u16);
-        let f_sandbox_prom =
-            ct_eq_u16(req.source_graph as u16, GRAPH_S_SANDBOX as u16)
-                & ct_eq_u16(req.target_graph as u16, GRAPH_O_SOVEREIGN as u16);
+        let f_tls =
+            ct_eq_u16(req.wildcard_tls_only as u16, 0) | ct_eq_u16(req.robots_noindex as u16, 0);
+        let f_shadow_prom = ct_eq_u16(req.source_graph as u16, GRAPH_G_SHADOW as u16)
+            & ct_eq_u16(req.target_graph as u16, GRAPH_O_SOVEREIGN as u16);
+        let f_sandbox_prom = ct_eq_u16(req.source_graph as u16, GRAPH_S_SANDBOX as u16)
+            & ct_eq_u16(req.target_graph as u16, GRAPH_O_SOVEREIGN as u16);
         let f_preview_exp = ct_gt_u64(req.preview_age_sec, PREVIEW_MAX_DURATION_SEC);
         let f_wip = ct_gt_u64(req.active_writers as u64, 1);
-        let slot_after = (state.calendar_slots_used as u64).wrapping_add((req.requests_calendar_slot & 1) as u64);
+        let slot_after = (state.calendar_slots_used as u64)
+            .wrapping_add((req.requests_calendar_slot & 1) as u64);
         let f_airlock = ct_gt_u64(slot_after, WEEKLY_SYNC_SLOTS_MAX as u64);
         let f_kappa = 1u16 ^ ct_eq_u16(req.kappa_mask as u16, KAPPA_REQUIRED_MASK as u16);
 
@@ -251,7 +252,11 @@ pub mod black_card_perimeter {
         code = ct_select_u16(f_sandbox_prom, REFUSE_SANDBOX_PROMOTION, code);
         code = ct_select_u16(f_shadow_prom, REFUSE_SHADOW_PROMOTION, code);
         code = ct_select_u16(f_vault | f_tls, REFUSE_VAULT_OR_ANONYMITY, code);
-        code = ct_select_u16(f_unacceptable | f_breach | f_already_revoked, REFUSE_AIRO_OR_BREACH, code);
+        code = ct_select_u16(
+            f_unacceptable | f_breach | f_already_revoked,
+            REFUSE_AIRO_OR_BREACH,
+            code,
+        );
         code = ct_select_u16(f_holder_mismatch, REFUSE_SOULBOUND_TRANSFER, code);
         code = ct_select_u16(f_prof_mix, REFUSE_PROFILE_COLLISION, code);
         code = ct_select_u16(f_hybrid_lat, REFUSE_STANDALONE_LATTICE, code);
@@ -341,13 +346,19 @@ pub mod black_card_perimeter {
         fn black_card_toml_drift_and_ifr_stasis() {
             let (card, mut state, mut req) = clean_fixture();
             req.manifest_graph_digest[0] ^= 0x01;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_SEAL_TAMPER));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_SEAL_TAMPER)
+            );
             assert_eq!(state.active_epoch, 10);
             assert_eq!(state.calendar_slots_used, 1);
 
             let (card2, mut state2, mut req2) = clean_fixture();
             req2.ifr_passed = 0;
-            assert_eq!(admit_black_card_transition(&card2, &mut state2, &req2), Err(REFUSE_IFR_UNCONVERGED));
+            assert_eq!(
+                admit_black_card_transition(&card2, &mut state2, &req2),
+                Err(REFUSE_IFR_UNCONVERGED)
+            );
             assert_eq!(state2.active_epoch, 10);
         }
 
@@ -355,45 +366,72 @@ pub mod black_card_perimeter {
         fn black_card_soulbound_transfer_revokes_and_preserves_stasis() {
             let (card, mut state, mut req) = clean_fixture();
             req.actor_did_digest = sha512(b"did:key:z6MkAttackerD1");
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_SOULBOUND_TRANSFER));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_SOULBOUND_TRANSFER)
+            );
             assert_eq!(state.revoked, 1);
             assert_eq!(state.active_epoch, 10);
             assert_eq!(state.calendar_slots_used, 1);
 
             // Even original holder is now blocked because compromised credential was revoked.
             req.actor_did_digest = card.holder_did_digest;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_AIRO_OR_BREACH));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_AIRO_OR_BREACH)
+            );
         }
 
         #[test]
         fn black_card_all_security_and_compartment_bulkheads() {
             let (card, mut state, mut req) = clean_fixture();
             req.vault_bytes_present = 16;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_VAULT_OR_ANONYMITY));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_VAULT_OR_ANONYMITY)
+            );
 
             let (card, mut state, mut req) = clean_fixture();
             req.source_graph = GRAPH_G_SHADOW;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_SHADOW_PROMOTION));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_SHADOW_PROMOTION)
+            );
 
             let (card, mut state, mut req) = clean_fixture();
             req.source_graph = GRAPH_S_SANDBOX;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_SANDBOX_PROMOTION));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_SANDBOX_PROMOTION)
+            );
 
             let (card, mut state, mut req) = clean_fixture();
             req.preview_age_sec = PREVIEW_MAX_DURATION_SEC + 1;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_PREVIEW_EXPIRED));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_PREVIEW_EXPIRED)
+            );
 
             let (card, mut state, mut req) = clean_fixture();
             req.crypto.banned_primitive_present = 1;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_CRYPTO_DOWNGRADE));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_CRYPTO_DOWNGRADE)
+            );
 
             let (card, mut state, mut req) = clean_fixture();
             req.crypto.profile_id = PROFILE_CNSA2_NSS;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_PROFILE_COLLISION));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_PROFILE_COLLISION)
+            );
 
             let (card, mut state, req) = clean_fixture();
             state.risk_tier = RISK_UNACCEPTABLE;
-            assert_eq!(admit_black_card_transition(&card, &mut state, &req), Err(REFUSE_AIRO_OR_BREACH));
+            assert_eq!(
+                admit_black_card_transition(&card, &mut state, &req),
+                Err(REFUSE_AIRO_OR_BREACH)
+            );
         }
     }
 }
@@ -580,7 +618,11 @@ pub mod chronon {
         let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
         let mp = (5 * doy + 2) / 153;
         let day = (doy - (153 * mp + 2) / 5 + 1) as u8;
-        let month = if mp < 10 { (mp + 3) as u8 } else { (mp - 9) as u8 };
+        let month = if mp < 10 {
+            (mp + 3) as u8
+        } else {
+            (mp - 9) as u8
+        };
         let year = (yoe as i64 + era * 400 + if month <= 2 { 1 } else { 0 }) as i32;
         let dow = (z + 4).rem_euclid(7) as u8;
         (year, month, day, dow)
@@ -588,7 +630,11 @@ pub mod chronon {
 
     /// Neri-Schneider Euclidean Affine Function: civil `(year, month, day)` -> Unix days.
     #[inline]
-    pub const fn civil_to_unix_days(year: i32, month: u8, day: u8) -> core::result::Result<i64, u16> {
+    pub const fn civil_to_unix_days(
+        year: i32,
+        month: u8,
+        day: u8,
+    ) -> core::result::Result<i64, u16> {
         if month < 1 || month > 12 {
             return Err(REFUSE_MASK_UNSAT);
         }
@@ -789,7 +835,9 @@ pub mod chronon {
             let idx_start = trans_start.checked_add(trans_len).ok_or(REFUSE_TZIF_PIN)?;
             let ttinfo_start = idx_start.checked_add(timecnt).ok_or(REFUSE_TZIF_PIN)?;
             let ttinfo_len = typecnt.checked_mul(6).ok_or(REFUSE_TZIF_PIN)?;
-            let ttinfo_end = ttinfo_start.checked_add(ttinfo_len).ok_or(REFUSE_TZIF_PIN)?;
+            let ttinfo_end = ttinfo_start
+                .checked_add(ttinfo_len)
+                .ok_or(REFUSE_TZIF_PIN)?;
 
             let trans_bytes = data.get(trans_start..idx_start).ok_or(REFUSE_TZIF_PIN)?;
             let type_indices = data.get(idx_start..ttinfo_start).ok_or(REFUSE_TZIF_PIN)?;
@@ -1159,37 +1207,213 @@ pub mod chronon {
         let refuse_both = pack_dst_policy(DST_GAP_REFUSE, DST_FOLD_REFUSE);
         [
             // 0: 02:30:00 daily (hits spring-forward DST gap in NY/Sofia)
-            CronMask6 { seconds: 1, minutes: 1 << 30, hours: 1 << 2, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 30,
+                hours: 1 << 2,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 1: 01:30:00 daily (hits fall-back DST fold in NY; earlier instant)
-            CronMask6 { seconds: 1, minutes: 1 << 30, hours: 1 << 1, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 30,
+                hours: 1 << 1,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 2: 01:30:00 daily (fall-back DST fold; later instant + skip gap)
-            CronMask6 { seconds: 1, minutes: 1 << 30, hours: 1 << 1, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: skip_later, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 30,
+                hours: 1 << 1,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: skip_later,
+                flags: 0,
+                reserved: 0,
+            },
             // 3: 02:30:00 daily (strict refuse on gap/fold)
-            CronMask6 { seconds: 1, minutes: 1 << 30, hours: 1 << 2, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: refuse_both, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 30,
+                hours: 1 << 2,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: refuse_both,
+                flags: 0,
+                reserved: 0,
+            },
             // 4: 03:15:00 daily (hits Sofia spring-forward 03:00->04:00 gap)
-            CronMask6 { seconds: 1, minutes: 1 << 15, hours: 1 << 3, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 15,
+                hours: 1 << 3,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 5: 00:00:00 on Feb 29 (leap year)
-            CronMask6 { seconds: 1, minutes: 1, hours: 1, dom: 1 << 29, months: 1 << 2, dow: all_dow, dom_dow_op: DOM_DOW_INTERSECT, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1,
+                hours: 1,
+                dom: 1 << 29,
+                months: 1 << 2,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_INTERSECT,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 6: Friday the 13th (DOM=13 INTERSECT DOW=Fri(5))
-            CronMask6 { seconds: 1, minutes: 1, hours: 1 << 9, dom: 1 << 13, months: all_mon, dow: 1 << 5, dom_dow_op: DOM_DOW_INTERSECT, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1,
+                hours: 1 << 9,
+                dom: 1 << 13,
+                months: all_mon,
+                dow: 1 << 5,
+                dom_dow_op: DOM_DOW_INTERSECT,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 7: 15th OR Monday (DOM=15 UNION DOW=Mon(1))
-            CronMask6 { seconds: 1, minutes: 1, hours: 1 << 8, dom: 1 << 15, months: all_mon, dow: 1 << 1, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1,
+                hours: 1 << 8,
+                dom: 1 << 15,
+                months: all_mon,
+                dow: 1 << 1,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 8: RFC 5545 month-end 31st at 23:59:59
-            CronMask6 { seconds: 1 << 59, minutes: 1 << 59, hours: 1 << 23, dom: 1 << 31, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_INTERSECT, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1 << 59,
+                minutes: 1 << 59,
+                hours: 1 << 23,
+                dom: 1 << 31,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_INTERSECT,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 9: Quarterly 1st (Jan/Apr/Jul/Oct) at 00:05:30
-            CronMask6 { seconds: 1 << 30, minutes: 1 << 5, hours: 1, dom: 1 << 1, months: (1 << 1) | (1 << 4) | (1 << 7) | (1 << 10), dow: all_dow, dom_dow_op: DOM_DOW_INTERSECT, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1 << 30,
+                minutes: 1 << 5,
+                hours: 1,
+                dom: 1 << 1,
+                months: (1 << 1) | (1 << 4) | (1 << 7) | (1 << 10),
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_INTERSECT,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 10: Every 15 minutes on weekdays
-            CronMask6 { seconds: 1, minutes: (1 << 0) | (1 << 15) | (1 << 30) | (1 << 45), hours: 0x00FF_FFFF, dom: all_dom, months: all_mon, dow: 0x3E, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: (1 << 0) | (1 << 15) | (1 << 30) | (1 << 45),
+                hours: 0x00FF_FFFF,
+                dom: all_dom,
+                months: all_mon,
+                dow: 0x3E,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 11: Every 10 seconds at 01:59 (boundary crossing)
-            CronMask6 { seconds: (1 << 0) | (1 << 10) | (1 << 20) | (1 << 30) | (1 << 40) | (1 << 50), minutes: 1 << 59, hours: 1 << 1, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: skip_later, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: (1 << 0) | (1 << 10) | (1 << 20) | (1 << 30) | (1 << 40) | (1 << 50),
+                minutes: 1 << 59,
+                hours: 1 << 1,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: skip_later,
+                flags: 0,
+                reserved: 0,
+            },
             // 12: 00:30:00 Oct 25 (Africa/Tripoli 2013-10-25 cancelled DST edge)
-            CronMask6 { seconds: 1, minutes: 1 << 30, hours: 1, dom: 1 << 25, months: 1 << 10, dow: all_dow, dom_dow_op: DOM_DOW_INTERSECT, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 30,
+                hours: 1,
+                dom: 1 << 25,
+                months: 1 << 10,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_INTERSECT,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 13: 23:59:00 Apr 15 (US Title 26 statutory cliff)
-            CronMask6 { seconds: 1, minutes: 1 << 59, hours: 1 << 23, dom: 1 << 15, months: 1 << 4, dow: all_dow, dom_dow_op: DOM_DOW_INTERSECT, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1 << 59,
+                hours: 1 << 23,
+                dom: 1 << 15,
+                months: 1 << 4,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_INTERSECT,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 14: Continuous UTC `:60` bit (refused >= 2027-05-20 with 0xE88B)
-            CronMask6 { seconds: (1u64 << 60) | 1, minutes: 1, hours: 1, dom: all_dom, months: all_mon, dow: all_dow, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: (1u64 << 60) | 1,
+                minutes: 1,
+                hours: 1,
+                dom: all_dom,
+                months: all_mon,
+                dow: all_dow,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
             // 15: Every hour at :00:00 on Sundays
-            CronMask6 { seconds: 1, minutes: 1, hours: 0x00FF_FFFF, dom: all_dom, months: all_mon, dow: 1 << 0, dom_dow_op: DOM_DOW_UNION, dst_policy: shift_earlier, flags: 0, reserved: 0 },
+            CronMask6 {
+                seconds: 1,
+                minutes: 1,
+                hours: 0x00FF_FFFF,
+                dom: all_dom,
+                months: all_mon,
+                dow: 1 << 0,
+                dom_dow_op: DOM_DOW_UNION,
+                dst_policy: shift_earlier,
+                flags: 0,
+                reserved: 0,
+            },
         ]
     }
 
@@ -1197,14 +1421,11 @@ pub mod chronon {
     ///
     /// Lane `0` prepends explicit RFC 5545 §3.8.5.3 and Africa/Tripoli `2013-10-25` torture anchors
     /// before running SplitMix64 across `[2010-01-01, 2035-12-31]`.
-    pub fn sweep_lane_sha512(
-        lane: u64,
-        count: u64,
-        zones: &[TzifSlice<'_>; 3],
-    ) -> [u8; 64] {
+    pub fn sweep_lane_sha512(lane: u64, count: u64, zones: &[TzifSlice<'_>; 3]) -> [u8; 64] {
         let table = parity_schedule_table();
         let mut h = Sha512::new();
-        let mut st = 0x2612_1600_0000_0001u64.wrapping_add(lane.wrapping_mul(0x9E37_79B9_7F4A_7C15u64));
+        let mut st =
+            0x2612_1600_0000_0001u64.wrapping_add(lane.wrapping_mul(0x9E37_79B9_7F4A_7C15u64));
         // Timestamp range: 2010-01-01T00:00:00Z .. +26 years (~820_000_000 s)
         let base_ts: i64 = 1_262_304_000;
         let span_sec: u64 = 820_000_000;
@@ -1698,13 +1919,15 @@ pub mod meter {
         const CTR: u64 = 41;
         const BIND: [u8; 64] = [0xBB; 64];
 
-        fn waiver_fixture() -> (
+        type WaiverFixture = (
             alloc::vec::Vec<u8>,
             [u8; 2592],
             [u8; 2592],
             alloc::vec::Vec<u8>,
             alloc::vec::Vec<u8>,
-        ) {
+        );
+
+        fn waiver_fixture() -> WaiverFixture {
             let (sk1, pk1) = mldsa87_keygen(&[1u8; 32]);
             let (sk2, pk2) = mldsa87_keygen(&[2u8; 32]);
             let body = b"waive clause 7".to_vec();
@@ -1867,7 +2090,7 @@ pub mod meter {
 /// | 0x80 | 64 | origin_hash = sha512_domain(ORIGIN_DOMAIN, bytes 0..0x80) |
 ///
 /// The ML-DSA-87 signature is detached (4627 bytes cannot live in the record); it is
-/// computed over `sha512_domain(SIGN_DOMAIN, [bytes 0..0xC0])` with context [`SIGN_CTX`].
+/// computed over `sha512_domain(SIGN_DOMAIN, [bytes 0..0xC0])` with context `SIGN_CTX`.
 pub mod phi_lease {
     use alloc::vec::Vec;
     use core::sync::atomic::{AtomicU64, Ordering};
@@ -2114,7 +2337,12 @@ pub mod phi_lease {
         }
 
         /// Verify the signature and require `key_id` to equal the id the caller resolved for `pk`.
-        pub fn verify_signature_for_key(&self, pk: &[u8], pk_key_id: u64, sig: &[u8]) -> Result<()> {
+        pub fn verify_signature_for_key(
+            &self,
+            pk: &[u8],
+            pk_key_id: u64,
+            sig: &[u8],
+        ) -> Result<()> {
             if self.key_id != pk_key_id {
                 return Err(Refusal::SealFailure);
             }
@@ -2340,29 +2568,42 @@ pub mod phi_lease {
         /// Admit `seq` once. Duplicate: E51E. Too old (outside window) or u64::MAX: E527.
         pub fn admit(&self, seq: u64) -> Result<()> {
             let mark = seq.checked_add(1).ok_or(Refusal::SeqWindow)?;
-            let high = self.highest.load(Ordering::Acquire);
-            if high > self.size && mark <= high - self.size {
-                return Err(Refusal::SeqWindow);
-            }
             let slot = self
                 .ring
                 .get((seq % self.size) as usize)
                 .ok_or(Refusal::SeqWindow)?;
-            let mut cur = slot.load(Ordering::Acquire);
+            let mut spins = 0u32;
             loop {
+                let high = self.highest.load(Ordering::Acquire);
+                if high > self.size && mark <= high - self.size {
+                    return Err(Refusal::SeqWindow);
+                }
+                let cur = slot.load(Ordering::Acquire);
                 if cur == mark {
                     return Err(Refusal::ReplayRejected);
                 }
                 if cur > mark {
                     return Err(Refusal::SeqWindow);
                 }
-                match slot.compare_exchange(cur, mark, Ordering::AcqRel, Ordering::Acquire) {
-                    Ok(_) => break,
-                    Err(actual) => cur = actual,
+                if slot
+                    .compare_exchange(cur, mark, Ordering::SeqCst, Ordering::Acquire)
+                    .is_ok()
+                {
+                    let post_high = self.highest.load(Ordering::SeqCst);
+                    if post_high > self.size && mark <= post_high - self.size {
+                        let _ =
+                            slot.compare_exchange(mark, cur, Ordering::Release, Ordering::Relaxed);
+                        return Err(Refusal::SeqWindow);
+                    }
+                    self.highest.fetch_max(mark, Ordering::SeqCst);
+                    return Ok(());
                 }
+                spins = spins.wrapping_add(1);
+                if spins > SPIN_LIMIT {
+                    return Err(Refusal::SeqWindow);
+                }
+                core::hint::spin_loop();
             }
-            self.highest.fetch_max(mark, Ordering::AcqRel);
-            Ok(())
         }
     }
 

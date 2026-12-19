@@ -581,21 +581,267 @@ fn lib_sources() -> Vec<PathBuf> {
     v
 }
 
-/// Source text up to the first `#[cfg(test)]` that gates a `mod` item (the unit-test module);
-/// a `#[cfg(test)]` on a lone `use`/`fn` does not hide the code after it.
-fn non_test_text(p: &Path) -> String {
-    let s = read(p);
-    let marker = "#[cfg(test)]";
-    let mut from = 0usize;
-    while let Some(off) = s.get(from..).and_then(|t| t.find(marker)) {
-        let at = from + off;
-        let after = s.get(at + marker.len()..).unwrap_or("").trim_start();
-        if after.starts_with("mod ") || after.starts_with("pub mod ") {
-            return s.get(..at).unwrap_or("").to_string();
+/// If `bytes` at `i` starts a Rust comment, string, raw string, or char literal,
+/// return the index immediately after it (guaranteed `> i`).
+fn skip_non_code_unit(bytes: &[u8], i: usize) -> Option<usize> {
+    let b = *bytes.get(i)?;
+    let next = bytes.get(i + 1).copied();
+
+    // Line comment: // ... \n (stop before '\n' so callers preserve newlines).
+    if b == b'/' && next == Some(b'/') {
+        let mut j = i + 2;
+        while let Some(&c) = bytes.get(j) {
+            if c == b'\n' {
+                return Some(j);
+            }
+            j += 1;
         }
-        from = at + marker.len();
+        return Some(bytes.len());
     }
-    s
+
+    // Nested block comment: /* ... */
+    if b == b'/' && next == Some(b'*') {
+        let mut j = i + 2;
+        let mut depth = 1usize;
+        while j < bytes.len() && depth > 0 {
+            let c = bytes.get(j).copied();
+            let c2 = bytes.get(j + 1).copied();
+            if c == Some(b'/') && c2 == Some(b'*') {
+                depth += 1;
+                j += 2;
+            } else if c == Some(b'*') && c2 == Some(b'/') {
+                depth -= 1;
+                j += 2;
+            } else {
+                j += 1;
+            }
+        }
+        return Some(j);
+    }
+
+    // Normal string literal: "..." (also covers the quoted portion of b"..." / c"...").
+    if b == b'"' {
+        let mut j = i + 1;
+        while let Some(&c) = bytes.get(j) {
+            if c == b'\\' {
+                j = (j + 2).min(bytes.len());
+            } else if c == b'"' {
+                return Some(j + 1);
+            } else {
+                j += 1;
+            }
+        }
+        return Some(bytes.len());
+    }
+
+    // Raw string literal: r"...", r#"..."#, br#"..."#, cr#"..."#.
+    if b == b'r' {
+        let prev = i.checked_sub(1).and_then(|p| bytes.get(p)).copied();
+        let prev_is_ident = prev.is_some_and(|c| c.is_ascii_alphanumeric() || c == b'_');
+        let byte_or_c_prefix = matches!(prev, Some(b'b' | b'c'))
+            && !i
+                .checked_sub(2)
+                .and_then(|p| bytes.get(p))
+                .is_some_and(|&c| c.is_ascii_alphanumeric() || c == b'_');
+        if !prev_is_ident || byte_or_c_prefix {
+            let mut j = i + 1;
+            let mut hashes = 0usize;
+            while bytes.get(j) == Some(&b'#') {
+                hashes += 1;
+                j += 1;
+            }
+            if bytes.get(j) == Some(&b'"') {
+                j += 1;
+                while let Some(&c) = bytes.get(j) {
+                    if c == b'"' {
+                        let mut matched = 0usize;
+                        while matched < hashes && bytes.get(j + 1 + matched) == Some(&b'#') {
+                            matched += 1;
+                        }
+                        if matched == hashes {
+                            return Some(j + 1 + hashes);
+                        }
+                    }
+                    j += 1;
+                }
+                return Some(bytes.len());
+            }
+        }
+    }
+
+    // Char literal: 'x', '\n', '\'', '\u{...}', etc. (does not swallow lifetimes like `'a`).
+    if b == b'\'' {
+        if next == Some(b'\\') {
+            let mut j = i + 2;
+            let limit = (i + 16).min(bytes.len());
+            if bytes.get(j) == Some(&b'\'') {
+                j += 1;
+                if bytes.get(j) == Some(&b'\'') {
+                    return Some(j + 1);
+                }
+            }
+            while j < limit {
+                match bytes.get(j).copied() {
+                    Some(b'\'') => return Some(j + 1),
+                    Some(b'\n') | None => break,
+                    Some(_) => j += 1,
+                }
+            }
+        } else if let Some(&c1) = bytes.get(i + 1) {
+            if c1 != b'\'' && c1 != b'\n' {
+                let char_len = if c1 < 0x80 {
+                    1
+                } else if c1 & 0xE0 == 0xC0 {
+                    2
+                } else if c1 & 0xF0 == 0xE0 {
+                    3
+                } else if c1 & 0xF8 == 0xF0 {
+                    4
+                } else {
+                    0
+                };
+                if char_len > 0 && bytes.get(i + 1 + char_len) == Some(&b'\'') {
+                    return Some(i + 1 + char_len + 1);
+                }
+            }
+        }
+    }
+
+    None
+}
+
+/// If `bytes` at `i` starts a `#[cfg(test)]` attribute (allowing inner whitespace),
+/// return the index immediately after its closing `]`.
+fn match_cfg_test_attr(bytes: &[u8], i: usize) -> Option<usize> {
+    if bytes.get(i) != Some(&b'#') {
+        return None;
+    }
+    let mut j = i + 1;
+    let skip_ws = |idx: &mut usize| {
+        while bytes.get(*idx).is_some_and(u8::is_ascii_whitespace) {
+            *idx += 1;
+        }
+    };
+    let expect_bytes = |idx: &mut usize, pat: &[u8]| -> bool {
+        if bytes.get(*idx..).is_some_and(|s| s.starts_with(pat)) {
+            *idx += pat.len();
+            true
+        } else {
+            false
+        }
+    };
+    skip_ws(&mut j);
+    if !expect_bytes(&mut j, b"[") {
+        return None;
+    }
+    skip_ws(&mut j);
+    if !expect_bytes(&mut j, b"cfg") {
+        return None;
+    }
+    skip_ws(&mut j);
+    if !expect_bytes(&mut j, b"(") {
+        return None;
+    }
+    skip_ws(&mut j);
+    if !expect_bytes(&mut j, b"test") {
+        return None;
+    }
+    skip_ws(&mut j);
+    if !expect_bytes(&mut j, b")") {
+        return None;
+    }
+    skip_ws(&mut j);
+    if !expect_bytes(&mut j, b"]") {
+        return None;
+    }
+    Some(j)
+}
+
+/// Advance past the item gated by `#[cfg(test)]`, handling brace-delimited items
+/// (`mod { ... }`, `fn { ... }`, etc.), semicolon-terminated items (`use ...;`,
+/// `extern crate ...;`, `mod foo;`, etc.), and intermediate attributes/comments.
+fn skip_gated_item(bytes: &[u8], start: usize) -> usize {
+    let mut pos = start;
+    let mut brace_depth = 0usize;
+    let mut paren_depth = 0usize;
+    let mut bracket_depth = 0usize;
+    let mut saw_brace = false;
+
+    while let Some(&b) = bytes.get(pos) {
+        if let Some(end) = skip_non_code_unit(bytes, pos) {
+            pos = end;
+            continue;
+        }
+        match b {
+            b'(' => paren_depth += 1,
+            b')' => paren_depth = paren_depth.saturating_sub(1),
+            b'[' => bracket_depth += 1,
+            b']' => bracket_depth = bracket_depth.saturating_sub(1),
+            b'{' => {
+                brace_depth += 1;
+                saw_brace = true;
+            }
+            b'}' => {
+                brace_depth = brace_depth.saturating_sub(1);
+                if saw_brace && brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 {
+                    pos += 1;
+                    // Consume trailing `;` for items such as `use foo::{a, b};` or `const X: T = T { .. };`.
+                    let mut look = pos;
+                    while bytes.get(look).is_some_and(u8::is_ascii_whitespace) {
+                        look += 1;
+                    }
+                    if bytes.get(look) == Some(&b';') {
+                        return look + 1;
+                    }
+                    return pos;
+                }
+            }
+            b';' if brace_depth == 0 && paren_depth == 0 && bracket_depth == 0 => {
+                return pos + 1;
+            }
+            _ => {}
+        }
+        pos += 1;
+    }
+    pos
+}
+
+/// Replace every `#[cfg(test)]`-gated item with spaces (preserving newlines) while
+/// ignoring occurrences inside comments, strings, raw strings, and char literals.
+fn strip_cfg_test_items(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if let Some(end) = skip_non_code_unit(bytes, i) {
+            if let Some(chunk) = bytes.get(i..end) {
+                out.extend_from_slice(chunk);
+            }
+            i = end;
+            continue;
+        }
+        if let Some(after_attr) = match_cfg_test_attr(bytes, i) {
+            let end = skip_gated_item(bytes, after_attr);
+            if let Some(chunk) = bytes.get(i..end) {
+                for &b in chunk {
+                    out.push(if b == b'\n' { b'\n' } else { b' ' });
+                }
+            }
+            i = end;
+            continue;
+        }
+        if let Some(&b) = bytes.get(i) {
+            out.push(b);
+        }
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())
+}
+
+/// Source text with every `#[cfg(test)]`-gated item stripped by brace depth (preserving
+/// newlines), so non-test code after an inline test module stays visible to the scanner.
+fn non_test_text(p: &Path) -> String {
+    strip_cfg_test_items(&read(p))
 }
 
 /// True when `ident` occurs in `code` as a whole identifier (not inside a longer one such as
@@ -646,20 +892,38 @@ fn source_scan_controls_are_not_vacuous() {
     )
     .expect("write probe");
     let text = non_test_text(&f);
-    let _ = fs::remove_dir_all(&dir);
     assert!(
         contains_ident(&text, "Sha256"),
         "code after a cfg(test) use must stay visible"
     );
     assert!(!text.contains("mod t"), "cfg(test) mod must be cut");
+
+    let f2 = dir.join("probe2.rs");
+    fs::write(
+        &f2,
+        "#[cfg(test)]\nmod t { let s = \"}\"; Sha256 }\n// #[cfg(test)] mod fake {\nlet _ = \"#[cfg(test)] mod fake2 {\";\nfn after() { AfterMarker }\n",
+    )
+    .expect("write probe2");
+    let text2 = non_test_text(&f2);
+    let _ = fs::remove_dir_all(&dir);
+    assert!(!text2.contains("mod t"), "cfg(test) mod must be cut");
+    assert!(
+        !contains_ident(&text2, "Sha256"),
+        "Sha256 inside cfg(test) mod must be cut even after a brace in a string literal"
+    );
+    assert!(
+        contains_ident(&text2, "AfterMarker"),
+        "non-test code after a cfg(test) mod or comment/string mention must stay visible"
+    );
 }
 
 #[test]
 fn sha256_confined_to_three_files() {
-    // LMS (SP 800-208 SHA-256 parameter sets), WebAuthn (rpIdHash/clientDataHash), SA2A trust.
+    // Consolidated files: LMS (SP 800-208 SHA-256 parameter sets) in crypto_primitives.rs,
+    // WebAuthn (rpIdHash/clientDataHash exemption) in wire_formats.rs, and SA2A trust.
     let allowed = [
-        "lms_sp800_208.rs",
-        "hc2_webauthn.rs",
+        "crypto_primitives.rs",
+        "wire_formats.rs",
         "crypto_trust_sa2a.rs",
     ];
     for p in lib_sources() {

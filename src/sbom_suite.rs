@@ -153,7 +153,9 @@ pub mod sbom {
                 "file" => ComponentType::File,
                 "platform" => ComponentType::Platform,
                 "device-driver" | "driver" => ComponentType::DeviceDriver,
-                "machine-learning-model" | "ml-model" | "model" => ComponentType::MachineLearningModel,
+                "machine-learning-model" | "ml-model" | "model" => {
+                    ComponentType::MachineLearningModel
+                }
                 "data" | "dataset" => ComponentType::Data,
                 // Library is the conservative default for an unknown dependency.
                 _ => ComponentType::Library,
@@ -457,7 +459,8 @@ pub mod sbom {
                             .as_ref()
                             .is_some_and(|s| !s.name.trim().is_empty())
                     }),
-                component_name: non_empty && self.components.iter().all(|c| !c.name.trim().is_empty()),
+                component_name: non_empty
+                    && self.components.iter().all(|c| !c.name.trim().is_empty()),
                 version: non_empty && self.components.iter().all(|c| !c.version.trim().is_empty()),
                 unique_identifiers: non_empty
                     && self.components.iter().all(|c| c.has_unique_identifier()),
@@ -1076,7 +1079,8 @@ pub mod sbom {
             classical_security_level: 256,
             nist_quantum_security_level: 2,
             crypto_functions: &["digest"],
-            usage: "All receipt, Merkle, key-id and domain-separated digests, untruncated (64 bytes)",
+            usage:
+                "All receipt, Merkle, key-id and domain-separated digests, untruncated (64 bytes)",
             interop_only: false,
         },
         CryptoAsset {
@@ -1141,7 +1145,8 @@ pub mod sbom {
             classical_security_level: 192,
             nist_quantum_security_level: 3,
             crypto_functions: &["verify"],
-            usage: "Stateful hash-based signature verification (verify-only) and foundry PQC^2 pairing",
+            usage:
+                "Stateful hash-based signature verification (verify-only) and foundry PQC^2 pairing",
             interop_only: false,
         },
         CryptoAsset {
@@ -1232,8 +1237,14 @@ pub mod sbom {
                 "urn:uuid:00000000-0000-0000-0000-000000000000",
                 "2026-12-08T00:00:00Z",
             );
-            assert_eq!(doc["specVersion"], "1.6");
-            let comps = doc["components"].as_array().map(|a| a.len());
+            assert_eq!(
+                doc.get("specVersion").and_then(serde_json::Value::as_str),
+                Some("1.6")
+            );
+            let comps = doc
+                .get("components")
+                .and_then(serde_json::Value::as_array)
+                .map(Vec::len);
             assert_eq!(comps, Some(7));
             for a in CBOM_ASSETS {
                 assert!(!a.oid.is_empty());
@@ -1340,7 +1351,10 @@ pub mod sbom {
             let serde = sbom.component("pkg:cargo/serde@1.0.0").unwrap();
             assert_eq!(serde.name, "serde");
             assert_eq!(serde.purl.as_deref(), Some("pkg:cargo/serde@1.0.0"));
-            assert_eq!(serde.licenses[0].label(), "MIT OR Apache-2.0");
+            assert_eq!(
+                serde.licenses.first().map(License::label).as_deref(),
+                Some("MIT OR Apache-2.0")
+            );
         }
 
         #[test]
@@ -2314,8 +2328,9 @@ pub mod sbom_compliance {
         result.level = Some(level.tag().to_string());
         result.passed = level.rank() >= SlsaLevel::L1.rank();
         result.note(format!("achieved SLSA {}", level.tag()));
-        result
-            .note("structural proxy: SBOM evidence is necessary but not sufficient for SLSA controls");
+        result.note(
+            "structural proxy: SBOM evidence is necessary but not sufficient for SLSA controls",
+        );
         Ok((level, result))
     }
 
@@ -2741,7 +2756,10 @@ pub mod sbom_compliance {
         #[test]
         fn ntia_fails_when_versions_missing() {
             let mut sbom = full_sbom();
-            sbom.components[0].version = String::new();
+            let Some(first) = sbom.components.first_mut() else {
+                panic!("missing component 0");
+            };
+            first.version = String::new();
             let result = check_ntia(&sbom).unwrap();
             assert!(!result.passed);
             assert!(result.failed.contains(&"version".to_string()));
@@ -2840,8 +2858,11 @@ pub mod sbom_compliance {
         fn cisa_reports_coverage_ratios() {
             // Two components, one without purl/cpe → 50% identifier coverage.
             let mut sbom = full_sbom();
-            sbom.components[1].purl = None;
-            sbom.components[1].cpe = None;
+            let Some(second) = sbom.components.get_mut(1) else {
+                panic!("missing component 1");
+            };
+            second.purl = None;
+            second.cpe = None;
             let result = check_cisa(&sbom).unwrap();
             // Minimum NTIA still depends on unique_identifiers; component[1] has a hash
             // so it still counts as a unique identifier → NTIA may still pass.
@@ -2880,7 +2901,10 @@ pub mod sbom_compliance {
         fn cscrm_fails_below_supplier_threshold() {
             // Drop one of two suppliers → 50% < 90%.
             let mut sbom = full_sbom();
-            sbom.components[1].supplier = None;
+            let Some(second) = sbom.components.get_mut(1) else {
+                panic!("missing component 1");
+            };
+            second.supplier = None;
             let result = check_cscrm(&sbom).unwrap();
             assert!(!result.passed);
             assert!(result.failed.contains(&"supplier_coverage".to_string()));
@@ -2920,8 +2944,11 @@ pub mod sbom_compliance {
         fn vex_readiness_fails_below_threshold() {
             // Strip identifiers from one of two components → 50% < 80%.
             let mut sbom = full_sbom();
-            sbom.components[1].purl = None;
-            sbom.components[1].cpe = None;
+            let Some(second) = sbom.components.get_mut(1) else {
+                panic!("missing component 1");
+            };
+            second.purl = None;
+            second.cpe = None;
             let result = vex_readiness(&sbom).unwrap();
             assert!(!result.passed);
             assert!(result
@@ -2953,10 +2980,13 @@ pub mod sbom_compliance {
             assert_eq!(results.len(), supported_frameworks().len());
             assert_eq!(results.len(), 9);
             let names: Vec<&str> = results.iter().map(|r| r.framework.as_str()).collect();
-            assert_eq!(names[0], Framework::Ntia.display_name());
-            assert_eq!(names[1], Framework::ExecutiveOrder14028.display_name());
-            assert_eq!(names[2], Framework::Slsa.display_name());
-            assert_eq!(names[8], Framework::Vex.display_name());
+            assert_eq!(names.first().copied(), Some(Framework::Ntia.display_name()));
+            assert_eq!(
+                names.get(1).copied(),
+                Some(Framework::ExecutiveOrder14028.display_name())
+            );
+            assert_eq!(names.get(2).copied(), Some(Framework::Slsa.display_name()));
+            assert_eq!(names.get(8).copied(), Some(Framework::Vex.display_name()));
         }
 
         #[test]
@@ -2976,9 +3006,9 @@ pub mod sbom_compliance {
         #[test]
         fn supported_frameworks_match_enum_tags() {
             let tags = supported_frameworks();
-            assert_eq!(tags[0], Framework::Ntia.tag());
-            assert_eq!(tags[2], Framework::Slsa.tag());
-            assert_eq!(tags[8], Framework::Vex.tag());
+            assert_eq!(tags.first().copied(), Some(Framework::Ntia.tag()));
+            assert_eq!(tags.get(2).copied(), Some(Framework::Slsa.tag()));
+            assert_eq!(tags.get(8).copied(), Some(Framework::Vex.tag()));
             assert_eq!(tags.len(), 9);
         }
 
@@ -3462,13 +3492,14 @@ pub mod sbom_ocel {
             };
             for license in &component.licenses {
                 let object_type = license_object_type(&license.label());
-                let entry = by_type
-                    .entry(object_type.clone())
-                    .or_insert_with(|| ObjectCorrelation {
-                        object_type,
-                        object_ids: Vec::new(),
-                        event_ids: Vec::new(),
-                    });
+                let entry =
+                    by_type
+                        .entry(object_type.clone())
+                        .or_insert_with(|| ObjectCorrelation {
+                            object_type,
+                            object_ids: Vec::new(),
+                            event_ids: Vec::new(),
+                        });
                 if !entry.object_ids.contains(&component_ref) {
                     entry.object_ids.push(component_ref.clone());
                 }
@@ -3558,13 +3589,31 @@ pub mod sbom_ocel {
             let mut counter = SeqCounter::new();
             let events = sbom_to_ocel_events(&sbom, &mut counter).unwrap();
 
-            assert_eq!(events[0].sbom_event_type, EVENT_IMPORT);
+            assert_eq!(
+                events.first().map(|e| e.sbom_event_type.as_str()),
+                Some(EVENT_IMPORT)
+            );
             // After canonicalize, components sort by bom_ref: app, log, serde.
-            assert_eq!(events[1].sbom_event_type, EVENT_COMPONENT_CATALOGUED);
-            assert_eq!(events[2].sbom_event_type, EVENT_COMPONENT_CATALOGUED);
-            assert_eq!(events[3].sbom_event_type, EVENT_COMPONENT_CATALOGUED);
-            assert_eq!(events[4].sbom_event_type, EVENT_DEPENDENCY_RESOLVED);
-            assert_eq!(events[5].sbom_event_type, EVENT_DEPENDENCY_RESOLVED);
+            assert_eq!(
+                events.get(1).map(|e| e.sbom_event_type.as_str()),
+                Some(EVENT_COMPONENT_CATALOGUED)
+            );
+            assert_eq!(
+                events.get(2).map(|e| e.sbom_event_type.as_str()),
+                Some(EVENT_COMPONENT_CATALOGUED)
+            );
+            assert_eq!(
+                events.get(3).map(|e| e.sbom_event_type.as_str()),
+                Some(EVENT_COMPONENT_CATALOGUED)
+            );
+            assert_eq!(
+                events.get(4).map(|e| e.sbom_event_type.as_str()),
+                Some(EVENT_DEPENDENCY_RESOLVED)
+            );
+            assert_eq!(
+                events.get(5).map(|e| e.sbom_event_type.as_str()),
+                Some(EVENT_DEPENDENCY_RESOLVED)
+            );
 
             // seq values are monotonic from 0.
             for (i, e) in events.iter().enumerate() {
@@ -3577,13 +3626,19 @@ pub mod sbom_ocel {
             let sbom = sample_sbom();
             let mut counter = SeqCounter::new();
             let events = sbom_to_ocel_events(&sbom, &mut counter).unwrap();
-            let import = &events[0];
+            let Some(import) = events.first() else {
+                panic!("missing import event");
+            };
 
-            let doc = &import.event.objects[0];
+            let Some(doc) = import.event.objects.first() else {
+                panic!("missing document object");
+            };
             assert_eq!(doc.obj_type, OBJECT_DOCUMENT);
             assert_eq!(doc.id, "urn:uuid:test");
 
-            let primary = &import.event.objects[1];
+            let Some(primary) = import.event.objects.get(1) else {
+                panic!("missing primary object");
+            };
             assert_eq!(primary.id, "app");
             assert_eq!(primary.qualifier.as_deref(), Some("primary-component"));
             assert_eq!(primary.obj_type, "sbom-component:library");
@@ -3600,7 +3655,9 @@ pub mod sbom_ocel {
                 .filter(|e| e.sbom_event_type == EVENT_COMPONENT_CATALOGUED)
                 .collect();
             for e in catalogue {
-                let comp = &e.event.objects[0];
+                let Some(comp) = e.event.objects.first() else {
+                    panic!("missing component object");
+                };
                 assert_eq!(comp.obj_type, "sbom-component:library");
             }
         }
@@ -3615,7 +3672,8 @@ pub mod sbom_ocel {
             let serde_evt = events
                 .iter()
                 .find(|e| {
-                    e.sbom_event_type == EVENT_COMPONENT_CATALOGUED && e.event.objects[0].id == "serde"
+                    e.sbom_event_type == EVENT_COMPONENT_CATALOGUED
+                        && e.event.objects.first().is_some_and(|o| o.id == "serde")
                 })
                 .unwrap();
 
@@ -3642,16 +3700,20 @@ pub mod sbom_ocel {
             let dep = events
                 .iter()
                 .find(|e| {
-                    e.sbom_event_type == EVENT_DEPENDENCY_RESOLVED && e.event.objects[0].id == "app"
+                    e.sbom_event_type == EVENT_DEPENDENCY_RESOLVED
+                        && e.event.objects.first().is_some_and(|o| o.id == "app")
                 })
                 .unwrap();
 
-            assert_eq!(dep.event.objects[0].qualifier, None);
-            assert_eq!(dep.event.objects[1].id, "serde");
-            assert_eq!(
-                dep.event.objects[1].qualifier.as_deref(),
-                Some("depends-on")
-            );
+            let Some(first_obj) = dep.event.objects.first() else {
+                panic!("missing dependent object");
+            };
+            let Some(second_obj) = dep.event.objects.get(1) else {
+                panic!("missing dependency target object");
+            };
+            assert_eq!(first_obj.qualifier, None);
+            assert_eq!(second_obj.id, "serde");
+            assert_eq!(second_obj.qualifier.as_deref(), Some("depends-on"));
         }
 
         #[test]
@@ -3687,14 +3749,18 @@ pub mod sbom_ocel {
             let events = sbom_to_ocel_events(&sbom, &mut counter).unwrap();
 
             let chain = build_sbom_causal_chain(&events, &sbom, "app").unwrap();
-            assert_eq!(chain.document_event_id, events[0].event.id);
+            assert_eq!(
+                Some(chain.document_event_id.as_str()),
+                events.first().map(|e| e.event.id.as_str())
+            );
             assert_eq!(chain.root_component, "app");
 
             // The component event id must point at app's catalogue event.
             let app_evt = events
                 .iter()
                 .find(|e| {
-                    e.sbom_event_type == EVENT_COMPONENT_CATALOGUED && e.event.objects[0].id == "app"
+                    e.sbom_event_type == EVENT_COMPONENT_CATALOGUED
+                        && e.event.objects.first().is_some_and(|o| o.id == "app")
                 })
                 .unwrap();
             assert_eq!(chain.component_event_id, app_evt.event.id);
@@ -3784,7 +3850,9 @@ pub mod sbom_ocel {
             let sbom = sample_sbom();
             let mut counter = SeqCounter::new();
             let events = sbom_to_ocel_events(&sbom, &mut counter).unwrap();
-            let import = &events[0];
+            let Some(import) = events.first() else {
+                panic!("missing import event");
+            };
             assert_eq!(
                 import.payload.get("format").and_then(|v| v.as_str()),
                 Some("cyclonedx-1.6")
@@ -3967,7 +4035,11 @@ pub mod sbom_supply_chain {
 
         /// Shared closure walk over the given adjacency map, returning every node
         /// reachable from `start` (exclusive of `start`) in sorted order.
-        fn closure(&self, start: &str, adjacency: &BTreeMap<String, BTreeSet<String>>) -> Vec<String> {
+        fn closure(
+            &self,
+            start: &str,
+            adjacency: &BTreeMap<String, BTreeSet<String>>,
+        ) -> Vec<String> {
             let mut visited: BTreeSet<String> = BTreeSet::new();
             let mut stack: Vec<String> = adjacency
                 .get(start)
@@ -4506,14 +4578,17 @@ pub mod sbom_supply_chain {
             let conc = supplier_concentration(&diamond_sbom());
             // acme → {A, B}, globex → {C, D}; tie on count broken by name asc.
             assert_eq!(conc.len(), 2);
-            assert_eq!(conc[0].supplier, "acme");
-            assert_eq!(conc[0].component_count, 2);
-            assert_eq!(conc[0].components, vec!["A", "B"]);
-            assert_eq!(conc[1].supplier, "globex");
+            let (Some(first), Some(second)) = (conc.first(), conc.get(1)) else {
+                panic!("expected two suppliers");
+            };
+            assert_eq!(first.supplier, "acme");
+            assert_eq!(first.component_count, 2);
+            assert_eq!(first.components, vec!["A", "B"]);
+            assert_eq!(second.supplier, "globex");
             // Shares sum to 1.0 since every component has a supplier.
             let total: f64 = conc.iter().map(|c| c.share).sum();
             assert!((total - 1.0).abs() < 1e-9);
-            assert!((conc[0].share - 0.5).abs() < 1e-9);
+            assert!((first.share - 0.5).abs() < 1e-9);
         }
 
         #[test]
@@ -4526,9 +4601,12 @@ pub mod sbom_supply_chain {
             ];
             let conc = supplier_concentration(&sbom);
             // UNKNOWN has 2 → first (count desc), acme has 1.
-            assert_eq!(conc[0].supplier, UNKNOWN_SUPPLIER);
-            assert_eq!(conc[0].component_count, 2);
-            assert_eq!(conc[1].supplier, "acme");
+            let (Some(first), Some(second)) = (conc.first(), conc.get(1)) else {
+                panic!("expected two suppliers");
+            };
+            assert_eq!(first.supplier, UNKNOWN_SUPPLIER);
+            assert_eq!(first.component_count, 2);
+            assert_eq!(second.supplier, "acme");
         }
 
         #[test]
@@ -4931,7 +5009,10 @@ pub mod sbom_vulnerability {
     ///
     /// Returns the matching coordinate label (`"purl"`, `"cpe"`, or `"name"`) or
     /// `None` if no coordinate matched.
-    fn match_kind(component: &crate::sbom::Component, vuln: &Vulnerability) -> Option<&'static str> {
+    fn match_kind(
+        component: &crate::sbom::Component,
+        vuln: &Vulnerability,
+    ) -> Option<&'static str> {
         // 1. Exact PURL match.
         if let Some(purl) = component.purl.as_deref() {
             if vuln.affected_purls.iter().any(|p| p == purl) {
@@ -4968,7 +5049,10 @@ pub mod sbom_vulnerability {
     ///
     /// The relative order of surviving matches is preserved (the input order, which
     /// [`match_vulnerabilities`] already canonicalizes).
-    pub fn apply_vex(matches: &[VulnerabilityMatch], vex: &[VexStatement]) -> Vec<VulnerabilityMatch> {
+    pub fn apply_vex(
+        matches: &[VulnerabilityMatch],
+        vex: &[VexStatement],
+    ) -> Vec<VulnerabilityMatch> {
         // Index suppressing statements by (vuln_id, component) for O(1) lookup.
         let suppressed: BTreeSet<(&str, &str)> = vex
             .iter()
@@ -5206,9 +5290,12 @@ pub mod sbom_vulnerability {
             let vulns = vec![vuln_on_purl("CVE-2024-0001", 7.5, "pkg:cargo/lib-c@3.0")];
             let matches = match_vulnerabilities(&sbom, &vulns);
             assert_eq!(matches.len(), 1);
-            assert_eq!(matches[0].component_bom_ref, "C");
-            assert_eq!(matches[0].matched_by, "purl");
-            assert_eq!(matches[0].severity, Severity::High);
+            let Some(first) = matches.first() else {
+                panic!("expected match 0");
+            };
+            assert_eq!(first.component_bom_ref, "C");
+            assert_eq!(first.matched_by, "purl");
+            assert_eq!(first.severity, Severity::High);
         }
 
         #[test]
@@ -5219,8 +5306,11 @@ pub mod sbom_vulnerability {
                 .push("cpe:2.3:a:vendor:lib-c:3.0:*:*:*:*:*:*:*".to_string());
             let matches = match_vulnerabilities(&sbom, &[v]);
             assert_eq!(matches.len(), 1);
-            assert_eq!(matches[0].component_bom_ref, "C");
-            assert_eq!(matches[0].matched_by, "cpe");
+            let Some(first) = matches.first() else {
+                panic!("expected match 0");
+            };
+            assert_eq!(first.component_bom_ref, "C");
+            assert_eq!(first.matched_by, "cpe");
         }
 
         #[test]
@@ -5231,8 +5321,11 @@ pub mod sbom_vulnerability {
             v.affected_purls.push("pkg:npm/lib-b@99.0".to_string());
             let matches = match_vulnerabilities(&sbom, &[v]);
             assert_eq!(matches.len(), 1);
-            assert_eq!(matches[0].component_bom_ref, "B");
-            assert_eq!(matches[0].matched_by, "name");
+            let Some(first) = matches.first() else {
+                panic!("expected match 0");
+            };
+            assert_eq!(first.component_bom_ref, "B");
+            assert_eq!(first.matched_by, "name");
         }
 
         #[test]
@@ -5284,8 +5377,11 @@ pub mod sbom_vulnerability {
             let matches = match_vulnerabilities(&sbom, &vulns);
             assert_eq!(matches.len(), 2);
             // Sorted by (component_bom_ref, vuln_id): A before Z.
-            assert_eq!(matches[0].component_bom_ref, "A");
-            assert_eq!(matches[1].component_bom_ref, "Z");
+            let (Some(first), Some(second)) = (matches.first(), matches.get(1)) else {
+                panic!("expected two matches");
+            };
+            assert_eq!(first.component_bom_ref, "A");
+            assert_eq!(second.component_bom_ref, "Z");
         }
 
         // ----- VEX suppression -----
@@ -5346,7 +5442,7 @@ pub mod sbom_vulnerability {
             let vex = vec![VexStatement::new("CVE-A", "C", VexStatus::NotAffected)];
             let surviving = apply_vex(&matches, &vex);
             assert_eq!(surviving.len(), 1);
-            assert_eq!(surviving[0].vuln_id, "CVE-B");
+            assert_eq!(surviving.first().map(|m| m.vuln_id.as_str()), Some("CVE-B"));
         }
 
         // ----- risk propagation -----
@@ -5397,7 +5493,9 @@ pub mod sbom_vulnerability {
             let vulns = vec![vuln_on_purl("CVE-DUP", 7.0, "pkg:cargo/lib-c@3.0")];
             let mut matches = match_vulnerabilities(&sbom, &vulns);
             // Duplicate the C match.
-            let dup = matches[0].clone();
+            let Some(dup) = matches.first().cloned() else {
+                panic!("expected match 0");
+            };
             matches.push(dup);
             let impacted = propagate_risk(&sbom, &matches);
             assert_eq!(impacted.len(), 3, "A, B, C — no duplicates");
@@ -5656,7 +5754,7 @@ pub mod slsa_provenance {
     }
 
     fn hex_decode(s: &str) -> Result<Vec<u8>, SlsaError> {
-        if s.len() % 2 != 0 {
+        if !s.len().is_multiple_of(2) {
             return Err(SlsaError::BadSignatureEncoding("odd hex length".into()));
         }
         s.as_bytes()
@@ -5664,7 +5762,8 @@ pub mod slsa_provenance {
             .map(|pair| {
                 let text = core::str::from_utf8(pair)
                     .map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))?;
-                u8::from_str_radix(text, 16).map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))
+                u8::from_str_radix(text, 16)
+                    .map_err(|e| SlsaError::BadSignatureEncoding(e.to_string()))
             })
             .collect()
     }

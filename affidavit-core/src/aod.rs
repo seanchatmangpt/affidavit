@@ -1,7 +1,7 @@
 //! Zero-String Sealed Arrow-on-Disk (AOD) substrate — AFFI-SPEC-26.11.19.
 //!
 //! Persisted `.aod` artifacts carry **no** UTF-8/ASCII domain tokens: raw
-//! 64-byte-aligned buffers bound to a compiled [`ontology_hash`] and sealed by
+//! 64-byte-aligned buffers bound to a compiled `ontology_hash` and sealed by
 //! a 352-byte CTRT hyperdimensional shadow. Dual-mode verification severs
 //! operational authority from auditability:
 //!
@@ -31,7 +31,8 @@ mod envelope {
 
     use super::layout::{
         checked_align64, page_digest_lo, payload_merkle_root, verify_seal_commitment, AodHeader,
-        AodShadow, BufferEntry, AOD_DIR_ENTRY_LEN, AOD_HEADER_LEN, AOD_MIN_FILE_LEN, AOD_SHADOW_LEN,
+        AodShadow, BufferEntry, AOD_DIR_ENTRY_LEN, AOD_HEADER_LEN, AOD_MIN_FILE_LEN,
+        AOD_SHADOW_LEN,
     };
     use super::refuse::AodRefusal;
     use crate::digest::ct_eq64;
@@ -856,7 +857,7 @@ mod live {
     /// SECURITY: the seal is an unkeyed SHA-512 commitment, so this gives
     /// integrity only. Anyone can forge a self-consistent file and, by copying a
     /// victim's nullifier, burn it first. Production admission MUST use
-    /// [`map_live_authenticated`], which runs a caller-supplied authenticator
+    /// `map_live_authenticated`, which runs a caller-supplied authenticator
     /// (e.g. an ML-DSA-87 signature check over the shadow commitment under a
     /// pinned public key) BEFORE the lease is burned.
     pub fn map_live<'a, R: LeaseRegistry>(
@@ -1103,7 +1104,7 @@ mod witness {
     /// ontology, does **not** burn the lease, and returns no Region 3 pointers.
     ///
     /// Layout canonicality (contiguity, `page_digest_lo`, zero padding) is **not**
-    /// witnessed here; use [`super::validate_layout`] or `map_live` for that.
+    /// witnessed here; use `validate_layout` or `map_live` for that.
     pub fn verify_witness(raw: &[u8]) -> Result<WitnessAttestation, AodRefusal> {
         let ok = shared_envelope_check(raw)?;
         Ok(WitnessAttestation::from_shadow(
@@ -1217,7 +1218,8 @@ mod writer {
         buffers: &[AodBufferSpec<'_>],
         params: &SealParams<'_>,
     ) -> Result<Vec<u8>, AodRefusal> {
-        let buffer_count = u32::try_from(buffers.len()).map_err(|_| AodRefusal::BufferCountMismatch)?;
+        let buffer_count =
+            u32::try_from(buffers.len()).map_err(|_| AodRefusal::BufferCountMismatch)?;
 
         // Layout: header | directory | dir-pad | pages (each padded) | shadow
         let dir_bytes = buffers
@@ -1423,7 +1425,8 @@ mod writer {
                 byte_length: trailer as u64,
                 page_digest_lo: page_digest_lo(&raw[..trailer]),
             };
-            raw[AOD_HEADER_LEN..AOD_HEADER_LEN + AOD_DIR_ENTRY_LEN].copy_from_slice(&forged.encode());
+            raw[AOD_HEADER_LEN..AOD_HEADER_LEN + AOD_DIR_ENTRY_LEN]
+                .copy_from_slice(&forged.encode());
             reseal_in_place(&mut raw);
             assert!(verify_witness(&raw).is_ok());
             assert_eq!(

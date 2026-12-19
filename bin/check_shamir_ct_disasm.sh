@@ -164,6 +164,8 @@ for name, lines in require_found("lagrange_interpolate_core", "shamir_escrow::la
             print(f"  NOTE_IDX_LOAD: {t}")
 
 # Verify Drop zeroize survival strictly (qualified to shamir_escrow::; missing symbol FAILS CLOSED!)
+# drop_glue shims may delegate via call/branch to <T as core::ops::drop::Drop>::drop, which is
+# itself strictly required to retain volatile zero stores.
 for ty in ["ShamirShare", "RecoveredDek", "CoeffGuard"]:
     matches = [
         (name, lines)
@@ -177,11 +179,30 @@ for ty in ["ShamirShare", "RecoveredDek", "CoeffGuard"]:
     if not matches:
         errors.append(f"0xEB0B MISSING_DROP_SYMBOL: shamir_escrow::{ty} Drop not found in audited binary")
         continue
+    drop_target = f"shamir_escrow::{ty} as core::ops::drop::Drop>::drop"
+    has_drop_impl = any(drop_target in name for name, _ in matches)
     for name, lines in matches:
         zero_hits = [ln for ln in lines if RE_ZERO.search(ln)]
-        print(f"INFO: DROP_ZEROIZE [{name}] zero_store_hits={len(zero_hits)}")
-        if not zero_hits:
-            errors.append(f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores found")
+        is_drop_glue = (
+            "core::ptr::drop_glue" in name
+            and "core::ops::drop::Drop>::drop" not in name
+        )
+        if is_drop_glue:
+            drop_delegate_hits = [
+                ln for ln in lines if RE_CALL.search(ln) and drop_target in ln
+            ]
+            print(
+                f"INFO: DROP_ZEROIZE [{name}] zero_store_hits={len(zero_hits)} "
+                f"drop_delegate_hits={len(drop_delegate_hits)}"
+            )
+            if not zero_hits and not (drop_delegate_hits and has_drop_impl):
+                errors.append(
+                    f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores and no verified delegation to <{ty} as core::ops::drop::Drop>::drop found"
+                )
+        else:
+            print(f"INFO: DROP_ZEROIZE [{name}] zero_store_hits={len(zero_hits)}")
+            if not zero_hits:
+                errors.append(f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores found")
 
 if errors:
     print("\nFAIL: Shamir CT disassembly gate refused build:")

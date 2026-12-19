@@ -11,17 +11,17 @@ use affidavit_core::aoq1_plugin_abi::{
 use affidavit_core::aoq1_v4_rfc::{
     build_aod2_slab_i64, compute_deontic_binding, compute_label_binding, validate_aod2_slab,
     Direction, HexRefusal, PccfRangeHeader, ProfileId, EARL_PASSED, FLAG_AOD2_SLAB,
-    FLAG_G_VAULT_STRIPPED, FLAG_HSM_ATTESTED, FLAG_PCCFV2_INLINE, KAPPA_ADMIT_MASK,
-    OVERSIGHT_HOTL, RECEIPT_KIND_FORWARD,
+    FLAG_G_VAULT_STRIPPED, FLAG_HSM_ATTESTED, FLAG_PCCFV2_INLINE, KAPPA_ADMIT_MASK, OVERSIGHT_HOTL,
+    RECEIPT_KIND_FORWARD,
 };
 use affidavit_core::digest::sha512;
 use affidavit_core::jcs::{canonicalize, parse, Json};
 use std::hint::black_box;
 use std::time::Instant;
 
-fn parse_and_sum_json_transfer(json_bytes: &[u8]) -> i64 {
-    let val = parse(json_bytes).expect("jcs parse");
-    let _canon = canonicalize(&val).expect("jcs canonicalize");
+fn parse_and_sum_json_transfer(json_bytes: &[u8]) -> Result<i64, String> {
+    let val = parse(json_bytes).map_err(|e| format!("jcs parse: {e:?}"))?;
+    let _canon = canonicalize(&val).map_err(|e| format!("jcs canonicalize: {e:?}"))?;
     let mut sum = 0i64;
     if let Json::Obj(pairs) = val {
         for (_k, v) in pairs {
@@ -30,20 +30,21 @@ fn parse_and_sum_json_transfer(json_bytes: &[u8]) -> i64 {
             }
         }
     }
-    sum
+    Ok(sum)
 }
 
-fn main() {
+fn main() -> Result<(), String> {
     let iters: u64 = 100_000;
     let rows = [250_000i64, -100_000i64, -150_000i64];
-    let slab = build_aod2_slab_i64(&rows).expect("build aod2 slab");
+    let slab = build_aod2_slab_i64(&rows).map_err(|e| format!("build aod2 slab: {e:?}"))?;
     let json_payload = br#"{"credit_b":-150000,"credit_a":-100000,"debit":250000,"currency":"USD_CENTS","entity":"8888"}"#;
 
     // ---- Stage A1: 100,000 Zero-Copy 64B-Aligned AOD2 Slab Validations ----
     let t_aod = Instant::now();
     let mut aod_acc = 0u64;
     for _ in 0..iters {
-        let cols = validate_aod2_slab(black_box(&slab)).expect("valid aod2");
+        let cols =
+            validate_aod2_slab(black_box(&slab)).map_err(|e| format!("valid aod2: {e:?}"))?;
         aod_acc = aod_acc.wrapping_add(u64::from(cols));
     }
     let aod_ns_total = t_aod.elapsed().as_nanos() as u64;
@@ -53,7 +54,7 @@ fn main() {
     let t_json = Instant::now();
     let mut json_acc = 0i64;
     for _ in 0..iters {
-        let sum = parse_and_sum_json_transfer(black_box(json_payload));
+        let sum = parse_and_sum_json_transfer(black_box(json_payload))?;
         assert_eq!(sum, 0);
         json_acc = json_acc.wrapping_add(sum);
     }
@@ -114,7 +115,8 @@ fn main() {
         reserved: [0u8; 9],
     };
     for prof in [ProfileId::Cnsa2Nss, ProfileId::EuNatoHybrid] {
-        let plugin = StaticSovereignPlugin::new(prof, &[0x42u8; 32], &genesis).unwrap();
+        let plugin = StaticSovereignPlugin::new(prof, &[0x42u8; 32], &genesis)
+            .map_err(|e| format!("StaticSovereignPlugin::new: {e:?}"))?;
         let (_p, wire) = plugin
             .seal_frame(
                 Direction::ClientToServer,
@@ -126,17 +128,18 @@ fn main() {
                 label,
                 &slab,
             )
-            .unwrap();
+            .map_err(|e| format!("seal_frame: {e:?}"))?;
         let (_p2, pt) = plugin
             .open_frame(Direction::ClientToServer, true, &wire)
-            .unwrap();
+            .map_err(|e| format!("open_frame: {e:?}"))?;
         assert_eq!(pt, slab);
-        let new_st = sha512(&[&genesis[..], &slab_sha[..]].concat());
+        let new_st = sha512(&[genesis.as_slice(), slab_sha.as_slice()].concat());
         let pccf = plugin
             .seal_attestation_768(&genesis, genesis, new_st, &slab_sha, &hdr, deontic)
-            .unwrap();
-        let desc = Aoq1ArrowSlabDescriptor::from_slab(&slab, 3, 1, prof.as_u16(), 0x07, Some(&pccf))
-            .unwrap();
+            .map_err(|e| format!("seal_attestation_768: {e:?}"))?;
+        let desc =
+            Aoq1ArrowSlabDescriptor::from_slab(&slab, 3, 1, prof.as_u16(), 0x07, Some(&pccf))
+                .map_err(|e| format!("from_slab: {e:?}"))?;
         assert_eq!(desc.slab_len, 4096);
     }
 
@@ -149,4 +152,5 @@ fn main() {
         speedup_x100 % 100,
         shed_ns_total
     );
+    Ok(())
 }

@@ -294,12 +294,15 @@ fn validate_bijection(
         return Err(ErrcClaimAssuranceRefusal::NoClaims);
     }
     if require_canonical_order {
-        if claim_ids.windows(2).any(|pair| pair[0] >= pair[1]) {
+        if claim_ids
+            .windows(2)
+            .any(|pair| matches!(pair, [a, b] if a >= b))
+        {
             return Err(ErrcClaimAssuranceRefusal::NonCanonicalOrder("claim_ids"));
         }
         if witnesses
             .windows(2)
-            .any(|pair| pair[0].claim_id > pair[1].claim_id)
+            .any(|pair| matches!(pair, [a, b] if a.claim_id > b.claim_id))
         {
             return Err(ErrcClaimAssuranceRefusal::NonCanonicalOrder("witnesses"));
         }
@@ -329,7 +332,12 @@ fn validate_bijection(
                 witness.claim_id.clone(),
             ));
         }
-        if require_canonical_order && witness.exclusions.windows(2).any(|pair| pair[0] > pair[1]) {
+        if require_canonical_order
+            && witness
+                .exclusions
+                .windows(2)
+                .any(|pair| matches!(pair, [a, b] if a > b))
+        {
             return Err(ErrcClaimAssuranceRefusal::NonCanonicalOrder(
                 "witness.exclusions",
             ));
@@ -631,8 +639,10 @@ mod tests {
         )
         .expect("receipt");
         let mut json = serde_json::to_value(&receipt).expect("json");
-        json["witnesses"][0]["observed_result"] =
-            serde_json::Value::String("fabricated".to_string());
+        match json.pointer_mut("/witnesses/0/observed_result") {
+            Some(slot) => *slot = serde_json::Value::String("fabricated".to_string()),
+            None => panic!("missing witnesses[0].observed_result"),
+        }
         assert!(serde_json::from_value::<ErrcClaimAssuranceReceipt>(json).is_err());
     }
 
@@ -678,7 +688,9 @@ mod tests {
         );
 
         // Drop a claim and its witness, keeping the ledger self-consistent.
-        let dropped = honest.claim_ids[0].clone();
+        let Some(dropped) = honest.claim_ids.first().cloned() else {
+            panic!("missing claim_ids[0]");
+        };
         let claim_ids: Vec<String> = honest
             .claim_ids
             .iter()

@@ -23,20 +23,25 @@ validate: errc-court chicago-purity fmt-check build test doctest clippy completi
 deny:
     cargo deny check
 
-# Exact-head ERRC fast court unit tests (cheapest court, no Rust build).
+# Exact-head ERRC fast court unit tests (cheapest court, no Rust build; requires Python >= 3.11 for tomllib).
 errc-court:
-    python3 -m unittest discover -s scripts/tests -p 'test_ci_errc.py'
+    @py=""; \
+    for cand in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do \
+        if command -v "$cand" >/dev/null 2>&1 && "$cand" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null; then \
+            py="$cand"; break; \
+        fi; \
+    done; \
+    if [ -z "$py" ]; then \
+        echo "errc-court: Python >= 3.11 required (for stdlib tomllib)" >&2; exit 1; \
+    fi; \
+    "$py" -m unittest discover -s scripts/tests -p 'test_ci_errc.py'
 
 # Stage 3 CHICAGO-RATCHET: test-purity verifier (no Rust build).
 chicago-purity:
     python3 scripts/verify_chicago_test_purity.py --self-test
     python3 scripts/verify_chicago_test_purity.py --json \
         --scope courts/affidavit-courts/tests \
-        --scope tests/chicago_cli_value_court.rs \
-        --scope tests/chicago_cli_e2e_court.rs \
-        --scope tests/chicago_adversarial_court.rs \
-        --scope tests/chicago_kernel_witness_court.rs \
-        --scope tests/chicago_crypto_trust_court.rs
+        --scope tests/chicago_courts.rs
 
 # Check Rust formatting without modifying files.
 fmt-check:
@@ -83,7 +88,7 @@ check-genesis:
 
 # Consolidated CLI E2E court: AOD, lifecycle, leases, standing, ecosystem, and ERRC through `affi`.
 federation:
-    cargo test --test chicago_cli_e2e_court
+    cargo test --test chicago_courts -- chicago_cli_e2e_court
 
 # --- web (self-contained Next.js app, Node 22) -----------------------------
 
@@ -158,8 +163,9 @@ gatekeeper-wasm-test:
 # --- shell completions --------------------------------------------------------
 
 # Regenerate completions/affi.{bash,zsh,fish} from src/registry.rs.
-# Deterministic: same registry -> byte-identical files. tests/completions_drift
-# fails when a verb is added without running this.
+# Deterministic: same registry -> byte-identical files.
+# `tests/witness_and_receipt_courts.rs` (`mod completions_drift`) fails when a
+# verb is added without running this.
 completions:
     python3 scripts/generate_completions.py
 
@@ -167,17 +173,15 @@ completions:
 
 # Targeted cargo-mutants regression court over the crypto-critical files.
 # Crypto is unconditional by law and external: ML-DSA-87 / ML-KEM-1024 via the
-# `ml-dsa` / `ml-kem` crates (affidavit-core/src/pqc.rs, kem.rs), SHA-512 digests via
-# `sha2` (digest.rs), AES-256-GCM GMAC via `aes-gcm` (gmac.rs), LMS SP 800-208 verify
-# (lms_sp800_208.rs). No BLAKE3, no feature flags, no hand-rolled primitives. The
-# mutation baseline in mutations/BASELINE.json predates this surface: re-measure
-# before quoting any count.
+# `ml-dsa` / `ml-kem` crates (affidavit-core/src/crypto_primitives.rs: `pqc`, `kem`),
+# SHA-512 digests via `sha2` (`digest`), AES-256-GCM GMAC via `aes-gcm` (`gmac`),
+# LMS SP 800-208 verify (`lms_sp800_208`), and wire/signature verification
+# (affidavit-core/src/wire_formats.rs). No BLAKE3, no feature flags, no hand-rolled
+# primitives. The mutation baseline in mutations/BASELINE.json predates this surface:
+# re-measure before quoting any count.
 mutate-crypto:
     cd affidavit-core && cargo mutants \
-        --file src/pqc.rs \
-        --file src/kem.rs \
-        --file src/digest.rs \
-        --file src/gmac.rs \
-        --file src/lms_sp800_208.rs \
+        --file src/crypto_primitives.rs \
+        --file src/wire_formats.rs \
         --timeout 300 \
         -j 4
