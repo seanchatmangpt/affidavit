@@ -13,7 +13,7 @@
 
 use clap_noun_verb::Result;
 use clap_noun_verb_macros::verb;
-/// Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-65 signature
+/// Inspect a CTT-DOSSIER-v1 dossier: recompute the Merkle root, optionally verify the ML-DSA-87 signature
 #[rustfmt::skip]
 #[verb("inspect", "dossier")]
 pub fn dossier_inspect(

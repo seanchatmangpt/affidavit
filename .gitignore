@@ -102,3 +102,11 @@ node_modules/
 
 # gatekeeper wasm crate build root
 affidavit-gatekeeper-wasm/target/
+
+# Save pass 2026-12-19: private seed/secret material and crate-local build outputs
+*.seed
+*.secret
+*.bak
+*.bak.*
+affidavit-wasm/target/
+affidavit-gatekeeper-wasm/dist/*.tmp

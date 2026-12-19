@@ -10,7 +10,7 @@
     "wasm_opt": "-Oz --enable-bulk-memory",
     "wasm_opt_version": "wasm-opt version 112 (version_112)"
   },
-  "bytes": 76844,
+  "bytes": 47919,
   "crate": "affidavit-gatekeeper-wasm",
   "exports": [
     "gatekeeper_abi_version",
@@ -22,7 +22,7 @@
   "name": "affidavit_gatekeeper_verify_witness.wasm",
   "notes": "Pinned by scripts/gatekeeper_wasm_build.sh after size court. Digest is SHA-512 (128 hex). Built from the crate directory so affidavit-gatekeeper-wasm/.cargo/config.toml rustflags apply.",
   "schema": "affidavit.gatekeeper-wasm-pin/2",
-  "sha512": "c3d41f6166828947e3afaa9902ad15d556956e04471ed33a6c8664928d95328487cbaf7c9bde332e1ade9b48a79337270201d7f7944d186b87ec5cd1d0f59de4",
-  "source_lib_sha512": "5b080c70faf8cf947a923f1f4721245b9c9a75d6da5eb4eead060d0f2107100f61e09d24cae718287d3e2b4059877f7324e9b4a246ff518875f7b0008cbe2397",
-  "source_manifest_sha512": "e130c35cc1921bf01404adbceb0d4e3d122647219cde1426cfc936b1398c06022b5ce15dbc7801fb36ea742464b4318a61f66df53dda943dc27737366c4a4500"
+  "sha512": "62d2e329fe8affd474e5c90fd1d4796d854afbd7917c052f95f54e3922492eb68ce0bade1c172cb58281fb0f498b0deb179e7d863f66d564cdd4d49feb096c34",
+  "source_lib_sha512": "22980b988b3c2512ca139bd5a337768f365ddf66eb7638fad575d7a4e1ba0d91fd9fac173002ee4ff2081936acd85d43ba6b2b3ab9520c8eb73c8587304e0941",
+  "source_manifest_sha512": "93b1f6468865e2e736e549928f52e44d75ff254cce6163beddabdc55e7afd945ae6f2a232a1ad6005c1307cf2d7b5aae1d7961c717f4e35ece920d547b7f2257"
 }

@@ -6,7 +6,7 @@
     "target": "wasm32-wasip1",
     "toolchain": "nightly-2026-08-12"
   },
-  "bytes": 378246,
+  "bytes": 329857,
   "crate": "affidavit-wasm",
   "exports": [
     "af_abi_version",
@@ -38,5 +38,5 @@
   ],
   "registry_sha512": "645987c22306e1aec5089d5d3ad2421fca1d1013c31e6ef3d42ef046ac35d5eee80350b211175f4e0f534d32d11ac4371847a30ad5794db60584f414947a8322",
   "schema": "affidavit.wasm-pin/2",
-  "sha512": "9946547586b1a29d24d93da2696cddf57872c21d382b79fcafcd55a58aec946f1ee9073102555e7c3c4b74aa73e244bafd1e64fa84b662de5df8faa4f5e5eda9"
+  "sha512": "4713eb109411b889d0be99c586e0114e16dfa96ed9029d51467b27b2c73759815955967021512821381605f5a302d8ebc52d2712657b6bb1348ef77ad3e110ed"
 }
