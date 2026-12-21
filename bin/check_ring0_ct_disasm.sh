@@ -130,25 +130,20 @@ elif [[ "$NO_BUILD" == "1" ]]; then
     exit 3
   fi
 else
-  # Build an unstripped, non-LTO release .rlib in a dedicated target dir so workspace
-  # LTO release artifacts remain untouched and disassembly always reflects current source.
-  echo "Building affidavit-ring0 native release audit .rlib for $TARGET (lto=false, strip=none)..."
+  # Build an unstripped, non-LTO linked release audit binary in a dedicated target dir so
+  # workspace LTO release artifacts remain untouched and all 17 previously inlined/generic
+  # symbols are emitted as standalone non-inlined symbols for disassembly.
+  echo "Building affidavit-ring0 linked non-inlined audit binary for $TARGET (lto=false, strip=none, features=ct-audit)..."
   if ! CARGO_TARGET_DIR="$REPO_ROOT/target/ct-audit" \
        CARGO_PROFILE_RELEASE_LTO=false \
        CARGO_PROFILE_RELEASE_STRIP=none \
-       cargo build --release --locked --target "$TARGET" -p affidavit-ring0; then
-    echo "ERROR: cargo build failed for affidavit-ring0 ($TARGET)" >&2
+       cargo build --release --locked --target "$TARGET" -p affidavit-ring0 --features ct-audit --bin ring0_ct_audit; then
+    echo "ERROR: cargo build failed for affidavit-ring0 ring0_ct_audit ($TARGET)" >&2
     exit 2
   fi
-  ARTIFACT_PATH="$(
-    find "$REPO_ROOT/target/ct-audit/$TARGET/release" -maxdepth 5 \
-      \( -path "$REPO_ROOT/target/ct-audit/$TARGET/release/libaffidavit_ring0.rlib" \
-         -o -path "*/build/affidavit-ring0/*/out/libaffidavit_ring0-*.rlib" \
-         -o -path "*/deps/libaffidavit_ring0-*.rlib" \) \
-      -type f 2>/dev/null | sort | tail -n 1 || true
-  )"
-  if [[ -z "$ARTIFACT_PATH" || ! -f "$ARTIFACT_PATH" ]] || is_bitcode_only_rlib "$ARTIFACT_PATH"; then
-    echo "NOT_BUILT: built artifact missing or bitcode-only at '$ARTIFACT_PATH'"
+  ARTIFACT_PATH="$REPO_ROOT/target/ct-audit/$TARGET/release/ring0_ct_audit"
+  if [[ ! -f "$ARTIFACT_PATH" ]]; then
+    echo "NOT_BUILT: built audit binary missing at '$ARTIFACT_PATH'"
     echo "STANDING: NOT_BUILT (PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0)"
     exit 3
   fi
@@ -224,7 +219,8 @@ for line in text.splitlines():
         sections[cur].append(line)
 
 def find_symbols(substr):
-    return [(name, lines) for name, lines in sections.items() if substr in name]
+    norm_sub = substr.replace("<", "").replace(">", "")
+    return [(name, lines) for name, lines in sections.items() if norm_sub in name.replace("<", "").replace(">", "")]
 
 if "aarch64" in target:
     RE_COND_BR = re.compile(

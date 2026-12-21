@@ -20,7 +20,8 @@ pub mod bounded {
 
     impl<const N: usize> BoundedLoop<N> {
         /// Execute `f(i)` for every `0..N` unconditionally.
-        #[inline]
+        #[cfg_attr(not(feature = "ct-audit"), inline)]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         pub fn run<F: FnMut(usize)>(mut f: F) {
             for i in 0..N {
                 f(i);
@@ -28,7 +29,8 @@ pub mod bounded {
         }
 
         /// Fold across `0..N` unconditionally.
-        #[inline]
+        #[cfg_attr(not(feature = "ct-audit"), inline)]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         pub fn fold<T, F: FnMut(T, usize) -> T>(init: T, mut f: F) -> T {
             let mut acc = init;
             for i in 0..N {
@@ -61,7 +63,8 @@ pub mod clview {
         }
 
         /// Read a big-endian `u32` at byte offset `off`, returning `None` if out of bounds.
-        #[inline]
+        #[cfg_attr(not(feature = "ct-audit"), inline)]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn be_u32_at(&self, off: usize) -> Option<u32> {
             let end = off.checked_add(4)?;
@@ -164,7 +167,8 @@ pub mod ct_wire {
     }
 
     /// Overflow-safe check that `ptr + len <= arena_limit` in 32-bit WASM linear memory.
-    #[inline(always)]
+    #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+    #[cfg_attr(feature = "ct-audit", inline(never))]
     #[must_use]
     pub fn ct_wasm32_addr_gate(ptr: u32, len: u32, arena_limit: u32) -> Mask64 {
         let end = u64::from(ptr).wrapping_add(u64::from(len));
@@ -292,7 +296,8 @@ pub mod mask {
         pub const ALL: Self = Self(u64::MAX);
 
         /// Canonicalize any `u64` into `ZERO` (if `0`) or `ALL` (if nonzero).
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn canonicalize(v: u64) -> Self {
             let nonzero = ((v | v.wrapping_neg()) >> 63) & 1;
@@ -301,14 +306,16 @@ pub mod mask {
         }
 
         /// Construct `ALL` iff `a == b`, else `ZERO`, branchlessly.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn ct_eq(a: u64, b: u64) -> Self {
             Self::canonicalize(a ^ b).not()
         }
 
         /// Construct `ALL` iff `a < b`, else `ZERO`, branchlessly.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn ct_lt(a: u64, b: u64) -> Self {
             let bit = ((a ^ ((a ^ b) | ((a.wrapping_sub(b)) ^ b))) >> 63) & 1;
@@ -316,7 +323,8 @@ pub mod mask {
         }
 
         /// Construct `ALL` iff `a <= b`, else `ZERO`, branchlessly.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn ct_le(a: u64, b: u64) -> Self {
             Self::ct_lt(b, a).not()
@@ -365,7 +373,8 @@ pub mod mask {
         }
 
         /// Branchless select: returns `a` under `ALL`, `b` under `ZERO`.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn select_u64(self, a: u64, b: u64) -> u64 {
             let m = black_box(self.0);
@@ -373,7 +382,8 @@ pub mod mask {
         }
 
         /// Branchless select for `u32`.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn select_u32(self, a: u32, b: u32) -> u32 {
             let m = black_box(self.0 as u32);
@@ -381,7 +391,8 @@ pub mod mask {
         }
 
         /// Branchless select for `u8`.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn select_u8(self, a: u8, b: u8) -> u8 {
             let m = black_box(self.0 as u8);
@@ -403,7 +414,8 @@ pub mod mask {
         pub const ALL: Self = Self(u32::MAX);
 
         /// Canonicalize any `u32` into `ZERO` or `ALL`.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn canonicalize(v: u32) -> Self {
             let nonzero = ((v | v.wrapping_neg()) >> 31) & 1;
@@ -418,7 +430,8 @@ pub mod mask {
         }
 
         /// Branchless select for `u32`.
-        #[inline(always)]
+        #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+        #[cfg_attr(feature = "ct-audit", inline(never))]
         #[must_use]
         pub fn select_u32(self, a: u32, b: u32) -> u32 {
             let m = black_box(self.0);
@@ -597,21 +610,24 @@ pub mod refusal {
     }
 
     /// Branchless select between two refusal words: `on_all` under `ALL`, `on_zero` under `ZERO`.
-    #[inline(always)]
+    #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+    #[cfg_attr(feature = "ct-audit", inline(never))]
     #[must_use]
     pub fn ct_refusal_select(mask: Mask64, on_all: u32, on_zero: u32) -> u32 {
         mask.select_u32(on_all, on_zero)
     }
 
     /// Returns `Mask64::ALL` iff `slot` fits in the 5-bit `IV_96` slot space (`0..=31`).
-    #[inline(always)]
+    #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+    #[cfg_attr(feature = "ct-audit", inline(never))]
     #[must_use]
     pub fn ct_gmac_slot_admissible(slot: u32) -> Mask64 {
         Mask64::ct_le(u64::from(slot), u64::from(MAX_GMAC_SLOT))
     }
 
     /// Returns `CT_REFUSAL_NONE` for admissible slots or `0xEB03` otherwise, branchlessly.
-    #[inline(always)]
+    #[cfg_attr(not(feature = "ct-audit"), inline(always))]
+    #[cfg_attr(feature = "ct-audit", inline(never))]
     #[must_use]
     pub fn ct_gmac_slot_refusal(slot: u32) -> u32 {
         ct_refusal_select(
@@ -644,7 +660,8 @@ pub mod zeroize_ops {
     }
 
     /// Wipe `buf` using `zeroize::Zeroize` followed by an optimization barrier on the buffer pointer.
-    #[inline]
+    #[cfg_attr(not(feature = "ct-audit"), inline)]
+    #[cfg_attr(feature = "ct-audit", inline(never))]
     pub fn ct_zeroize_bytes(buf: &mut [u8]) -> ZeroizedWitness {
         let len = buf.len();
         buf.zeroize();
@@ -654,7 +671,8 @@ pub mod zeroize_ops {
     }
 
     /// Wipe a full 4,096-byte page using `zeroize::Zeroize` followed by an optimization barrier on the pointer.
-    #[inline]
+    #[cfg_attr(not(feature = "ct-audit"), inline)]
+    #[cfg_attr(feature = "ct-audit", inline(never))]
     pub fn ct_zeroize_page_4096(page: &mut [u8; PAGE_BYTES]) -> ZeroizedWitness {
         page.zeroize();
         black_box(page.as_mut_ptr());

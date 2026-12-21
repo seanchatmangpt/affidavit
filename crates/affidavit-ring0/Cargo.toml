@@ -7,6 +7,14 @@ publish = false
 description = "Private Ring 0 constant-time kernel (#![no_std], #![forbid(unsafe_code)], zero heap, zero SIMD). Absorbs safe CT kernels from spar-primitives and bcinr-logic."
 license = "LicenseRef-ChatmanGPT-Commercial"
 
+[features]
+ct-audit = []
+
+[[bin]]
+name = "ring0_ct_audit"
+path = "src/bin/ring0_ct_audit.rs"
+required-features = ["ct-audit"]
+
 [lints]
 workspace = true
 
