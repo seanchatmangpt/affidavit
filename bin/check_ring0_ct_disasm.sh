@@ -7,16 +7,25 @@ set -euo pipefail
 # Standing: PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0.
 # Exit codes (zero fake PASS):
 #   0  PASS       — all required + inline-declared symbols verified clean with zero findings
-#   1  FAIL       — hard CT violation (div/adrp/elided zeroize/missing required symbol/source hygiene)
-#   2  ERROR      — missing llvm-objdump, missing source file, or unsupported target arch
-#   3  NOT_BUILT  — no compiled affidavit-ring0 release artifact found (read-only; no auto-rebuild)
-#   4  PARTIAL    — compiled artifact audited without hard failure, but inlined/generic symbols
+#   1  FAIL       — hard CT violation (div/adrp/call/elided zeroize/missing required symbol/source hygiene)
+#   2  ERROR      — missing llvm-objdump, missing source file, build failure, or unsupported target arch
+#   3  NOT_BUILT  — no native compiled affidavit-ring0 release artifact available (with --no-build /
+#                   RING0_CT_NO_BUILD=1, missing explicit arg 2, or LTO-bitcode-only .rlib)
+#   4  PARTIAL    — compiled native artifact audited without hard failure, but inlined/generic symbols
 #                   are absent from the artifact and/or compiler caveats (branches/SIMD/unrelocated
 #                   .rlib calls) remain open
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+cd "$REPO_ROOT"
+
 SRC_PATH="$REPO_ROOT/crates/affidavit-ring0/src/lib.rs"
+
+NO_BUILD="${RING0_CT_NO_BUILD:-0}"
+if [[ "${1:-}" == "--no-build" ]]; then
+  NO_BUILD=1
+  shift
+fi
 
 TARGET="${1:-$(rustc -vV | awk '/^host:/ {print $2}')}"
 ARTIFACT_PATH="${2:-}"
@@ -26,13 +35,22 @@ if [[ ! -f "$SRC_PATH" ]]; then
   exit 2
 fi
 
-if command -v llvm-objdump >/dev/null 2>&1; then
+SYSROOT="$(rustc --print sysroot)"
+RUSTUP_OBJDUMP="${LLVM_OBJDUMP:-}"
+if [[ -z "${RUSTUP_OBJDUMP:-}" ]]; then
+  RUSTUP_OBJDUMP="$(find "$SYSROOT" -type f -name llvm-objdump 2>/dev/null | head -n 1 || true)"
+fi
+if [[ -z "${RUSTUP_OBJDUMP:-}" && -d "${HOME:-}/.rustup/toolchains/nightly-aarch64-apple-darwin/lib/rustlib" ]]; then
+  RUSTUP_OBJDUMP="$(find "${HOME:-}/.rustup/toolchains/nightly-aarch64-apple-darwin/lib/rustlib" -type f -name llvm-objdump 2>/dev/null | head -n 1 || true)"
+fi
+if [[ -n "${RUSTUP_OBJDUMP:-}" ]]; then
+  OBJDUMP="$RUSTUP_OBJDUMP"
+elif command -v llvm-objdump >/dev/null 2>&1; then
   OBJDUMP="llvm-objdump"
 elif command -v xcrun >/dev/null 2>&1 && xcrun -f llvm-objdump >/dev/null 2>&1; then
   OBJDUMP="$(xcrun -f llvm-objdump)"
 else
-  SYSROOT="$(rustc --print sysroot)"
-  OBJDUMP="$(find "$SYSROOT" -type f -name llvm-objdump 2>/dev/null | head -n 1 || true)"
+  OBJDUMP=""
 fi
 
 if [[ -z "${OBJDUMP:-}" ]]; then
@@ -40,23 +58,100 @@ if [[ -z "${OBJDUMP:-}" ]]; then
   exit 2
 fi
 
-# Locate prebuilt release artifact read-only (never auto-build or fake PASS).
-if [[ -z "$ARTIFACT_PATH" ]]; then
+# Workspace [profile.release] enables lto=true and strip=true, which causes
+# `cargo build --release -p affidavit-ring0` to emit LLVM bitcode (.rcgu.o) inside
+# the .rlib rather than native machine code. Detect bitcode-only .rlib archives.
+is_bitcode_only_rlib() {
+  local cand="$1"
+  [[ "$cand" == *.rlib ]] || return 1
+  python3 - "$cand" <<'PY'
+import subprocess, sys
+path = sys.argv[1]
+try:
+    members = subprocess.check_output(["ar", "t", path], text=True, stderr=subprocess.DEVNULL).splitlines()
+except Exception:
+    sys.exit(1)
+rcgus = [m for m in members if m.endswith(".rcgu.o")]
+if not rcgus:
+    sys.exit(1)
+for m in rcgus:
+    hdr = subprocess.check_output(["ar", "p", path, m], stderr=subprocess.DEVNULL)[:4]
+    if hdr not in (b"\xde\xc0\x17\x0b", b"BC\xc0\xde"):
+        sys.exit(1)
+sys.exit(0)
+PY
+}
+
+find_native_rlib() {
+  local dir cand
+  for dir in \
+    "$REPO_ROOT/target/ct-audit/$TARGET/release" \
+    "$REPO_ROOT/target/$TARGET/release" \
+    "$REPO_ROOT/target/release"; do
+    [[ -d "$dir" ]] || continue
+    while IFS= read -r cand; do
+      [[ -f "$cand" ]] || continue
+      if ! is_bitcode_only_rlib "$cand"; then
+        echo "$cand"
+        return 0
+      fi
+    done < <(
+      find "$dir" -maxdepth 5 \
+        \( -path "$dir/libaffidavit_ring0.rlib" \
+           -o -path "*/build/affidavit-ring0/*/out/libaffidavit_ring0-*.rlib" \
+           -o -path "*/deps/libaffidavit_ring0-*.rlib" \) \
+        -type f 2>/dev/null | sort -r
+    )
+  done
+  return 1
+}
+
+if [[ -n "$ARTIFACT_PATH" ]]; then
+  if [[ ! -f "$ARTIFACT_PATH" ]]; then
+    echo "NOT_BUILT: explicit artifact missing at '$ARTIFACT_PATH'"
+    echo "STANDING: NOT_BUILT (PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0)"
+    exit 3
+  fi
+  if is_bitcode_only_rlib "$ARTIFACT_PATH"; then
+    echo "NOT_BUILT: '$ARTIFACT_PATH' contains LLVM bitcode only (workspace [profile.release] lto=true)"
+    echo "  hint: build an auditable native artifact with:"
+    echo "        CARGO_TARGET_DIR=\"$REPO_ROOT/target/ct-audit\" CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked --target $TARGET -p affidavit-ring0"
+    echo "STANDING: NOT_BUILT (PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0)"
+    exit 3
+  fi
+elif [[ "$NO_BUILD" == "1" ]]; then
+  ARTIFACT_PATH="$(find_native_rlib || true)"
+  if [[ -z "$ARTIFACT_PATH" || ! -f "$ARTIFACT_PATH" ]]; then
+    echo "NOT_BUILT: no native non-LTO affidavit-ring0 release artifact found for target '$TARGET' (--no-build)"
+    echo "  checked: $REPO_ROOT/target/{ct-audit/$TARGET/release,$TARGET/release,release}/{libaffidavit_ring0.rlib,build/affidavit-ring0/*/out,deps}"
+    echo "  note:    workspace [profile.release] has lto=true, so standard release .rlib files hold LLVM bitcode only"
+    echo "  hint:    run without --no-build or build with CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_STRIP=none"
+    echo "STANDING: NOT_BUILT (PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0)"
+    exit 3
+  fi
+else
+  # Build an unstripped, non-LTO release .rlib in a dedicated target dir so workspace
+  # LTO release artifacts remain untouched and disassembly always reflects current source.
+  echo "Building affidavit-ring0 native release audit .rlib for $TARGET (lto=false, strip=none)..."
+  if ! CARGO_TARGET_DIR="$REPO_ROOT/target/ct-audit" \
+       CARGO_PROFILE_RELEASE_LTO=false \
+       CARGO_PROFILE_RELEASE_STRIP=none \
+       cargo build --release --locked --target "$TARGET" -p affidavit-ring0; then
+    echo "ERROR: cargo build failed for affidavit-ring0 ($TARGET)" >&2
+    exit 2
+  fi
   ARTIFACT_PATH="$(
-    find "$REPO_ROOT/target/$TARGET/release" \
-      \( -path "*/build/affidavit-ring0/*/out/libaffidavit_ring0-*.rlib" \
+    find "$REPO_ROOT/target/ct-audit/$TARGET/release" -maxdepth 5 \
+      \( -path "$REPO_ROOT/target/ct-audit/$TARGET/release/libaffidavit_ring0.rlib" \
+         -o -path "*/build/affidavit-ring0/*/out/libaffidavit_ring0-*.rlib" \
          -o -path "*/deps/libaffidavit_ring0-*.rlib" \) \
       -type f 2>/dev/null | sort | tail -n 1 || true
   )"
-fi
-
-if [[ -z "$ARTIFACT_PATH" || ! -f "$ARTIFACT_PATH" ]]; then
-  echo "NOT_BUILT: no compiled affidavit-ring0 release artifact found for target '$TARGET'"
-  echo "  checked: $REPO_ROOT/target/$TARGET/release/{build/affidavit-ring0/*/out,deps}/libaffidavit_ring0-*.rlib"
-  echo "  source:  $SRC_PATH (source-only audit cannot prove compiled CT properties)"
-  echo "  hint:    build with 'cargo build --release --locked --target $TARGET -p affidavit-ring0' or pass artifact path as arg 2"
-  echo "STANDING: NOT_BUILT (PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0)"
-  exit 3
+  if [[ -z "$ARTIFACT_PATH" || ! -f "$ARTIFACT_PATH" ]] || is_bitcode_only_rlib "$ARTIFACT_PATH"; then
+    echo "NOT_BUILT: built artifact missing or bitcode-only at '$ARTIFACT_PATH'"
+    echo "STANDING: NOT_BUILT (PARTIAL_ALIVE, ga_eligible=false, SHA-512-CHAIN-PHASE0)"
+    exit 3
+  fi
 fi
 
 DISASM_TMP=""
