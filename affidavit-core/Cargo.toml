@@ -26,6 +26,7 @@ lms-software-sign = []
 standalone-lattice = []
 
 [dependencies]
+aoq-wire = { path = "../../smalt/crates/aoq-wire" }
 sha2 = { workspace = true, default-features = false }
 hkdf = { workspace = true, default-features = false }
 aes-gcm = { workspace = true, default-features = false }

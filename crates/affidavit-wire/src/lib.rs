@@ -10,7 +10,7 @@
 use affidavit_ring0::{ct_gmac_slot_admissible, ct_zero_pad_check, RefusalCode};
 
 /// `AoQ1 v4` header length: `192 B` (`3 × 64 B`).
-pub const AOQ1_V4_HEADER_BYTES: usize = 192;
+pub const AOQ1_V4_HEADER_BYTES: usize = aoq_wire::AOQ_PREFIX_LEN;
 /// `AoQ1 v4` maximum unpadded payload size (`64 KiB`).
 pub const AOQ1_V4_MAX_PAYLOAD_BYTES: usize = 65_536;
 /// `PccfV2` envelope length: `768 B` (`12 × 64 B`).

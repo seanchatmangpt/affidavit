@@ -11,4 +11,5 @@ license = "LicenseRef-ChatmanGPT-Commercial"
 workspace = true
 
 [dependencies]
+aoq-wire = { path = "../../../smalt/crates/aoq-wire" }
 affidavit-ring0 = { path = "../affidavit-ring0" }
