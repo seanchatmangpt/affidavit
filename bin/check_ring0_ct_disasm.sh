@@ -284,10 +284,17 @@ def require_found(label, substr):
     return matches
 
 # --- 3. Audit standalone ct_wire symbols ---
+# Note: under `feature = "ct-audit"`, Mask64::ct_eq is marked #[inline(never)] so it can be
+# audited as a standalone symbol. ct_eq_slice and ct_zero_pad_check therefore emit `bl` calls
+# strictly to `<affidavit_ring0::mask::Mask64>::ct_eq`. Any other call remains a hard 0xE605 error.
+# Variable-length slice loops emit 2 control-flow branches on AArch64 LLVM codegen:
+# `cbz` (empty-slice entry guard on length register) + `b.ne` (counted loop back-edge).
+RE_ALLOWED_AUDIT_CALL = re.compile(r'<affidavit_ring0::mask::Mask64>::ct_eq>')
+
 for label, substr, max_loop_br in [
     ("ct_page_mux_4096", "affidavit_ring0::ct_wire::ct_page_mux_4096", 1),
-    ("ct_eq_slice", "affidavit_ring0::ct_wire::ct_eq_slice", 0),
-    ("ct_zero_pad_check", "affidavit_ring0::ct_wire::ct_zero_pad_check", 0),
+    ("ct_eq_slice", "affidavit_ring0::ct_wire::ct_eq_slice", 2),
+    ("ct_zero_pad_check", "affidavit_ring0::ct_wire::ct_zero_pad_check", 2),
 ]:
     for name, lines in require_found(label, substr):
         cond_lines = [ln.strip() for ln in lines if RE_COND_BR.search(ln)]
@@ -298,11 +305,14 @@ for label, substr, max_loop_br in [
         ]
         simd_lines = [ln.strip() for ln in lines if RE_SIMD.search(ln)]
         spill_lines = [ln.strip() for ln in lines if RE_SPILL.search(ln)]
-        call_lines = [ln.strip() for ln in lines if re.search(r'\b(?:bl|callq?)\s+', ln, re.I)]
+        all_call_lines = [ln.strip() for ln in lines if re.search(r'\b(?:bl|callq?)\s+', ln, re.I)]
+        allowed_audit_calls = [ln for ln in all_call_lines if RE_ALLOWED_AUDIT_CALL.search(ln)]
+        call_lines = [ln for ln in all_call_lines if not RE_ALLOWED_AUDIT_CALL.search(ln)]
         print(
             f"INFO: {label} [{name}] instructions={len(lines)} "
             f"cond_br={len(cond_lines)} div={len(div_lines)} adrp={len(adrp_lines)} "
-            f"simd={len(simd_lines)} spill={len(spill_lines)} call={len(call_lines)}"
+            f"simd={len(simd_lines)} spill={len(spill_lines)} call={len(call_lines)} "
+            f"allowed_audit_call={len(allowed_audit_calls)}"
         )
         for ln in div_lines:
             errors.append(f"0xE605 DIV_IN_{label.upper()} [{name}]: {ln}")
