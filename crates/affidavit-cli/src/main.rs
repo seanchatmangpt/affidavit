@@ -4,13 +4,15 @@
 
 use affidavit_cbom::{export_cbom_v2, CbomAsset, CbomComponentSpec};
 use affidavit_cli::{
-    check_paper_bundle, check_rdf_hygiene, compute_ni_sha512, scan_dirs_for_legacy_artifacts,
-    verify_manifest_seal_with_rules,
+    check_paper_bundle, check_rdf_hygiene, compute_ni_sha512,
+    outreach::gate::validate_outreach_text, scan_consumer_dir_for_crypto,
+    scan_dirs_for_legacy_artifacts, verify_manifest_seal_with_rules,
 };
 use affidavit_fips_selftest::run_power_up_casts;
 use affidavit_git::{attest_repo, hex128};
 use affidavit_ring0::sha512_digest;
 use affidavit_transport_gate::check_openssl_version_str;
+use affidavit_wire::{validate_loop_transition, ArrowSlabHeader};
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -230,6 +232,56 @@ fn collect_workspace_cbom_assets(repo: &Path) -> Result<Vec<CbomComponentSpec>, 
     Ok(assets)
 }
 
+fn decode_hex_nibble(b: u8) -> Result<u8, u32> {
+    match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        b'A'..=b'F' => Ok(b - b'A' + 10),
+        _ => Err(0xE501u32),
+    }
+}
+
+fn decode_hex64(hex: &str) -> Result<[u8; 64], u32> {
+    if hex.chars().any(char::is_whitespace) {
+        return Err(0xE501u32);
+    }
+    let bytes = hex.as_bytes();
+    if bytes.len() != 128 {
+        return Err(0xE501u32);
+    }
+    let (pairs, remainder) = bytes.as_chunks::<2>();
+    if !remainder.is_empty() {
+        return Err(0xE501u32);
+    }
+    let mut out = [0u8; 64];
+    for (slot, &[hi_b, lo_b]) in out.iter_mut().zip(pairs.iter()) {
+        let hi = decode_hex_nibble(hi_b)?;
+        let lo = decode_hex_nibble(lo_b)?;
+        *slot = (hi << 4) | lo;
+    }
+    Ok(out)
+}
+
+fn parse_u8_strict(raw: &str) -> Result<u8, u32> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(0xE501u32);
+    }
+    raw.parse::<u8>().map_err(|_| 0xE501u32)
+}
+
+fn parse_u64_strict(raw: &str) -> Result<u64, u32> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(0xE501u32);
+    }
+    raw.parse::<u64>().map_err(|_| 0xE501u32)
+}
+
+fn is_blank_or_zero_width(text: &str) -> bool {
+    text.chars().all(|c| {
+        c.is_whitespace() || matches!(c, '\u{200B}'..='\u{200F}' | '\u{FEFF}' | '\u{2060}')
+    })
+}
+
 fn run() -> Result<(), u32> {
     let args: Vec<String> = std::env::args().collect();
     let cmd = args.get(1).map(String::as_str).unwrap_or("help");
@@ -373,12 +425,73 @@ fn run() -> Result<(), u32> {
             print!("{}", exp.json);
             Ok(())
         }
+        "blackboard-check" => {
+            if args.len() != 3 {
+                return Err(0xE501u32);
+            }
+            let hex = args.get(2).ok_or(0xE501u32)?;
+            let raw = decode_hex64(hex)?;
+            let _hdr = ArrowSlabHeader::from_le_bytes(&raw).map_err(|r| r.code())?;
+            println!("OK: AOSL 64B header valid");
+            Ok(())
+        }
+        "scan-crypto" => {
+            if args.len() != 3 {
+                return Err(0xE501u32);
+            }
+            let dir = args.get(2).ok_or(0xE501u32)?;
+            if dir.trim().is_empty() {
+                return Err(0xE501u32);
+            }
+            let report = scan_consumer_dir_for_crypto(Path::new(dir)).map_err(|(r, detail)| {
+                eprintln!("crypto scan refused: {detail}");
+                r.code()
+            })?;
+            println!(
+                "OK: crypto scan clean (dirs={} files={} dirs_skipped={})",
+                report.dirs_scanned, report.files_scanned, report.dirs_skipped
+            );
+            Ok(())
+        }
+        "outreach-check" => {
+            if args.len() != 3 {
+                return Err(0xE501u32);
+            }
+            let path = args.get(2).ok_or(0xE501u32)?;
+            if path.trim().is_empty() {
+                return Err(0xE501u32);
+            }
+            let bytes = std::fs::read(path).map_err(|_| 0xE503u32)?;
+            let text = std::str::from_utf8(&bytes).map_err(|_| 0xE501u32)?;
+            if is_blank_or_zero_width(text) {
+                return Err(0xE501u32);
+            }
+            validate_outreach_text(text).map_err(|err| u32::from(err.code()))?;
+            println!("OK: outreach text passed 0xE549/0xEB0F/0xE605");
+            Ok(())
+        }
+        "loop-check" => {
+            if args.len() != 7 {
+                return Err(0xE501u32);
+            }
+            let from_stage = parse_u8_strict(args.get(2).ok_or(0xE501u32)?)?;
+            let to_stage = parse_u8_strict(args.get(3).ok_or(0xE501u32)?)?;
+            let from_epoch = parse_u64_strict(args.get(4).ok_or(0xE501u32)?)?;
+            let to_epoch = parse_u64_strict(args.get(5).ok_or(0xE501u32)?)?;
+            let kappa = parse_u8_strict(args.get(6).ok_or(0xE501u32)?)?;
+            validate_loop_transition(from_stage, to_stage, from_epoch, to_epoch, kappa)
+                .map_err(|r| r.code())?;
+            println!(
+                "OK: loop transition admitted (stage {from_stage}->{to_stage}, epoch {from_epoch}->{to_epoch})"
+            );
+            Ok(())
+        }
         "ledger-compat" | "cq-compat" => {
             eprintln!("affi-v26-12-18: {cmd} refused — legacy binary retired (0xEB0D)");
             Err(0xEB0Du32)
         }
         "help" | "--help" | "-h" => {
-            println!("usage: affi-v26-12-18 <ni-sha512|verify-manifest|paper-check|attest-git|selftest|cbom|ledger-compat|cq-compat>");
+            println!("usage: affi-v26-12-18 <ni-sha512|verify-manifest|paper-check|attest-git|selftest|cbom|blackboard-check|scan-crypto|outreach-check|loop-check|ledger-compat|cq-compat>");
             Ok(())
         }
         _ => {
@@ -395,5 +508,110 @@ fn main() -> ExitCode {
             eprintln!("REFUSED: 0x{code:04X}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        decode_hex64, is_blank_or_zero_width, parse_u64_strict, parse_u8_strict,
+        validate_loop_transition,
+    };
+    use affidavit_ring0::RefusalCode;
+
+    #[test]
+    fn decode_hex64_rejects_whitespace_odd_and_invalid_hex() {
+        let valid_lower = "414f534c010000000000000000000000010000000000000040000000000000000000000000000000000000000000000000000000000000000000000000000000";
+        let valid_upper = valid_lower.to_ascii_uppercase();
+        assert!(decode_hex64(valid_lower).is_ok());
+        assert!(decode_hex64(&valid_upper).is_ok());
+
+        // Leading, trailing, internal ASCII and Unicode whitespace.
+        assert_eq!(decode_hex64(&format!(" {valid_lower}")), Err(0xE501));
+        assert_eq!(decode_hex64(&format!("{valid_lower}\n")), Err(0xE501));
+        let mut embedded_space = String::from("41 4f");
+        embedded_space.push_str(&"0".repeat(123));
+        assert_eq!(decode_hex64(&embedded_space), Err(0xE501));
+        let mut embedded_nbsp = String::from("41\u{00A0}");
+        embedded_nbsp.push_str(&"0".repeat(124));
+        assert_eq!(decode_hex64(&embedded_nbsp), Err(0xE501));
+
+        // Odd lengths.
+        assert_eq!(decode_hex64(&"0".repeat(127)), Err(0xE501));
+        assert_eq!(decode_hex64(&"0".repeat(129)), Err(0xE501));
+        assert_eq!(decode_hex64("a"), Err(0xE501));
+
+        // Invalid hex characters and 0x prefix.
+        let mut bad_char = String::from("414g");
+        bad_char.push_str(&"0".repeat(124));
+        assert_eq!(decode_hex64(&bad_char), Err(0xE501));
+        let mut prefixed = String::from("0x");
+        prefixed.push_str(&"0".repeat(126));
+        assert_eq!(decode_hex64(&prefixed), Err(0xE501));
+        assert_eq!(decode_hex64(""), Err(0xE501));
+    }
+
+    #[test]
+    fn strict_integer_parsers_reject_signs_whitespace_and_overflow() {
+        assert_eq!(parse_u8_strict("1"), Ok(1));
+        assert_eq!(parse_u8_strict("255"), Ok(255));
+        assert_eq!(parse_u8_strict(""), Err(0xE501));
+        assert_eq!(parse_u8_strict("+1"), Err(0xE501));
+        assert_eq!(parse_u8_strict("-1"), Err(0xE501));
+        assert_eq!(parse_u8_strict(" 1"), Err(0xE501));
+        assert_eq!(parse_u8_strict("1 "), Err(0xE501));
+        assert_eq!(parse_u8_strict("0x01"), Err(0xE501));
+        assert_eq!(parse_u8_strict("1_0"), Err(0xE501));
+        assert_eq!(parse_u8_strict("256"), Err(0xE501));
+
+        assert_eq!(parse_u64_strict("1"), Ok(1));
+        assert_eq!(parse_u64_strict("18446744073709551615"), Ok(u64::MAX));
+        assert_eq!(parse_u64_strict(""), Err(0xE501));
+        assert_eq!(parse_u64_strict("+1"), Err(0xE501));
+        assert_eq!(parse_u64_strict("-1"), Err(0xE501));
+        assert_eq!(parse_u64_strict(" 1"), Err(0xE501));
+        assert_eq!(parse_u64_strict("18446744073709551616"), Err(0xE501));
+    }
+
+    #[test]
+    fn outreach_blank_and_zero_width_only_rejected() {
+        assert!(is_blank_or_zero_width(""));
+        assert!(is_blank_or_zero_width("   \n\t  "));
+        assert!(is_blank_or_zero_width("\u{200B}\u{FEFF}\u{2060} "));
+        assert!(!is_blank_or_zero_width("Phase 0 brief; ga_eligible = false."));
+    }
+
+    #[test]
+    fn loop_transition_cli_contract_cases() {
+        assert_eq!(validate_loop_transition(1, 2, 1, 1, 1), Ok(()));
+        assert_eq!(validate_loop_transition(2, 3, 1, 1, 1), Ok(()));
+        assert_eq!(validate_loop_transition(3, 4, 1, 1, 1), Ok(()));
+        assert_eq!(validate_loop_transition(4, 5, 1, 1, 1), Ok(()));
+        assert_eq!(validate_loop_transition(5, 1, 1, 2, 1), Ok(()));
+
+        assert_eq!(
+            validate_loop_transition(0, 1, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 2, 1, 1, 0),
+            Err(RefusalCode::E501BadEnvelope)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 2, 0, 1, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 1, u64::MAX, u64::MAX, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(3, 4, 1, 1, 2),
+            Err(RefusalCode::E812IfrRefusal)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 3, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
     }
 }

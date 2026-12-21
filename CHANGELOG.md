@@ -2,6 +2,28 @@
 
 All notable changes to the Affidavit provenance layer are documented here.
 
+## [26.12.19] - 2026-12-19
+
+**Standing:** `PARTIAL_ALIVE` · `ga_eligible = false` · `release_face_mode = PAPER_FIRST_PRIVATE_IMPL` · `foss_steward_exemption_claimed = false`
+
+### Changed
+- **ERRC workspace compression** (`fa0369d`): 20-agent 80/20 file-count compression across 9 source and test areas from `163` to `60` `.rs` files (`-63.2%`; direct replacement set `120` deleted to `17` created, `-85.8%`).
+- **Security, court, build, and clippy hardening** (`b5051a8`): Applied 20-agent repairs verified by a 10-agent verification court — `check_secret_file_mode` (`0o077` check on Unix) and `REFUSED_NO_CUSTODY` in `src/handlers.rs`, `FileActuator` traversal guard and `BrceLedger` rollback in `src/brce.rs`, `ReplayWindow::admit` post-CAS TOCTOU fix in `affidavit-core/src/runtime.rs`, recursive `0xEB09` crypto scanner in `crates/affidavit-cli/src/lib.rs`, and `wasm32-unknown-unknown` target pinning in `rust-toolchain.toml`.
+- **Workspace hygiene and artifact safekeeping** (`08e93b0`): Updated `.gitignore` (`*.seed`, `*.secret`, `*.bak`, `*.bak.*`, `affidavit-wasm/target/`, `affidavit-gatekeeper-wasm/dist/*.tmp`), updated `affidavit-gatekeeper-wasm` (`47,919` B) and `affidavit-wasm` registry pins, and preserved 39 `tests/*_ext_court.rs` files (`18` carry pre-existing compile errors).
+
+### Added
+- **64 B `AOSL` Arrow Blackboard unification & sibling fleet**:
+  - Single-source-of-truth `64 B` little-endian `AOSL` header contract (`affidavit-wire::ArrowSlabHeader`, `align = 64`, `FLAG_ARROW_SLAB = 1 << 0`, `0xEB10` / `60176` fail-closed refusal) with companion `64 B`-aligned frames (`192 B` `AoQ1 v4`, `768 B` `PccfV2`, `4,800 B` `AOD2` archival footer), `affidavit-ffi-wasm` alignment-stub re-export, `affidavit-transport-gate` (`0xEB0A -> 0xEB10`), and `affidavit-cbom` CycloneDX `1.7` / `1.6` export (`docs/UNIFICATION_V26_12_19.md`).
+  - Shared fixture oracle (`fixtures/arrow_blackboard_vectors.json`) and Draft-2020-12 schema (`schemas/arrow_blackboard_slab.schema.json`).
+  - **Sibling fleet (10/10 wired adapters present, `2` missing):** Standalone adapters on disk for `planlaw`, `stardf`, `cgap`, `ash_pplan`, `ash_a2a`, `smalt`, `loupe`, `fmam`, `ggen`, and `strata` (awaiting repo-scoped build-graph wiring PRs); `avec-git` and standalone `temprun` explicitly `MISSING` (`temprun/` exists only as a subtree inside `strata`).
+- **Unified `affi-v26-12-18` CLI subcommands** (`crates/affidavit-cli/src/main.rs`): `ni-sha512`, `verify-manifest`, `paper-check`, `attest-git`, `selftest`, `cbom`, `blackboard-check`, `scan-crypto`, `outreach-check`, plus retired-binary refusals `ledger-compat` / `cq-compat` (`0xEB0D`).
+- **Outreach signal pipeline** (`crates/affidavit-cli/src/outreach/`, `docs/outreach/`): Deterministic `compile_outreach_pack` (`signal.rs`, `router.rs`, `gate.rs`, `render.rs`), `ontology/outreach_signals_v26_12_19.ttl`, `schemas/outreach_signal_pack.schema.json`, `papers/pqc-clm-rfc-0001/outreach_test_vectors.json`, 8 outreach briefs, and `paper_first_outreach_redaction_gate.md` enforcing `0xE549` / `0xEB0F` / `0xE605` / `0xE882` with `human_review_required = true`.
+- **Unified 7-gate verifier** (`bin/verify_unified_v26_12_19.sh`): Chains `scripts/verify_outreach_pack.py`, `scripts/verify_arrow_blackboard_fleet.py`, `scripts/verify_elixir_blackboard_vectors.exs`, workspace `cargo clippy --locked -- -D warnings`, workspace `cargo test --locked`, `affidavit-courts` (`arrow_blackboard_abi_court`, `outreach_red_witness_court`, `unified_blackboard_outreach_court`), and `affi-v26-12-18` `blackboard-check`.
+
+### Honest Limits
+- Standing remains `PARTIAL_ALIVE` with `ga_eligible = false`, `PAPER_FIRST_PRIVATE_IMPL`, and `foss_steward_exemption_claimed = false`.
+- `wasm-strip` / `wasm-opt -Oz` remain binary-density tools only (never secrecy), and `0xEB01`–`0xEB10` remain provisional pending `GENESIS.ttl` / `G_HEX` ratification.
+
 ## [26.12.8] — 2026-12-08
 
 **Theme: zero-BLAKE3 strict CNSA 2.0 PQC^2.**

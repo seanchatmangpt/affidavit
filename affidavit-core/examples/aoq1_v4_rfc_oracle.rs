@@ -50,7 +50,7 @@ fn set_byte(dst: &mut [u8], idx: usize, val: u8, ctx: &str) -> Result<(), String
 
 fn base64url_nopad(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity((bytes.len() * 4 + 2) / 3);
+    let mut out = String::with_capacity((bytes.len() * 4).div_ceil(3));
     for chunk in bytes.chunks(3) {
         let b0 = *chunk.first().unwrap_or(&0) as u32;
         let b1 = *chunk.get(1).unwrap_or(&0) as u32;
@@ -143,88 +143,103 @@ struct CaseOut {
 
 type FrameBundle = (Vec<u8>, Vec<u8>, [u8; 64]);
 
-fn make_frame_bundle(
-    sched: &Aoq1KeySchedule,
+struct FrameBundleInput<'a> {
+    sched: &'a Aoq1KeySchedule,
     profile: ProfileId,
-    genesis: &[u8; 64],
-    proj_seal: &[u8; 64],
-    tzdb_prefix: &[u8; 16],
+    genesis: &'a [u8; 64],
+    proj_seal: &'a [u8; 64],
+    tzdb_prefix: &'a [u8; 16],
     epoch: u64,
     seq: u64,
     hlc: u64,
     prior_state: [u8; 64],
     gleif_elf: [u8; 4],
     flags: u32,
-    slab: &[u8],
+    slab: &'a [u8],
     kappa_mask: u8,
     earl_outcome: u8,
-) -> Result<FrameBundle, String> {
-    let slab_sha = sha512(slab);
-    let label_bind = compute_label_binding(b"NATO-UNCLASSIFIED", genesis);
+}
+
+fn make_frame_bundle(input: &FrameBundleInput<'_>) -> Result<FrameBundle, String> {
+    let slab_sha = sha512(input.slab);
+    let label_bind = compute_label_binding(b"NATO-UNCLASSIFIED", input.genesis);
     let mut nonce = [0u8; 32];
-    copy_range(&mut nonce, 0..8, &epoch.to_be_bytes(), "nonce epoch")?;
-    copy_range(&mut nonce, 8..16, &seq.to_be_bytes(), "nonce seq")?;
+    copy_range(&mut nonce, 0..8, &input.epoch.to_be_bytes(), "nonce epoch")?;
+    copy_range(&mut nonce, 8..16, &input.seq.to_be_bytes(), "nonce seq")?;
     copy_range(
         &mut nonce,
         16..24,
-        &(profile.as_u16() as u64).to_be_bytes(),
+        &(input.profile.as_u16() as u64).to_be_bytes(),
         "nonce profile",
     )?;
 
     let (_pref, wire) = seal_wire_frame(
-        sched,
+        input.sched,
         Direction::ClientToServer,
-        profile,
-        gleif_elf,
-        epoch,
-        seq,
-        flags,
+        input.profile,
+        input.gleif_elf,
+        input.epoch,
+        input.seq,
+        input.flags,
         nonce,
         label_bind,
-        slab,
+        input.slab,
     )
     .map_err(|e| format!("seal_wire_frame: {e:?}"))?;
 
     let mut state_in = Vec::with_capacity(128);
-    state_in.extend_from_slice(&prior_state);
+    state_in.extend_from_slice(&input.prior_state);
     state_in.extend_from_slice(&slab_sha);
     let new_state = sha512(&state_in);
 
     let hdr = PccfRangeHeader {
         range_lower_i64: 0,
         range_upper_i64: 1_000_000,
-        tzdb_pin_prefix: *tzdb_prefix,
-        proper_time_ns: 1_797_400_000_000_000_000 + epoch,
-        vector_clock_hlc: hlc,
+        tzdb_pin_prefix: *input.tzdb_prefix,
+        proper_time_ns: 1_797_400_000_000_000_000 + input.epoch,
+        vector_clock_hlc: input.hlc,
         receipt_kind: RECEIPT_KIND_FORWARD,
         refusal_code: 0,
         construct8_count: 1,
-        kappa_mask,
-        earl_outcome,
+        kappa_mask: input.kappa_mask,
+        earl_outcome: input.earl_outcome,
         reserved: [0u8; 9],
     };
     let deontic = compute_deontic_binding(
-        proj_seal,
+        input.proj_seal,
         OVERSIGHT_HOTL,
         &sha512(b"frontier-step-active"),
         &[0xA5; 32],
     );
-    let pccf = if kappa_mask == KAPPA_ADMIT_MASK && earl_outcome == EARL_PASSED {
-        PccfV2Seam::seal(genesis, prior_state, new_state, &slab_sha, &hdr, deontic)
-            .map_err(|e| format!("PccfV2Seam::seal: {e:?}"))?
-            .to_bytes()
-            .to_vec()
+    let pccf = if input.kappa_mask == KAPPA_ADMIT_MASK && input.earl_outcome == EARL_PASSED {
+        PccfV2Seam::seal(
+            input.genesis,
+            input.prior_state,
+            new_state,
+            &slab_sha,
+            &hdr,
+            deontic,
+        )
+        .map_err(|e| format!("PccfV2Seam::seal: {e:?}"))?
+        .to_bytes()
+        .to_vec()
     } else {
         // Construct structurally valid 768B seam then mutate kappa/earl byte for Red Witness
         let mut ok_hdr = hdr;
         ok_hdr.kappa_mask = KAPPA_ADMIT_MASK;
         ok_hdr.earl_outcome = EARL_PASSED;
-        let mut raw =
-            PccfV2Seam::seal(genesis, prior_state, new_state, &slab_sha, &ok_hdr, deontic)
-                .map_err(|e| format!("PccfV2Seam::seal: {e:?}"))?
-                .to_bytes();
-        set_byte(&mut raw, 640 + 53, kappa_mask, "pccf kappa_mask")?;
-        set_byte(&mut raw, 640 + 54, earl_outcome, "pccf earl_outcome")?;
+        let mut raw = PccfV2Seam::seal(
+            input.genesis,
+            input.prior_state,
+            new_state,
+            &slab_sha,
+            &ok_hdr,
+            deontic,
+        )
+        .map_err(|e| format!("PccfV2Seam::seal: {e:?}"))?
+        .to_bytes();
+        set_byte(&mut raw, 640 + 53, input.kappa_mask, "pccf kappa_mask")?;
+        set_byte(&mut raw, 640 + 54, input.earl_outcome, "pccf earl_outcome")?;
         raw.to_vec()
     };
     Ok((wire, pccf, new_state))
@@ -269,22 +284,22 @@ fn main() -> Result<(), String> {
     };
 
     // ---- POSITIVE FIXTURE 1: Profile 20.1 (CNSA2-NSS, 0x0014) ----
-    let (wire_201, pccf_201, new_201) = make_frame_bundle(
-        &sched,
-        ProfileId::Cnsa2Nss,
-        &genesis,
-        &proj_seal,
-        &tzdb_prefix,
-        1,
-        1,
-        10,
-        genesis,
-        *b"8888",
-        valid_flags,
-        &valid_slab,
-        KAPPA_ADMIT_MASK,
-        EARL_PASSED,
-    )?;
+    let (wire_201, pccf_201, new_201) = make_frame_bundle(&FrameBundleInput {
+        sched: &sched,
+        profile: ProfileId::Cnsa2Nss,
+        genesis: &genesis,
+        proj_seal: &proj_seal,
+        tzdb_prefix: &tzdb_prefix,
+        epoch: 1,
+        seq: 1,
+        hlc: 10,
+        prior_state: genesis,
+        gleif_elf: *b"8888",
+        flags: valid_flags,
+        slab: &valid_slab,
+        kappa_mask: KAPPA_ADMIT_MASK,
+        earl_outcome: EARL_PASSED,
+    })?;
     let ftr_201 = Aod2Footer::seal(
         &valid_slab,
         ProfileId::Cnsa2Nss,
@@ -381,22 +396,22 @@ fn main() -> Result<(), String> {
     });
 
     // ---- POSITIVE FIXTURE 2: Profile 20.2 (EU-NATO-HYBRID, 0x0015) ----
-    let (wire_202, pccf_202, new_202) = make_frame_bundle(
-        &sched,
-        ProfileId::EuNatoHybrid,
-        &genesis,
-        &proj_seal,
-        &tzdb_prefix,
-        1,
-        1,
-        10,
-        genesis,
-        *b"5493",
-        valid_flags,
-        &valid_slab,
-        KAPPA_ADMIT_MASK,
-        EARL_PASSED,
-    )?;
+    let (wire_202, pccf_202, new_202) = make_frame_bundle(&FrameBundleInput {
+        sched: &sched,
+        profile: ProfileId::EuNatoHybrid,
+        genesis: &genesis,
+        proj_seal: &proj_seal,
+        tzdb_prefix: &tzdb_prefix,
+        epoch: 1,
+        seq: 1,
+        hlc: 10,
+        prior_state: genesis,
+        gleif_elf: *b"5493",
+        flags: valid_flags,
+        slab: &valid_slab,
+        kappa_mask: KAPPA_ADMIT_MASK,
+        earl_outcome: EARL_PASSED,
+    })?;
     let ftr_202 = Aod2Footer::seal(
         &valid_slab,
         ProfileId::EuNatoHybrid,
@@ -825,22 +840,22 @@ fn main() -> Result<(), String> {
         c1.replay_after_admit = true;
         cases.push(c1);
 
-        let (w_e2, p_bad_hlc, _) = make_frame_bundle(
-            &sched,
-            ProfileId::Cnsa2Nss,
-            &genesis,
-            &proj_seal,
-            &tzdb_prefix,
-            2,
-            2,
-            9, // regresses below epoch-1 HLC=10!
-            new_201,
-            *b"8888",
-            valid_flags,
-            &valid_slab,
-            KAPPA_ADMIT_MASK,
-            EARL_PASSED,
-        )?;
+        let (w_e2, p_bad_hlc, _) = make_frame_bundle(&FrameBundleInput {
+            sched: &sched,
+            profile: ProfileId::Cnsa2Nss,
+            genesis: &genesis,
+            proj_seal: &proj_seal,
+            tzdb_prefix: &tzdb_prefix,
+            epoch: 2,
+            seq: 2,
+            hlc: 9, // regresses below epoch-1 HLC=10!
+            prior_state: new_201,
+            gleif_elf: *b"8888",
+            flags: valid_flags,
+            slab: &valid_slab,
+            kappa_mask: KAPPA_ADMIT_MASK,
+            earl_outcome: EARL_PASSED,
+        })?;
         let wf2 = write_bin("rw07_hlc_break_wire.bin", &w_e2)?;
         let pf2 = write_bin("rw07_hlc_break_pccf.bin", &p_bad_hlc)?;
         let mut c2 = make_base_rw(
@@ -880,22 +895,22 @@ fn main() -> Result<(), String> {
         c3.quads = (0..9).map(|_| valid_quad.to_string()).collect();
         cases.push(c3);
 
-        let (_w_k, p_bad_k, _) = make_frame_bundle(
-            &sched,
-            ProfileId::Cnsa2Nss,
-            &genesis,
-            &proj_seal,
-            &tzdb_prefix,
-            1,
-            1,
-            10,
-            genesis,
-            *b"8888",
-            valid_flags,
-            &valid_slab,
-            0x3F, // partial kappa mask != 0x7F
-            EARL_PASSED,
-        )?;
+        let (_w_k, p_bad_k, _) = make_frame_bundle(&FrameBundleInput {
+            sched: &sched,
+            profile: ProfileId::Cnsa2Nss,
+            genesis: &genesis,
+            proj_seal: &proj_seal,
+            tzdb_prefix: &tzdb_prefix,
+            epoch: 1,
+            seq: 1,
+            hlc: 10,
+            prior_state: genesis,
+            gleif_elf: *b"8888",
+            flags: valid_flags,
+            slab: &valid_slab,
+            kappa_mask: 0x3F, // partial kappa mask != 0x7F
+            earl_outcome: EARL_PASSED,
+        })?;
         let pfk = write_bin("rw08_bad_kappa_pccf.bin", &p_bad_k)?;
         let mut c4 = make_base_rw(
             "RW-AOQ-08d-KAPPA-PARTIAL",

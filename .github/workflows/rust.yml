@@ -35,6 +35,8 @@ on:
       - "web/lib/verify-client.ts"
       - "README.md"
       - "CHANGELOG.md"
+      - "docs/outreach/**"
+      - "papers/**"
       - "stubs/**"
       - "vendor/**"
       - "affidavit-core/**"
@@ -68,6 +70,8 @@ on:
       - "web/lib/verify-client.ts"
       - "README.md"
       - "CHANGELOG.md"
+      - "docs/outreach/**"
+      - "papers/**"
       - "stubs/**"
       - "vendor/**"
       - "affidavit-core/**"
@@ -269,6 +273,71 @@ jobs:
           python3 scripts/verify_chicago_test_purity.py --json \
             --scope courts/affidavit-courts/tests \
             --scope tests/chicago_courts.rs
+
+  # v26.12.19 zero-Rust-build Python gates: outreach signal pack + AOSL + autonomic loop self-test.
+  # Sibling-repo `--run-adapters` is intentionally omitted on GH runners because
+  # sibling checkouts do not exist in CI.
+  v26-12-19-python-gates:
+    name: v26.12.19 outreach, blackboard & autonomic loop self-tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+
+      - name: Assert exact candidate
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Outreach signal pack gate (self-test + pack scan)
+        run: |
+          set -euo pipefail
+          python3 scripts/verify_outreach_pack.py --self-test
+          python3 scripts/verify_outreach_pack.py
+
+      - name: Arrow Blackboard AOSL fleet self-test
+        run: python3 scripts/verify_arrow_blackboard_fleet.py --self-test
+
+      - name: Autonomic cybernetic loop ecosystem self-test
+        run: python3 scripts/verify_autonomic_loop_ecosystem.py --self-test
+
+  # v26.12.19 named Rust courts in `affidavit-courts` (Arrow Blackboard ABI,
+  # outreach red witness, unified blackboard + outreach, and autonomic loop court)
+  # plus affi-v26-12-18 loop-check CLI smoke check.
+  v26-12-19-courts:
+    name: v26.12.19 affidavit-courts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact candidate
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.CANDIDATE_SHA }}
+
+      - name: Assert exact candidate
+        run: test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+
+      - name: Install pinned nightly toolchain
+        uses: dtolnay/rust-toolchain@7c8d7d138f5c09cef361f8214cf96882cd029cdb
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+
+      - name: Restore cargo registry and build cache
+        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: v26.12.19 named affidavit-courts
+        run: |
+          cargo test -p affidavit-courts --locked \
+            --test arrow_blackboard_abi_court \
+            --test outreach_red_witness_court \
+            --test unified_blackboard_outreach_court \
+            --test autonomic_loop_v26_12_19_court
+
+      - name: affi-v26-12-18 loop-check smoke check
+        run: cargo run --quiet -p affidavit-cli --bin affi-v26-12-18 --locked -- loop-check 1 2 1 1 1
 
   # Retired (v26.12.8): the `crypto-trust` perf-budget job and the `secure-enclave`
   # macOS job. Both selected cargo features that no longer exist (the workspace has

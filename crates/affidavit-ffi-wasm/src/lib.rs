@@ -2,15 +2,19 @@
 //!
 //! Honest scope: exports ABI version (`2`), Blackboard alignment (`64`), and a 4-integer
 //! `validate_blackboard_slab` wrapper — NOT a linked crypto facade (does not depend on
-//! `affidavit-core` or `affidavit-gatekeeper-wasm`). Also hosts `ArrowSlabHeader` and
-//! static limit/marker helpers. `wasm-strip` / `wasm-opt -Oz` are density tools ONLY, never IP secrecy.
+//! `affidavit-core` or `affidavit-gatekeeper-wasm`). Also re-exports `ArrowSlabHeader` and
+//! `AOSL_MAGIC` from `affidavit-wire`, and hosts static limit/marker helpers. `wasm-strip` /
+//! `wasm-opt -Oz` are density tools ONLY, never IP secrecy.
 
 #![deny(unsafe_code)]
 #![deny(missing_docs)]
-#![allow(clippy::indexing_slicing)] // fixed 64-byte array encode/decode
 
 use affidavit_ring0::RefusalCode;
-use affidavit_wire::{validate_blackboard_slab, BlackboardSlabDesc, BLACKBOARD_ALIGNMENT_BYTES};
+use affidavit_wire::{
+    validate_blackboard_slab, validate_loop_transition, BlackboardSlabDesc,
+    BLACKBOARD_ALIGNMENT_BYTES,
+};
+pub use affidavit_wire::{ArrowSlabHeader, AOSL_MAGIC};
 
 /// Maximum production WASM artifact size (`512 KiB`).
 pub const WASM_MAX_BYTES: usize = 524_288;
@@ -44,6 +48,9 @@ pub extern "C" fn affidavit_ffi_blackboard_align() -> u32 {
 }
 
 /// C-ABI check validating `(alignment, offset, flags, payload_len)` (`0` = OK, else refusal code).
+///
+/// Rejects `u32` addition overflow (`offset_bytes + payload_len > u32::MAX`) uniformly across
+/// 32-bit (`wasm32-wasip1`) and 64-bit targets (`0xEB10`).
 #[allow(unsafe_code)]
 #[no_mangle]
 pub extern "C" fn affidavit_ffi_check_blackboard(
@@ -52,11 +59,21 @@ pub extern "C" fn affidavit_ffi_check_blackboard(
     flags: u32,
     payload_len: u32,
 ) -> u32 {
+    if offset_bytes.checked_add(payload_len).is_none() {
+        return RefusalCode::EB10BlackboardAlignment.code();
+    }
+    let (Ok(alignment_bytes), Ok(offset_bytes), Ok(payload_len)) = (
+        usize::try_from(alignment_bytes),
+        usize::try_from(offset_bytes),
+        usize::try_from(payload_len),
+    ) else {
+        return RefusalCode::EB10BlackboardAlignment.code();
+    };
     let desc = BlackboardSlabDesc {
-        alignment_bytes: alignment_bytes as usize,
-        offset_bytes: offset_bytes as usize,
+        alignment_bytes,
+        offset_bytes,
         flags,
-        payload_len: payload_len as usize,
+        payload_len,
     };
     match validate_blackboard_slab(&desc) {
         Ok(()) => 0,
@@ -64,91 +81,21 @@ pub extern "C" fn affidavit_ffi_check_blackboard(
     }
 }
 
-/// 64-byte-aligned Arrow C Data Interface slab header for FFI/WASM callers.
-#[repr(C, align(64))]
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct ArrowSlabHeader {
-    /// Magic tag (`b"AOSL"`).
-    pub magic: [u8; 4],
-    /// Flags (must equal `FLAG_ARROW_SLAB`).
-    pub flags: u32,
-    /// Payload byte offset (must be multiple of `64`).
-    pub offset_bytes: u64,
-    /// Payload length in bytes (must be nonzero and non-overflowing).
-    pub payload_len: u64,
-    /// Alignment assertion (must equal `64`).
-    pub alignment_bytes: u64,
-    /// Reserved zero slack.
-    pub reserved: [u8; 32],
-}
-
-const _: () = assert!(core::mem::size_of::<ArrowSlabHeader>() == 64);
-const _: () = assert!(core::mem::align_of::<ArrowSlabHeader>() == 64);
-
-impl ArrowSlabHeader {
-    /// Validate header alignment, magic, zero slack, flags, nonzero payload, and overflow (`0xEB10`).
-    pub fn validate(&self) -> Result<(), RefusalCode> {
-        if &self.magic != b"AOSL" || self.reserved.iter().any(|&b| b != 0) {
-            return Err(RefusalCode::EB10BlackboardAlignment);
-        }
-        if self.offset_bytes.checked_add(self.payload_len).is_none() {
-            return Err(RefusalCode::EB10BlackboardAlignment);
-        }
-        let align = usize::try_from(self.alignment_bytes)
-            .map_err(|_| RefusalCode::EB10BlackboardAlignment)?;
-        let off = usize::try_from(self.offset_bytes)
-            .map_err(|_| RefusalCode::EB10BlackboardAlignment)?;
-        let len = usize::try_from(self.payload_len)
-            .map_err(|_| RefusalCode::EB10BlackboardAlignment)?;
-        validate_blackboard_slab(&BlackboardSlabDesc {
-            alignment_bytes: align,
-            offset_bytes: off,
-            flags: self.flags,
-            payload_len: len,
-        })
-    }
-
-    /// Encode header into canonical little-endian 64-byte wire format.
-    #[must_use]
-    pub fn to_le_bytes(&self) -> [u8; 64] {
-        let mut out = [0u8; 64];
-        out[0..4].copy_from_slice(&self.magic);
-        out[4..8].copy_from_slice(&self.flags.to_le_bytes());
-        out[8..16].copy_from_slice(&self.offset_bytes.to_le_bytes());
-        out[16..24].copy_from_slice(&self.payload_len.to_le_bytes());
-        out[24..32].copy_from_slice(&self.alignment_bytes.to_le_bytes());
-        out[32..64].copy_from_slice(&self.reserved);
-        out
-    }
-
-    /// Decode and validate a 64-byte little-endian Arrow slab header (`0xEB10`).
-    pub fn from_le_bytes(raw: &[u8; 64]) -> Result<Self, RefusalCode> {
-        let hdr = Self {
-            magic: [raw[0], raw[1], raw[2], raw[3]],
-            flags: u32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]),
-            offset_bytes: u64::from_le_bytes([
-                raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
-            ]),
-            payload_len: u64::from_le_bytes([
-                raw[16], raw[17], raw[18], raw[19], raw[20], raw[21], raw[22], raw[23],
-            ]),
-            alignment_bytes: u64::from_le_bytes([
-                raw[24], raw[25], raw[26], raw[27], raw[28], raw[29], raw[30], raw[31],
-            ]),
-            reserved: {
-                let mut r = [0u8; 32];
-                r.copy_from_slice(&raw[32..64]);
-                r
-            },
-        };
-        hdr.validate()?;
-        Ok(hdr)
-    }
-
-    /// Required alignment constant (`64`).
-    #[must_use]
-    pub const fn alignment() -> usize {
-        BLACKBOARD_ALIGNMENT_BYTES
+/// C-ABI check validating a 5-stage autonomic cybernetic loop transition (`0` = OK, else refusal code).
+///
+/// Delegates to [`affidavit_wire::validate_loop_transition`] for `(from_stage, to_stage, from_epoch, to_epoch, kappa)`.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn affidavit_ffi_check_loop_step(
+    from_stage: u8,
+    to_stage: u8,
+    from_epoch: u64,
+    to_epoch: u64,
+    kappa: u8,
+) -> u32 {
+    match validate_loop_transition(from_stage, to_stage, from_epoch, to_epoch, kappa) {
+        Ok(()) => 0,
+        Err(code) => code.code(),
     }
 }
 
@@ -188,4 +135,160 @@ pub fn refuse_secret_in_wasm(wasm_bytes: &[u8], secret_markers: &[&[u8]]) -> Res
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        affidavit_ffi_abi_version, affidavit_ffi_blackboard_align, affidavit_ffi_check_blackboard,
+        affidavit_ffi_check_loop_step,
+    };
+    use affidavit_ring0::RefusalCode;
+
+    const FLAG_ARROW_SLAB: u32 = 1;
+
+    #[test]
+    fn abi_version_and_alignment_constants_match_contract() {
+        assert_eq!(affidavit_ffi_abi_version(), 2);
+        assert_eq!(affidavit_ffi_blackboard_align(), 64);
+    }
+
+    #[test]
+    fn check_blackboard_accepts_valid_and_u32_max_boundary_slabs() {
+        assert_eq!(affidavit_ffi_check_blackboard(64, 0, FLAG_ARROW_SLAB, 1), 0);
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, 192, FLAG_ARROW_SLAB, 4096),
+            0
+        );
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, 0, FLAG_ARROW_SLAB, u32::MAX),
+            0
+        );
+        // 0xFFFF_FFC0 (u32::MAX - 63) is 64-byte aligned, and + 63 == u32::MAX.
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, u32::MAX - 63, FLAG_ARROW_SLAB, 63),
+            0
+        );
+    }
+
+    #[test]
+    fn check_blackboard_refuses_u32_overflow_and_invalid_descriptors() {
+        let eb10 = RefusalCode::EB10BlackboardAlignment.code();
+
+        // Overflow across u32::MAX must fail-closed even on 64-bit hosts.
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, u32::MAX - 63, FLAG_ARROW_SLAB, 64),
+            eb10
+        );
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, 64, FLAG_ARROW_SLAB, u32::MAX),
+            eb10
+        );
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, u32::MAX, FLAG_ARROW_SLAB, 1),
+            eb10
+        );
+
+        // Zero payload, unaligned offset, bad alignment, and invalid flags.
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, 0, FLAG_ARROW_SLAB, 0),
+            eb10
+        );
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, 63, FLAG_ARROW_SLAB, 64),
+            eb10
+        );
+        assert_eq!(
+            affidavit_ffi_check_blackboard(64, 65, FLAG_ARROW_SLAB, 64),
+            eb10
+        );
+        assert_eq!(
+            affidavit_ffi_check_blackboard(32, 0, FLAG_ARROW_SLAB, 64),
+            eb10
+        );
+        assert_eq!(affidavit_ffi_check_blackboard(64, 0, 0, 64), eb10);
+        assert_eq!(affidavit_ffi_check_blackboard(64, 0, 2, 64), eb10);
+        assert_eq!(affidavit_ffi_check_blackboard(64, 0, 3, 64), eb10);
+    }
+
+    #[test]
+    fn check_loop_step_accepts_closed_5_stage_cycle_and_epoch_rollover() {
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 1, 1), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(2, 3, 1, 1, 1), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(3, 4, 1, 1, 1), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(4, 5, 1, 1, 1), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, 1, 2, 1), 0);
+
+        // Non-actuation transitions accept Refuse (2) and Partial (3) kappa verdicts.
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 1, 2), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 1, 3), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, 1, 2, 2), 0);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, 1, 2, 3), 0);
+        assert_eq!(
+            affidavit_ffi_check_loop_step(5, 1, u64::MAX - 1, u64::MAX, 1),
+            0
+        );
+    }
+
+    #[test]
+    fn check_loop_step_refuses_broken_causal_links_and_out_of_range_stages() {
+        let e547 = RefusalCode::E547BrokenCausalLink.code();
+
+        // Out-of-range stages (precedes kappa and epoch checks).
+        assert_eq!(affidavit_ffi_check_loop_step(0, 1, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 0, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(6, 1, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 6, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(0, 2, 0, 0, 0), e547);
+
+        // Self-loops, skipped stages, and non-wrap backwards jumps.
+        assert_eq!(affidavit_ffi_check_loop_step(1, 1, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(3, 3, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 3, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(2, 4, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(2, 1, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(4, 3, 1, 1, 1), e547);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 4, 1, 1, 1), e547);
+    }
+
+    #[test]
+    fn check_loop_step_refuses_bad_kappa_envelopes() {
+        let e501 = RefusalCode::E501BadEnvelope.code();
+
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 1, 0), e501);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 1, 4), e501);
+        assert_eq!(affidavit_ffi_check_loop_step(3, 4, 1, 1, 0), e501);
+        assert_eq!(affidavit_ffi_check_loop_step(3, 4, 0, 0, u8::MAX), e501);
+    }
+
+    #[test]
+    fn check_loop_step_refuses_stale_zero_and_overflow_epochs() {
+        let e546 = RefusalCode::E546StaleOrDestroyedEpoch.code();
+
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 0, 1, 1), e546);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 0, 1), e546);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 1, 2, 1), e546);
+        assert_eq!(affidavit_ffi_check_loop_step(1, 2, 2, 1, 1), e546);
+
+        // 5 -> 1 requires exact +1 epoch increment without u64 overflow.
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, 1, 1, 1), e546);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, 1, 3, 1), e546);
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, 2, 1, 1), e546);
+        assert_eq!(
+            affidavit_ffi_check_loop_step(5, 1, u64::MAX, u64::MAX, 1),
+            e546
+        );
+        assert_eq!(affidavit_ffi_check_loop_step(5, 1, u64::MAX, 0, 1), e546);
+    }
+
+    #[test]
+    fn check_loop_step_refuses_non_admit_kappa_at_actuation_gate() {
+        let e812 = RefusalCode::E812IfrRefusal.code();
+        let e546 = RefusalCode::E546StaleOrDestroyedEpoch.code();
+
+        assert_eq!(affidavit_ffi_check_loop_step(3, 4, 1, 1, 2), e812);
+        assert_eq!(affidavit_ffi_check_loop_step(3, 4, 1, 1, 3), e812);
+        // Epoch check precedes kappa == 1 actuation check.
+        assert_eq!(affidavit_ffi_check_loop_step(3, 4, 1, 2, 2), e546);
+    }
 }

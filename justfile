@@ -185,3 +185,19 @@ mutate-crypto:
         --file src/wire_formats.rs \
         --timeout 300 \
         -j 4
+
+# --- unified blackboard & outreach gates ------------------------------------
+
+# Canonical 64-byte AOSL Arrow Blackboard fleet verification (self-test + adapters).
+blackboard-fleet:
+    python3 scripts/verify_arrow_blackboard_fleet.py --self-test
+    python3 scripts/verify_arrow_blackboard_fleet.py --run-adapters
+
+# Outreach signal pack verification (anti-vacuity self-test + live scan).
+outreach-verify:
+    python3 scripts/verify_outreach_pack.py --self-test
+    python3 scripts/verify_outreach_pack.py
+
+# Unified verification gate (v26.12.19).
+unify-gate:
+    bash bin/verify_unified_v26_12_19.sh

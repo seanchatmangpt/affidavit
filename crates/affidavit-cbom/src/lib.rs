@@ -615,3 +615,136 @@ pub fn export_cbom(
     }
     export_cbom_v2(spec_version, expected_components, &specs)
 }
+
+/// Phase 0 Arrow Blackboard (`AOSL`) and companion wire-frame contract summary
+/// recorded alongside CBOM technical-file artifacts (`0xEB10` alignment fence;
+/// non-GA `PAPER_FIRST_PRIVATE_IMPL` posture).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct BlackboardContractSummary {
+    /// Canonical 4-byte ASCII magic tag (`"AOSL"`).
+    pub magic: &'static str,
+    /// Required Apache Arrow Blackboard cache-line alignment in bytes (`64`).
+    pub alignment_bytes: usize,
+    /// Required Arrow Blackboard slab flag bit (`1`).
+    pub flag_arrow_slab: u32,
+    /// Companion `AoQ1 v4` header length in bytes (`192`).
+    pub aoq1_v4_header_bytes: usize,
+    /// Companion `PccfV2` envelope length in bytes (`768`).
+    pub pccf_v2_bytes: usize,
+    /// Companion `AOD2` archival footer length in bytes (`4800`).
+    pub aod2_footer_bytes: usize,
+    /// Active release track posture (`"PAPER_FIRST_PRIVATE_IMPL"`).
+    pub release_face_mode: &'static str,
+    /// General-availability eligibility flag (`false` in Phase 0 / `PARTIAL_ALIVE`).
+    pub ga_eligible: bool,
+    /// Canonical closed 5-stage autonomic cybernetic loop stage count (`5`).
+    pub autonomic_loop_stages: u8,
+}
+
+impl BlackboardContractSummary {
+    /// Render a deterministic JSON object fragment representing this contract summary.
+    pub fn to_json_fragment(&self) -> String {
+        format!(
+            "{{\"magic\":\"{}\",\"alignment_bytes\":{},\"flag_arrow_slab\":{},\"aoq1_v4_header_bytes\":{},\"pccf_v2_bytes\":{},\"aod2_footer_bytes\":{},\"release_face_mode\":\"{}\",\"ga_eligible\":{},\"autonomic_loop_stages\":{}}}",
+            json_escape(self.magic),
+            self.alignment_bytes,
+            self.flag_arrow_slab,
+            self.aoq1_v4_header_bytes,
+            self.pccf_v2_bytes,
+            self.aod2_footer_bytes,
+            json_escape(self.release_face_mode),
+            self.ga_eligible,
+            self.autonomic_loop_stages
+        )
+    }
+}
+
+/// Return the canonical Phase 0 Arrow Blackboard (`AOSL`) contract summary.
+pub const fn phase0_blackboard_contract() -> BlackboardContractSummary {
+    BlackboardContractSummary {
+        magic: "AOSL",
+        alignment_bytes: 64,
+        flag_arrow_slab: 1,
+        aoq1_v4_header_bytes: 192,
+        pccf_v2_bytes: 768,
+        aod2_footer_bytes: 4_800,
+        release_face_mode: "PAPER_FIRST_PRIVATE_IMPL",
+        ga_eligible: false,
+        autonomic_loop_stages: 5,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn phase0_blackboard_contract_and_json_fragment_are_canonical() {
+        let summary = phase0_blackboard_contract();
+        assert_eq!(summary.magic, "AOSL");
+        assert_eq!(summary.alignment_bytes, 64);
+        assert_eq!(summary.flag_arrow_slab, 1);
+        assert_eq!(summary.aoq1_v4_header_bytes, 192);
+        assert_eq!(summary.pccf_v2_bytes, 768);
+        assert_eq!(summary.aod2_footer_bytes, 4_800);
+        assert_eq!(summary.release_face_mode, "PAPER_FIRST_PRIVATE_IMPL");
+        assert!(!summary.ga_eligible);
+        assert_eq!(summary.autonomic_loop_stages, 5);
+
+        let fragment = summary.to_json_fragment();
+        assert_eq!(fragment, summary.to_json_fragment());
+        assert_eq!(
+            fragment,
+            "{\"magic\":\"AOSL\",\"alignment_bytes\":64,\"flag_arrow_slab\":1,\"aoq1_v4_header_bytes\":192,\"pccf_v2_bytes\":768,\"aod2_footer_bytes\":4800,\"release_face_mode\":\"PAPER_FIRST_PRIVATE_IMPL\",\"ga_eligible\":false,\"autonomic_loop_stages\":5}"
+        );
+    }
+
+    #[test]
+    fn blackboard_to_json_fragment_has_exact_keys_no_trailing_comma_and_valid_escaping() {
+        let fragment = phase0_blackboard_contract().to_json_fragment();
+        assert!(fragment.starts_with('{'));
+        assert!(fragment.ends_with('}'));
+        assert!(!fragment.contains(",}"));
+        assert!(!fragment.contains(",]"));
+        assert!(!fragment.contains(",,"));
+
+        let expected_keys = [
+            "magic",
+            "alignment_bytes",
+            "flag_arrow_slab",
+            "aoq1_v4_header_bytes",
+            "pccf_v2_bytes",
+            "aod2_footer_bytes",
+            "release_face_mode",
+            "ga_eligible",
+            "autonomic_loop_stages",
+        ];
+        let mut last_pos = 0usize;
+        for key in expected_keys {
+            let needle = format!("\"{key}\":");
+            let matches: Vec<_> = fragment.match_indices(&needle).collect();
+            assert_eq!(matches.len(), 1, "expected exactly one occurrence of {needle}");
+            let pos = matches[0].0;
+            assert!(pos > last_pos, "unexpected key ordering for {key}");
+            last_pos = pos;
+        }
+        assert_eq!(fragment.matches(':').count(), expected_keys.len());
+        assert_eq!(fragment.matches(',').count(), expected_keys.len() - 1);
+
+        let escaped = BlackboardContractSummary {
+            magic: "AO\"\\SL\n",
+            alignment_bytes: 64,
+            flag_arrow_slab: 1,
+            aoq1_v4_header_bytes: 192,
+            pccf_v2_bytes: 768,
+            aod2_footer_bytes: 4_800,
+            release_face_mode: "PAPER\tFIRST\r\x01",
+            ga_eligible: false,
+            autonomic_loop_stages: 5,
+        }
+        .to_json_fragment();
+        assert!(escaped.contains("\"magic\":\"AO\\\"\\\\SL\\n\""));
+        assert!(escaped.contains("\"release_face_mode\":\"PAPER\\tFIRST\\r\\u0001\""));
+        assert!(!escaped.contains(",}"));
+    }
+}

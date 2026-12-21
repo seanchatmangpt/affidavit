@@ -10,8 +10,102 @@
 //! - `pccf`
 //! - `receipt`
 
+/// Canonical 4-byte ASCII magic for the `AOSL` Arrow Blackboard header (`b"AOSL"`).
+pub const AOSL_MAGIC: [u8; 4] = *b"AOSL";
+/// Canonical `AOSL` Arrow Blackboard header length and cache-line alignment (`64 B`).
+pub const AOSL_HEADER_BYTES: usize = 64;
+/// Required `AOSL` header flag bit (`FLAG_ARROW_SLAB = 1 << 0`).
+pub const FLAG_ARROW_SLAB: u32 = 1;
+/// Canonical `AoQ1 v4` wire header / prefix length (`192 B` = `3 x 64 B`).
+pub const AOQ1_V4_HEADER_BYTES: usize = 192;
+/// Canonical `PccfV2` attestation envelope length (`768 B` = `12 x 64 B`).
+pub const PCCF_V2_BYTES: usize = 768;
+/// Canonical `AOD2` archival footer length (`4,800 B` = `75 x 64 B`).
+pub const AOD2_FOOTER_BYTES: usize = 4_800;
+/// Provisional refusal code (`0xEB10` / `60176`) for Arrow Blackboard geometry violations.
+pub const ERR_BLACKBOARD_ALIGNMENT: u16 = 0xEB10;
+/// Canonical closed 5-stage autonomic cybernetic loop stage count (`Sense`..=`Receipt`).
+pub const AUTONOMIC_LOOP_STAGES: u8 = 5;
+
+// Compile-time canonical 64B cache-line geometry bridge across `affidavit-core` codecs.
+const _: () = assert!(AUTONOMIC_LOOP_STAGES == 5);
+const _: () = assert!(AOSL_HEADER_BYTES == 64);
+const _: () = assert!(FLAG_ARROW_SLAB == 1);
+const _: () = assert!(AOQ1_V4_HEADER_BYTES == 3 * AOSL_HEADER_BYTES);
+const _: () = assert!(PCCF_V2_BYTES == 12 * AOSL_HEADER_BYTES);
+const _: () = assert!(AOD2_FOOTER_BYTES == 75 * AOSL_HEADER_BYTES);
+const _: () = assert!(
+    core::mem::size_of::<aoq1_plugin_abi::Aoq1ArrowSlabDescriptor>() == AOQ1_V4_HEADER_BYTES
+);
+const _: () = assert!(
+    core::mem::align_of::<aoq1_plugin_abi::Aoq1ArrowSlabDescriptor>() == AOSL_HEADER_BYTES
+);
+const _: () = assert!(aoq1_v4::PREFIX_LEN == AOQ1_V4_HEADER_BYTES);
+const _: () = assert!(aoq1_v4::PAYLOAD_OFFSET == AOQ1_V4_HEADER_BYTES);
+const _: () = assert!(pccf::PCCF_V2_LEN == PCCF_V2_BYTES);
+const _: () = assert!(core::mem::size_of::<pccf::PccfV2>() == PCCF_V2_BYTES);
+const _: () = assert!(core::mem::align_of::<pccf::PccfV2>() == AOSL_HEADER_BYTES);
+const _: () = assert!(crate::aoq1_v4_rfc::AOQ1_V4_PREFIX_LEN == AOQ1_V4_HEADER_BYTES);
+const _: () = assert!(crate::aoq1_v4_rfc::PCCF_V2_SEAM_LEN == PCCF_V2_BYTES);
+const _: () = assert!(crate::aoq1_v4_rfc::AOD2_ALIGN_BYTES == AOSL_HEADER_BYTES);
+const _: () = assert!(crate::aoq1_v4_rfc::AOD2_FOOTER_LEN == AOD2_FOOTER_BYTES);
+const _: () = assert!(crate::aoq1_v4_rfc::AOD2_PAGE_BYTES % AOSL_HEADER_BYTES == 0);
+
+fn aosl_slice<const N: usize>(bytes: &[u8; 64], offset: usize) -> Result<[u8; N], u16> {
+    let end = offset.checked_add(N).ok_or(ERR_BLACKBOARD_ALIGNMENT)?;
+    let slice = bytes.get(offset..end).ok_or(ERR_BLACKBOARD_ALIGNMENT)?;
+    slice.try_into().map_err(|_| ERR_BLACKBOARD_ALIGNMENT)
+}
+
+/// Validate a canonical 64-byte little-endian `AOSL` Arrow Blackboard header.
+///
+/// Enforces:
+/// - `[0..4]` magic equals `b"AOSL"`
+/// - `[4..8]` `flags` (`u32` LE) equals `1` (`FLAG_ARROW_SLAB`)
+/// - `[8..16]` `offset` (`u64` LE) satisfies `offset % 64 == 0`
+/// - `[16..24]` `len` (`u64` LE) satisfies `len > 0` and `offset.checked_add(len).is_some()`
+/// - `[24..32]` `align` (`u64` LE) equals `64`
+/// - `[32..64]` `reserved` equals `[0u8; 32]`
+///
+/// Returns `Err(0xEB10)` ([`ERR_BLACKBOARD_ALIGNMENT`]) on any violation.
+pub fn validate_aosl_64b_header(bytes: &[u8; 64]) -> Result<(), u16> {
+    let magic = aosl_slice::<4>(bytes, 0)?;
+    if magic != AOSL_MAGIC {
+        return Err(ERR_BLACKBOARD_ALIGNMENT);
+    }
+    let flags = u32::from_le_bytes(aosl_slice::<4>(bytes, 4)?);
+    if flags != FLAG_ARROW_SLAB {
+        return Err(ERR_BLACKBOARD_ALIGNMENT);
+    }
+    let offset = u64::from_le_bytes(aosl_slice::<8>(bytes, 8)?);
+    if offset % (AOSL_HEADER_BYTES as u64) != 0 {
+        return Err(ERR_BLACKBOARD_ALIGNMENT);
+    }
+    let len = u64::from_le_bytes(aosl_slice::<8>(bytes, 16)?);
+    if len == 0 || offset.checked_add(len).is_none() {
+        return Err(ERR_BLACKBOARD_ALIGNMENT);
+    }
+    let align = u64::from_le_bytes(aosl_slice::<8>(bytes, 24)?);
+    if align != AOSL_HEADER_BYTES as u64 {
+        return Err(ERR_BLACKBOARD_ALIGNMENT);
+    }
+    let reserved = aosl_slice::<32>(bytes, 32)?;
+    if !bool::from(subtle::ConstantTimeEq::ct_eq(
+        reserved.as_slice(),
+        [0u8; 32].as_slice(),
+    )) {
+        return Err(ERR_BLACKBOARD_ALIGNMENT);
+    }
+    Ok(())
+}
+
 /// Buckminster Fuller Open-Core vs. Private Sovereign Plugin ABI (`VERGE-UNIX-RFC-0001`).
 pub mod aoq1_plugin_abi {
+    pub use super::{
+        validate_aosl_64b_header, AOD2_FOOTER_BYTES, AOQ1_V4_HEADER_BYTES, AOSL_HEADER_BYTES,
+        AOSL_MAGIC, AUTONOMIC_LOOP_STAGES, ERR_BLACKBOARD_ALIGNMENT, FLAG_ARROW_SLAB,
+        PCCF_V2_BYTES,
+    };
     // Buckminster Fuller Open-Core vs. Private Sovereign Plugin ABI (`VERGE-UNIX-RFC-0001`).
     //
     // Fixes the public wire geometry (`192B` prefix + `4,096B` `AOD2` slab + `768B` attestation
@@ -490,9 +584,21 @@ pub mod aoq1_v4 {
     /// Offset of the payload.
     pub const PAYLOAD_OFFSET: usize = 0xC0;
 
+    pub use super::{
+        validate_aosl_64b_header, AOD2_FOOTER_BYTES, AOQ1_V4_HEADER_BYTES, AOSL_HEADER_BYTES,
+        AOSL_MAGIC, AUTONOMIC_LOOP_STAGES, ERR_BLACKBOARD_ALIGNMENT, FLAG_ARROW_SLAB,
+        PCCF_V2_BYTES,
+    };
+
     const HDR_LEN: usize = 64;
     const CTL_LEN: usize = 64;
     const DIGEST_OFF: usize = 0x80;
+
+    const _: () = assert!(HDR_LEN == AOSL_HEADER_BYTES);
+    const _: () = assert!(CTL_LEN == AOSL_HEADER_BYTES);
+    const _: () = assert!(DIGEST_OFF == 2 * AOSL_HEADER_BYTES);
+    const _: () = assert!(PREFIX_LEN == AOQ1_V4_HEADER_BYTES);
+    const _: () = assert!(PAYLOAD_OFFSET == AOQ1_V4_HEADER_BYTES);
 
     /// Legacy `v26.12.8` little-endian `AoQ1 v4` 64-byte header sub-struct (paired with
     /// 64-byte `LOUP v2` control + 64-byte SHA-512 digest = 192-byte prefix; `fnv1a32` checksum).
@@ -4134,6 +4240,131 @@ pub mod receipt {
                 let mut bad = anchor;
                 bad.total_lease_burned += 1;
                 assert!(verify_epoch_conservation(&leaves, &bad).is_err());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod aosl_geometry_tests {
+    use super::*;
+
+    fn build_aosl_header(
+        magic: [u8; 4],
+        flags: u32,
+        offset: u64,
+        len: u64,
+        align: u64,
+        reserved: [u8; 32],
+    ) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        out[0..4].copy_from_slice(&magic);
+        out[4..8].copy_from_slice(&flags.to_le_bytes());
+        out[8..16].copy_from_slice(&offset.to_le_bytes());
+        out[16..24].copy_from_slice(&len.to_le_bytes());
+        out[24..32].copy_from_slice(&align.to_le_bytes());
+        out[32..64].copy_from_slice(&reserved);
+        out
+    }
+
+    #[test]
+    fn aosl_companion_geometry_matches_canonical_64b_multiples() {
+        assert_eq!(AOSL_MAGIC, *b"AOSL");
+        assert_eq!(AOSL_HEADER_BYTES, 64);
+        assert_eq!(FLAG_ARROW_SLAB, 1);
+        assert_eq!(AOQ1_V4_HEADER_BYTES, 192);
+        assert_eq!(PCCF_V2_BYTES, 768);
+        assert_eq!(AOD2_FOOTER_BYTES, 4_800);
+        assert_eq!(ERR_BLACKBOARD_ALIGNMENT, 0xEB10);
+        assert_eq!(ERR_BLACKBOARD_ALIGNMENT, 60_176);
+        assert_eq!(AUTONOMIC_LOOP_STAGES, 5);
+        assert_eq!(aoq1_plugin_abi::AUTONOMIC_LOOP_STAGES, 5);
+        assert_eq!(aoq1_v4::AUTONOMIC_LOOP_STAGES, 5);
+
+        assert_eq!(
+            core::mem::size_of::<aoq1_plugin_abi::Aoq1ArrowSlabDescriptor>(),
+            AOQ1_V4_HEADER_BYTES
+        );
+        assert_eq!(
+            core::mem::align_of::<aoq1_plugin_abi::Aoq1ArrowSlabDescriptor>(),
+            AOSL_HEADER_BYTES
+        );
+        assert_eq!(aoq1_v4::PREFIX_LEN, AOQ1_V4_HEADER_BYTES);
+        assert_eq!(aoq1_v4::PAYLOAD_OFFSET, AOQ1_V4_HEADER_BYTES);
+        assert_eq!(pccf::PCCF_V2_LEN, PCCF_V2_BYTES);
+        assert_eq!(
+            core::mem::size_of::<pccf::PccfV2>(),
+            PCCF_V2_BYTES
+        );
+        assert_eq!(
+            aoq1_plugin_abi::AOQ1_V4_HEADER_BYTES,
+            aoq1_v4::AOQ1_V4_HEADER_BYTES
+        );
+    }
+
+    #[test]
+    fn validate_aosl_64b_header_enforces_canonical_vectors() {
+        // valid_min: offset=0, len=1, align=64
+        let valid_min = build_aosl_header(*b"AOSL", 1, 0, 1, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&valid_min), Ok(()));
+        assert_eq!(
+            aoq1_plugin_abi::validate_aosl_64b_header(&valid_min),
+            Ok(())
+        );
+        assert_eq!(aoq1_v4::validate_aosl_64b_header(&valid_min), Ok(()));
+
+        // valid_4k: offset=192, len=4096, align=64
+        let valid_4k = build_aosl_header(*b"AOSL", 1, 192, 4096, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&valid_4k), Ok(()));
+
+        // bad_magic
+        let bad_magic = build_aosl_header(*b"XXXX", 1, 192, 4096, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&bad_magic), Err(0xEB10));
+
+        // flags_zero & flags_extra_bit & flags_bit1_only
+        let flags_zero = build_aosl_header(*b"AOSL", 0, 192, 4096, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&flags_zero), Err(0xEB10));
+        let flags_extra = build_aosl_header(*b"AOSL", 3, 192, 4096, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&flags_extra), Err(0xEB10));
+        let flags_bit1 = build_aosl_header(*b"AOSL", 2, 192, 4096, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&flags_bit1), Err(0xEB10));
+
+        // unaligned_offset
+        for bad_off in [1u64, 32, 63, 65] {
+            let unaligned_offset = build_aosl_header(*b"AOSL", 1, bad_off, 4096, 64, [0u8; 32]);
+            assert_eq!(validate_aosl_64b_header(&unaligned_offset), Err(0xEB10));
+        }
+
+        // bad_alignment
+        for bad_align in [0u64, 32, 128] {
+            let bad_alignment = build_aosl_header(*b"AOSL", 1, 192, 4096, bad_align, [0u8; 32]);
+            assert_eq!(validate_aosl_64b_header(&bad_alignment), Err(0xEB10));
+        }
+
+        // zero_payload
+        let zero_payload = build_aosl_header(*b"AOSL", 1, 192, 0, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&zero_payload), Err(0xEB10));
+
+        // exact u64 overflow boundary parity with affidavit-wire:
+        // u64::MAX - 63 is 64B-aligned; +63 equals u64::MAX (valid), +64 overflows (0xEB10).
+        let exact_max_ok = build_aosl_header(*b"AOSL", 1, u64::MAX - 63, 63, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&exact_max_ok), Ok(()));
+        let overflow = build_aosl_header(*b"AOSL", 1, u64::MAX - 63, 64, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&overflow), Err(0xEB10));
+        let offset64_exact_max = build_aosl_header(*b"AOSL", 1, 64, u64::MAX - 64, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&offset64_exact_max), Ok(()));
+        let offset64_overflow = build_aosl_header(*b"AOSL", 1, 64, u64::MAX - 63, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&offset64_overflow), Err(0xEB10));
+        let offset0_max = build_aosl_header(*b"AOSL", 1, 0, u64::MAX, 64, [0u8; 32]);
+        assert_eq!(validate_aosl_64b_header(&offset0_max), Ok(()));
+
+        // nonzero_reserved: verify all 32 reserved bytes [32..64] fail closed with 0xEB10
+        for idx in 0..32 {
+            for val in [0x01u8, 0x80, 0xFF] {
+                let mut nonzero = [0u8; 32];
+                nonzero[idx] = val;
+                let bad_reserved = build_aosl_header(*b"AOSL", 1, 192, 4096, 64, nonzero);
+                assert_eq!(validate_aosl_64b_header(&bad_reserved), Err(0xEB10));
             }
         }
     }

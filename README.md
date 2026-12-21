@@ -138,6 +138,28 @@ SBOM regeneration are not gated. The receipt is `receipts/affidavit_v26.12.8_dod
 sealed by an ephemeral key; it carries no gate exit code or log hash, and its replay log lived in
 `/tmp`. Overall standing of the release: PARTIAL.
 
+## v26.12.19 Unification & Verification
+
+- **Standing & Release Face:** `PARTIAL_ALIVE`, `ga_eligible = false`, `PAPER_FIRST_PRIVATE_IMPL`,
+  `foss_steward_exemption_claimed = false` ([docs/UNIFICATION_V26_12_19.md](docs/UNIFICATION_V26_12_19.md)).
+- **Single-Source-of-Truth Topology:** Unifies the canonical `64 B` little-endian `AOSL` Arrow
+  Blackboard header (`affidavit-wire::ArrowSlabHeader`, failing closed with `0xEB10` / `60176`,
+  with `192 B` `AoQ1 v4`, `768 B` `PccfV2`, and `4,800 B` `AOD2` companion frames) across
+  `affidavit-ffi-wasm`, `affidavit-core`, `affidavit-transport-gate`, `affidavit-cbom`,
+  `affidavit-cli`, the `outreach` pipeline, and `10` wired sibling adapters (`avec-git` and
+  standalone `temprun` remain `MISSING`). See
+  [docs/UNIFICATION_V26_12_19.md](docs/UNIFICATION_V26_12_19.md).
+- **ABI Reference & Tutorial:**
+  - [docs/reference_v26_12_19_abi.md](docs/reference_v26_12_19_abi.md) — `v26.12.19` ABI reference
+  - [docs/tutorial_unified_v26_12_19.md](docs/tutorial_unified_v26_12_19.md) — `v26.12.19` unified tutorial
+  - [docs/outreach/README.md](docs/outreach/README.md) — pre-send outreach signal pack index
+    (human review required; automated checks certify conformance only)
+- **Verification & Sealing Entry Points:**
+  - `just unify-gate` (`justfile` -> `bin/verify_unified_v26_12_19.sh`): runs the 7-step fail-closed
+    gate across outreach pack hygiene, Arrow Blackboard fleet and Elixir parity vectors, workspace
+    `cargo clippy` / `cargo test`, `affidavit-courts`, and `affidavit-cli blackboard-check`.
+  - [bin/seal_v26_12_19.sh](bin/seal_v26_12_19.sh) — `v26.12.19` release sealing script.
+
 ## License
 
 Dual-licensed under MIT or Apache-2.0 (`LICENSE-MIT`, `LICENSE-APACHE`; `Cargo.toml` `license`).

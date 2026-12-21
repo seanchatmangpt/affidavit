@@ -1,7 +1,7 @@
 # PQC-CLM-RFC-0001 — Paper 1 Draft Specification (Phase 0)
 
 **Publication Track:** Paper-First Public Specification (`PAPER_FIRST_PRIVATE_IMPL`).
-**Status:** Draft — Pre-Counsel Review (`ga_eligible = false`).
+**Status:** Draft — Pre-Counsel Review (`PARTIAL_ALIVE`, `ga_eligible = false`, `foss_steward_exemption_claimed = false`).
 **Source Code Disclosure:** None (implementation source remains private).
 **Export / Redaction Notice:** Contains zero encryption source code, zero defense-controlled profile parameters, and zero client identifiers.
 
@@ -13,10 +13,10 @@ This specification defines a canonical, constant-time cryptographic lifecycle en
 
 | Frame | Size (Bytes) | Cache Lines (64 B) | Purpose |
 | --- | --- | --- | --- |
+| `AOSL` Arrow Blackboard header | `64` | `1` | Little-endian IPC slab header (`FLAG_ARROW_SLAB = 1`, `64 B` alignment boundary, `0xEB10` refusal) |
 | `AoQ1 v4` header | `192` | `3` | Transport prefix, max `65,536 B` unpadded payload |
 | `PccfV2` envelope | `768` | `12` | `512 B` 8-rung `SHA-512` ladder + `256 B` bindings |
 | `AOD2` archival footer | `4,800` | `75` | Archival signature and integrity tag footer |
-| Arrow Blackboard alignment | `64` | `1` | IPC slab alignment boundary (`FLAG_ARROW_SLAB`) |
 
 ## 3. Digest and URI Format
 
@@ -43,6 +43,8 @@ All quantitative bounds below remain provisional until reproducible external or 
 ## 7. Companion Artifacts
 
 - `test_vectors.json` — fixed digests and expected refusal codes
+- `outreach_test_vectors.json` — public `PARTIAL_ALIVE` outreach signal-pack test vectors (`ga_eligible = false`, `foss_steward_exemption_claimed = false`)
+- `fixtures/arrow_blackboard_vectors.json` — `64 B` `AOSL` Arrow Blackboard header and `0xEB10` refusal vectors
 - `benchmark_protocol.md` — reproducible hardware/OS/percentile reporting protocol
 - `public_schema.ttl` — blank-node-free public Turtle schema
 

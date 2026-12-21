@@ -9,6 +9,9 @@ use affidavit_wire::validate_ni_sha512_uri;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Outreach signal routing, policy gating, and sealed asset rendering.
+pub mod outreach;
+
 /// Unpadded Base64url alphabet (RFC 4648 §5).
 const B64URL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
@@ -2089,5 +2092,49 @@ mod tests {
             }
             other => Err(format!("expected 0xEB09 refusal, got: {other:?}")),
         }
+    }
+
+    #[test]
+    fn manifest_seal_refuses_non_phase0_custody_tier_with_0xe548() {
+        let ttl = b"@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .\n";
+        let rules = b"# test rules\n";
+        let ni = crate::compute_ni_sha512(ttl);
+        let r_ni = crate::compute_ni_sha512(rules);
+        let body = "[affidavit_v26_12_18]\nrelease_face_mode = \"PAPER_FIRST_PRIVATE_IMPL\"\n\
+             foss_steward_exemption_claimed = false\npaper_export_allow_code = false\n\
+             key_custody_tier = \"PHASE0_WORKSTATION\"\nfips_207_finalized = false\n\
+             consumer_direct_crypto_deps_allowed = 0\nblackboard_alignment_bytes = 64\n\
+             wasm_max_bytes = 524288\nwasm_max_traps = 64\n\
+             [verification_standing]\nga_eligible = false\nearl_failed = 0\n";
+        let seal = |b: &str| {
+            let b_ni = crate::compute_ni_sha512(b.as_bytes());
+            format!(
+                "{b}\n[projection_seal]\nsource_graph_sha512 = \"{ni}\"\n\
+                 graphlaw_rules_sha512 = \"{r_ni}\"\nmanifest_body_sha512 = \"{b_ni}\"\n\
+                 dcat_enabled = false\nblank_nodes = 0\nprivate_http_iris = 0\n"
+            )
+        };
+        assert_eq!(
+            crate::verify_manifest_seal_with_rules(ttl, Some(rules), &seal(body)),
+            Ok(())
+        );
+
+        let claimed_hsm_body = body.replace("PHASE0_WORKSTATION", "HSM_LEVEL3");
+        assert_eq!(
+            crate::verify_manifest_seal_with_rules(ttl, Some(rules), &seal(&claimed_hsm_body)),
+            Err(RefusalCode::E548CustodyTierForbidden)
+        );
+
+        let ga_true_body = body.replace("ga_eligible = false", "ga_eligible = true");
+        assert_eq!(
+            crate::verify_manifest_seal_with_rules(ttl, Some(rules), &seal(&ga_true_body)),
+            Err(RefusalCode::E548CustodyTierForbidden)
+        );
+
+        let missing_tier_body = body.replace("key_custody_tier = \"PHASE0_WORKSTATION\"\n", "");
+        assert_eq!(
+            crate::verify_manifest_seal_with_rules(ttl, Some(rules), &seal(&missing_tier_body)),
+            Err(RefusalCode::E548CustodyTierForbidden)
+        );
     }
 }

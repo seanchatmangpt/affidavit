@@ -21,6 +21,8 @@ pub const AOD2_FOOTER_BYTES: usize = 4_800;
 pub const BLACKBOARD_ALIGNMENT_BYTES: usize = 64;
 /// Required flag bit on Arrow Blackboard slabs.
 pub const FLAG_ARROW_SLAB: u32 = 1 << 0;
+/// Canonical 4-byte magic prefix for Arrow Blackboard slab headers (`b"AOSL"`).
+pub const AOSL_MAGIC: [u8; 4] = *b"AOSL";
 /// Exact length of an unpadded Base64url `ni:///sha-512;<86 chars>` URI.
 pub const NI_SHA512_URI_LEN: usize = 100;
 /// Fixed prefix for `ni:///sha-512;` URIs.
@@ -348,6 +350,99 @@ pub fn validate_blackboard_slab(desc: &BlackboardSlabDesc) -> Result<(), Refusal
     Ok(())
 }
 
+/// 64-byte-aligned Arrow C Data Interface slab header for IPC/FFI/WASM callers.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ArrowSlabHeader {
+    /// Magic tag (`b"AOSL"`).
+    pub magic: [u8; 4],
+    /// Flags (must equal [`FLAG_ARROW_SLAB`]).
+    pub flags: u32,
+    /// Payload byte offset (must be a multiple of `64`).
+    pub offset_bytes: u64,
+    /// Payload length in bytes (must be nonzero and non-overflowing with `offset_bytes`).
+    pub payload_len: u64,
+    /// Alignment assertion (must equal `64`).
+    pub alignment_bytes: u64,
+    /// Reserved zero slack.
+    pub reserved: [u8; 32],
+}
+
+const _: () = assert!(core::mem::size_of::<ArrowSlabHeader>() == 64);
+const _: () = assert!(core::mem::align_of::<ArrowSlabHeader>() == 64);
+
+impl ArrowSlabHeader {
+    /// Validate header fields and project into a [`BlackboardSlabDesc`] (`0xEB10`).
+    pub fn to_desc(&self) -> Result<BlackboardSlabDesc, RefusalCode> {
+        if self.magic != AOSL_MAGIC || !ct_zero_pad_check(&self.reserved).is_all() {
+            return Err(RefusalCode::EB10BlackboardAlignment);
+        }
+        if self.offset_bytes.checked_add(self.payload_len).is_none() {
+            return Err(RefusalCode::EB10BlackboardAlignment);
+        }
+        let desc = BlackboardSlabDesc {
+            alignment_bytes: usize::try_from(self.alignment_bytes)
+                .map_err(|_| RefusalCode::EB10BlackboardAlignment)?,
+            offset_bytes: usize::try_from(self.offset_bytes)
+                .map_err(|_| RefusalCode::EB10BlackboardAlignment)?,
+            flags: self.flags,
+            payload_len: usize::try_from(self.payload_len)
+                .map_err(|_| RefusalCode::EB10BlackboardAlignment)?,
+        };
+        validate_blackboard_slab(&desc)?;
+        Ok(desc)
+    }
+
+    /// Validate header alignment, magic, zero slack, flags, nonzero payload, and overflow (`0xEB10`).
+    pub fn validate(&self) -> Result<(), RefusalCode> {
+        self.to_desc().map(|_| ())
+    }
+
+    /// Encode header into canonical little-endian 64-byte wire format.
+    #[must_use]
+    pub fn to_le_bytes(&self) -> [u8; 64] {
+        let mut out = [0u8; 64];
+        out[0..4].copy_from_slice(&self.magic);
+        out[4..8].copy_from_slice(&self.flags.to_le_bytes());
+        out[8..16].copy_from_slice(&self.offset_bytes.to_le_bytes());
+        out[16..24].copy_from_slice(&self.payload_len.to_le_bytes());
+        out[24..32].copy_from_slice(&self.alignment_bytes.to_le_bytes());
+        out[32..64].copy_from_slice(&self.reserved);
+        out
+    }
+
+    /// Decode and validate a 64-byte little-endian Arrow slab header (`0xEB10`).
+    pub fn from_le_bytes(bytes: &[u8; 64]) -> Result<Self, RefusalCode> {
+        let mut reserved = [0u8; 32];
+        reserved.copy_from_slice(&bytes[32..64]);
+        let hdr = Self {
+            magic: [bytes[0], bytes[1], bytes[2], bytes[3]],
+            flags: u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+            offset_bytes: u64::from_le_bytes([
+                bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14],
+                bytes[15],
+            ]),
+            payload_len: u64::from_le_bytes([
+                bytes[16], bytes[17], bytes[18], bytes[19], bytes[20], bytes[21], bytes[22],
+                bytes[23],
+            ]),
+            alignment_bytes: u64::from_le_bytes([
+                bytes[24], bytes[25], bytes[26], bytes[27], bytes[28], bytes[29], bytes[30],
+                bytes[31],
+            ]),
+            reserved,
+        };
+        hdr.validate()?;
+        Ok(hdr)
+    }
+
+    /// Required alignment constant (`64`).
+    #[must_use]
+    pub const fn alignment() -> usize {
+        BLACKBOARD_ALIGNMENT_BYTES
+    }
+}
+
 /// Validate canonical wire frame lengths (`0xE501`).
 pub fn validate_wire_frame(
     header_len: usize,
@@ -444,4 +539,441 @@ pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), RefusalCode> {
         return Err(RefusalCode::E882InvalidNiSha512);
     }
     Ok(())
+}
+
+/// Closed 5-stage autonomic cybernetic loop stage (`1..=5`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum LoopStage {
+    /// Stage 1: Sense (`OCEL2` observation ingestion).
+    Sense = 1,
+    /// Stage 2: Plan (`HTN-FOND`/`POWL2` synthesis).
+    Plan = 2,
+    /// Stage 3: Admit (`Kappa`/`Lease` admission gate).
+    Admit = 3,
+    /// Stage 4: Actuate (`A2A`/`MCP` boundary actuation).
+    Actuate = 4,
+    /// Stage 5: Receipt (feedback and provenance sealing).
+    Receipt = 5,
+}
+
+/// Admission verdict (`1..=3`) evaluated at the `Admit -> Actuate` boundary.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum KappaVerdict {
+    /// Admitted (`1`): authorizes `Admit (3) -> Actuate (4)`.
+    Admit = 1,
+    /// Refused (`2`): blocks `Admit (3) -> Actuate (4)` with `0xE812`.
+    Refuse = 2,
+    /// Partial (`3`): blocks `Admit (3) -> Actuate (4)` with `0xE812`.
+    Partial = 3,
+}
+
+/// Validate a transition in the closed 5-stage autonomic cybernetic loop.
+///
+/// Enforces the fail-closed 6-step transition contract:
+/// 1. `from_stage` and `to_stage` must be in `1..=5` (`0xE547`).
+/// 2. `kappa` must be in `1..=3` (`0xE501`).
+/// 3. `from_epoch` and `to_epoch` must be nonzero (`0xE546`).
+/// 4. `Receipt (5) -> Sense (1)` requires `to_epoch == from_epoch + 1` with no `u64` overflow (`0xE546`).
+/// 5. Forward step `to_stage == from_stage + 1` requires `to_epoch == from_epoch` (`0xE546`),
+///    and `Admit (3) -> Actuate (4)` requires `kappa == 1` (`0xE812`).
+/// 6. Any other stage pair is refused (`0xE547`).
+pub fn validate_loop_transition(
+    from_stage: u8,
+    to_stage: u8,
+    from_epoch: u64,
+    to_epoch: u64,
+    kappa: u8,
+) -> Result<(), RefusalCode> {
+    if !(1..=5).contains(&from_stage) || !(1..=5).contains(&to_stage) {
+        return Err(RefusalCode::E547BrokenCausalLink);
+    }
+    if !(1..=3).contains(&kappa) {
+        return Err(RefusalCode::E501BadEnvelope);
+    }
+    if from_epoch == 0 || to_epoch == 0 {
+        return Err(RefusalCode::E546StaleOrDestroyedEpoch);
+    }
+    if from_stage == LoopStage::Receipt as u8 && to_stage == LoopStage::Sense as u8 {
+        let Some(next_epoch) = from_epoch.checked_add(1) else {
+            return Err(RefusalCode::E546StaleOrDestroyedEpoch);
+        };
+        if to_epoch != next_epoch {
+            return Err(RefusalCode::E546StaleOrDestroyedEpoch);
+        }
+        return Ok(());
+    }
+    if from_stage.checked_add(1) == Some(to_stage) {
+        if to_epoch != from_epoch {
+            return Err(RefusalCode::E546StaleOrDestroyedEpoch);
+        }
+        if from_stage == LoopStage::Admit as u8
+            && to_stage == LoopStage::Actuate as u8
+            && kappa != KappaVerdict::Admit as u8
+        {
+            return Err(RefusalCode::E812IfrRefusal);
+        }
+        return Ok(());
+    }
+    Err(RefusalCode::E547BrokenCausalLink)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        validate_loop_transition, ArrowSlabHeader, BlackboardSlabDesc, KappaVerdict, LoopStage,
+        AOD2_FOOTER_BYTES, AOQ1_V4_HEADER_BYTES, AOSL_MAGIC, BLACKBOARD_ALIGNMENT_BYTES,
+        FLAG_ARROW_SLAB, PCCF_V2_BYTES,
+    };
+    use affidavit_ring0::RefusalCode;
+
+    fn valid_header(offset_bytes: u64, payload_len: u64) -> ArrowSlabHeader {
+        ArrowSlabHeader {
+            magic: AOSL_MAGIC,
+            flags: FLAG_ARROW_SLAB,
+            offset_bytes,
+            payload_len,
+            alignment_bytes: BLACKBOARD_ALIGNMENT_BYTES as u64,
+            reserved: [0u8; 32],
+        }
+    }
+
+    fn assert_eb10(hdr: ArrowSlabHeader) {
+        assert_eq!(hdr.validate(), Err(RefusalCode::EB10BlackboardAlignment));
+        assert_eq!(hdr.to_desc(), Err(RefusalCode::EB10BlackboardAlignment));
+        let raw = hdr.to_le_bytes();
+        assert_eq!(
+            ArrowSlabHeader::from_le_bytes(&raw),
+            Err(RefusalCode::EB10BlackboardAlignment)
+        );
+    }
+
+    #[test]
+    fn aosl_layout_and_companion_constants_match_contract() {
+        assert_eq!(AOSL_MAGIC, *b"AOSL");
+        assert_eq!(core::mem::size_of::<ArrowSlabHeader>(), 64);
+        assert_eq!(core::mem::align_of::<ArrowSlabHeader>(), 64);
+        assert_eq!(ArrowSlabHeader::alignment(), 64);
+        assert_eq!(AOQ1_V4_HEADER_BYTES, 192);
+        assert_eq!(PCCF_V2_BYTES, 768);
+        assert_eq!(AOD2_FOOTER_BYTES, 4_800);
+        assert_eq!(RefusalCode::EB10BlackboardAlignment.code(), 0xEB10);
+        assert_eq!(RefusalCode::EB10BlackboardAlignment.code(), 60176);
+    }
+
+    #[test]
+    fn aosl_valid_min_and_4k_round_trip_match_vectors() {
+        // Vector `valid_min`: offset=0, payload_len=1.
+        let min_hdr = valid_header(0, 1);
+        assert_eq!(min_hdr.validate(), Ok(()));
+        assert_eq!(
+            min_hdr.to_desc(),
+            Ok(BlackboardSlabDesc {
+                alignment_bytes: 64,
+                offset_bytes: 0,
+                flags: 1,
+                payload_len: 1,
+            })
+        );
+        let min_bytes = min_hdr.to_le_bytes();
+        let mut expected_min = [0u8; 64];
+        expected_min[0..4].copy_from_slice(b"AOSL");
+        expected_min[4] = 0x01;
+        expected_min[16] = 0x01;
+        expected_min[24] = 0x40;
+        assert_eq!(min_bytes, expected_min);
+        assert_eq!(ArrowSlabHeader::from_le_bytes(&min_bytes), Ok(min_hdr));
+
+        // Vector `valid_4k`: offset=192, payload_len=4096.
+        let hdr_4k = valid_header(192, 4096);
+        assert_eq!(hdr_4k.validate(), Ok(()));
+        assert_eq!(
+            hdr_4k.to_desc(),
+            Ok(BlackboardSlabDesc {
+                alignment_bytes: 64,
+                offset_bytes: 192,
+                flags: 1,
+                payload_len: 4096,
+            })
+        );
+        let bytes_4k = hdr_4k.to_le_bytes();
+        let mut expected_4k = [0u8; 64];
+        expected_4k[0..4].copy_from_slice(b"AOSL");
+        expected_4k[4] = 0x01;
+        expected_4k[8] = 0xc0;
+        expected_4k[17] = 0x10;
+        expected_4k[24] = 0x40;
+        assert_eq!(bytes_4k, expected_4k);
+        assert_eq!(ArrowSlabHeader::from_le_bytes(&bytes_4k), Ok(hdr_4k));
+    }
+
+    #[test]
+    fn aosl_refuses_all_eb10_contract_violations() {
+        // bad_magic
+        let mut h = valid_header(192, 4096);
+        h.magic = *b"XXXX";
+        assert_eb10(h);
+
+        // flags_zero
+        let mut h = valid_header(192, 4096);
+        h.flags = 0;
+        assert_eb10(h);
+
+        // flags_extra_bit
+        let mut h = valid_header(192, 4096);
+        h.flags = 3;
+        assert_eb10(h);
+
+        // flags missing bit 0 (bit 1 set only)
+        let mut h = valid_header(192, 4096);
+        h.flags = 2;
+        assert_eb10(h);
+
+        // unaligned_offset
+        assert_eb10(valid_header(32, 4096));
+        assert_eb10(valid_header(63, 4096));
+        assert_eb10(valid_header(65, 4096));
+
+        // bad_alignment
+        for bad_align in [0u64, 32, 128] {
+            let mut h = valid_header(192, 4096);
+            h.alignment_bytes = bad_align;
+            assert_eb10(h);
+        }
+
+        // zero_payload
+        assert_eb10(valid_header(192, 0));
+
+        // offset_len_overflow
+        assert_eb10(valid_header(18_446_744_073_709_551_552, 64));
+
+        // nonzero_reserved (start and end slack bytes)
+        let mut h = valid_header(192, 4096);
+        h.reserved[0] = 0x01;
+        assert_eb10(h);
+
+        let mut h = valid_header(192, 4096);
+        h.reserved[31] = 0x01;
+        assert_eb10(h);
+    }
+
+    #[test]
+    fn aosl_skeptic_audit_overflow_and_32bit_usize_bounds() {
+        // u64 overflow with nonzero aligned offset and max payload_len.
+        assert_eb10(valid_header(64, u64::MAX));
+
+        // High bits above 32 bits in alignment_bytes must never truncate to 64 on 32-bit usize.
+        let mut h = valid_header(192, 4096);
+        h.alignment_bytes = (1u64 << 32) | 64;
+        assert_eb10(h);
+
+        // 0xFFFF_FFC0 + 64 = 2^32: valid on 64-bit, must refuse on 32-bit usize targets.
+        let boundary_hdr = valid_header(0xFFFF_FFC0, 64);
+        #[cfg(target_pointer_width = "32")]
+        assert_eb10(boundary_hdr);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(boundary_hdr.validate(), Ok(()));
+
+        // Offset exceeding 32-bit address space must refuse on 32-bit targets.
+        let over_4g = valid_header(1u64 << 32, 64);
+        #[cfg(target_pointer_width = "32")]
+        assert_eb10(over_4g);
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(over_4g.validate(), Ok(()));
+    }
+
+    #[test]
+    fn loop_stage_and_kappa_verdict_discriminants_match_contract() {
+        assert_eq!(LoopStage::Sense as u8, 1);
+        assert_eq!(LoopStage::Plan as u8, 2);
+        assert_eq!(LoopStage::Admit as u8, 3);
+        assert_eq!(LoopStage::Actuate as u8, 4);
+        assert_eq!(LoopStage::Receipt as u8, 5);
+
+        assert_eq!(KappaVerdict::Admit as u8, 1);
+        assert_eq!(KappaVerdict::Refuse as u8, 2);
+        assert_eq!(KappaVerdict::Partial as u8, 3);
+    }
+
+    #[test]
+    fn loop_full_cycle_and_epoch_wrap_succeed() {
+        let s1 = LoopStage::Sense as u8;
+        let s2 = LoopStage::Plan as u8;
+        let s3 = LoopStage::Admit as u8;
+        let s4 = LoopStage::Actuate as u8;
+        let s5 = LoopStage::Receipt as u8;
+        let k_admit = KappaVerdict::Admit as u8;
+        let k_refuse = KappaVerdict::Refuse as u8;
+        let k_partial = KappaVerdict::Partial as u8;
+
+        // Full 1 -> 2 -> 3 -> 4 -> 5 -> 1 cycle from epoch 1 to epoch 2.
+        assert_eq!(validate_loop_transition(s1, s2, 1, 1, k_admit), Ok(()));
+        assert_eq!(validate_loop_transition(s2, s3, 1, 1, k_admit), Ok(()));
+        assert_eq!(validate_loop_transition(s3, s4, 1, 1, k_admit), Ok(()));
+        assert_eq!(validate_loop_transition(s4, s5, 1, 1, k_admit), Ok(()));
+        assert_eq!(validate_loop_transition(s5, s1, 1, 2, k_admit), Ok(()));
+
+        // Second cycle at epoch 2 -> 3; non-Admit kappa is permitted outside 3 -> 4.
+        assert_eq!(validate_loop_transition(s1, s2, 2, 2, k_refuse), Ok(()));
+        assert_eq!(validate_loop_transition(s2, s3, 2, 2, k_partial), Ok(()));
+        assert_eq!(validate_loop_transition(s3, s4, 2, 2, k_admit), Ok(()));
+        assert_eq!(validate_loop_transition(s4, s5, 2, 2, k_partial), Ok(()));
+        assert_eq!(validate_loop_transition(s5, s1, 2, 3, k_refuse), Ok(()));
+
+        // Maximum non-overflowing epoch wrap (u64::MAX - 1 -> u64::MAX).
+        assert_eq!(
+            validate_loop_transition(s5, s1, u64::MAX - 1, u64::MAX, k_admit),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn loop_refuses_epoch_violations_and_u64_max_wrap_e546() {
+        assert_eq!(RefusalCode::E546StaleOrDestroyedEpoch.code(), 0xE546);
+
+        // Zero epochs refused (even before broken-link step 6).
+        assert_eq!(
+            validate_loop_transition(1, 2, 0, 1, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 2, 1, 0, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 3, 0, 0, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+
+        // 5 -> 1 wrap must advance by exactly +1 without u64 overflow.
+        assert_eq!(
+            validate_loop_transition(5, 1, 7, 7, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 1, 7, 9, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 1, 7, 6, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 1, u64::MAX, u64::MAX, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 1, u64::MAX, 1, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+
+        // Within-epoch forward transitions must keep to_epoch == from_epoch (checked before 0xE812).
+        assert_eq!(
+            validate_loop_transition(1, 2, 5, 6, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(3, 4, 5, 6, 2),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+        assert_eq!(
+            validate_loop_transition(4, 5, 5, 4, 1),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+    }
+
+    #[test]
+    fn loop_refuses_broken_causal_links_e547() {
+        assert_eq!(RefusalCode::E547BrokenCausalLink.code(), 0xE547);
+
+        // Step 1: out-of-range stage numbers take precedence over bad kappa and zero epoch.
+        assert_eq!(
+            validate_loop_transition(0, 1, 0, 0, 99),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 0, 0, 0, 99),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(6, 1, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 6, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(u8::MAX, 2, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+
+        // Step 6: self-loops, stage skips, and backward non-wrap jumps.
+        for s in 1u8..=5 {
+            assert_eq!(
+                validate_loop_transition(s, s, 1, 1, 1),
+                Err(RefusalCode::E547BrokenCausalLink)
+            );
+        }
+        assert_eq!(
+            validate_loop_transition(1, 3, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(1, 5, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(2, 4, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(3, 5, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(4, 2, 1, 1, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+        assert_eq!(
+            validate_loop_transition(5, 2, 1, 2, 1),
+            Err(RefusalCode::E547BrokenCausalLink)
+        );
+    }
+
+    #[test]
+    fn loop_refuses_bad_kappa_e501() {
+        assert_eq!(RefusalCode::E501BadEnvelope.code(), 0xE501);
+
+        for bad_kappa in [0u8, 4, u8::MAX] {
+            // Step 2 takes precedence over zero-epoch check (Step 3).
+            assert_eq!(
+                validate_loop_transition(1, 2, 0, 0, bad_kappa),
+                Err(RefusalCode::E501BadEnvelope)
+            );
+            assert_eq!(
+                validate_loop_transition(3, 4, 1, 1, bad_kappa),
+                Err(RefusalCode::E501BadEnvelope)
+            );
+            assert_eq!(
+                validate_loop_transition(5, 1, 1, 2, bad_kappa),
+                Err(RefusalCode::E501BadEnvelope)
+            );
+        }
+    }
+
+    #[test]
+    fn loop_refuses_admit_to_actuate_without_admit_verdict_e812() {
+        assert_eq!(RefusalCode::E812IfrRefusal.code(), 0xE812);
+
+        assert_eq!(
+            validate_loop_transition(3, 4, 10, 10, KappaVerdict::Refuse as u8),
+            Err(RefusalCode::E812IfrRefusal)
+        );
+        assert_eq!(
+            validate_loop_transition(3, 4, 10, 10, KappaVerdict::Partial as u8),
+            Err(RefusalCode::E812IfrRefusal)
+        );
+    }
 }
