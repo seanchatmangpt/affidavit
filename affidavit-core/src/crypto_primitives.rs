@@ -2054,13 +2054,19 @@ pub mod pqc {
         Hedged([u8; 32]),
     }
 
-    /// ML-DSA-87 secret key, held as the 32-byte FIPS 204 seed. Zeroized on drop;
-    /// deliberately not `Clone`, `Copy` or `Debug`.
-    #[derive(ZeroizeOnDrop)]
-    pub struct MlDsa87Secret([u8; MLDSA87_SEED_LEN]);
+    /// ML-DSA-87 secret key, holding the pre-expanded FIPS 204 signing key.
+    /// Zeroized on drop; deliberately not `Clone`, `Copy` or `Debug`.
+    pub struct MlDsa87Secret {
+        esk: ml_dsa::ExpandedSigningKey<ml_dsa::MlDsa87>,
+    }
 
-    fn expand(sk: &MlDsa87Secret) -> ml_dsa::ExpandedSigningKey<ml_dsa::MlDsa87> {
-        let mut seed: ml_dsa::Seed = sk.0.into();
+    // `ml_dsa::ExpandedSigningKey<ml_dsa::MlDsa87>` implements `ZeroizeOnDrop`
+    // (asserted by `expanded_signing_key_is_zeroize_on_drop`), so dropping
+    // `MlDsa87Secret` wipes the expanded key material automatically.
+    impl ZeroizeOnDrop for MlDsa87Secret {}
+
+    fn expand_seed(seed_bytes: &[u8; MLDSA87_SEED_LEN]) -> ml_dsa::ExpandedSigningKey<ml_dsa::MlDsa87> {
+        let mut seed: ml_dsa::Seed = (*seed_bytes).into();
         let esk = ml_dsa::ExpandedSigningKey::<ml_dsa::MlDsa87>::from_seed(&seed);
         // The seed temporary is a plain stack copy: wipe it before it goes out of scope.
         seed.as_mut_slice().zeroize();
@@ -2076,19 +2082,19 @@ pub mod pqc {
     /// Derive an ML-DSA-87 key pair from a 32-byte seed (FIPS 204 KeyGen).
     #[must_use]
     pub fn mldsa87_keygen(seed: &[u8; MLDSA87_SEED_LEN]) -> (MlDsa87Secret, [u8; MLDSA87_PK_LEN]) {
-        let secret = MlDsa87Secret(*seed);
-        let esk = expand(&secret);
+        let esk = expand_seed(seed);
         let vk = esk.verifying_key();
         let enc = vk.encode();
         let mut pk = [0u8; MLDSA87_PK_LEN];
         for (dst, src) in pk.iter_mut().zip(enc.as_slice().iter()) {
             *dst = *src;
         }
-        (secret, pk)
+        (MlDsa87Secret { esk }, pk)
     }
 
     /// Pure ML-DSA-87 sign of `msg` under context `ctx` (at most 255 bytes) into caller stack buffer.
     ///
+    /// Reuses the pre-expanded signing key in `sk` (no per-call `from_seed` expansion).
     /// Zero heap allocations when `ml-dsa/alloc` is disabled (workspace default).
     /// Refusals: `BadLength` (ctx too long or unexpected signature size),
     /// `BadSignature` (the crate refused to sign), `Unsupported` (hedged mode).
@@ -2106,8 +2112,7 @@ pub mod pqc {
         match mode {
             SignMode::Hedged(_) => Err(Refusal::Unsupported),
             SignMode::Deterministic => {
-                let esk = expand(sk);
-                let sig = esk.sign_deterministic(msg, ctx).map_err(|_| {
+                let sig = sk.esk.sign_deterministic(msg, ctx).map_err(|_| {
                     out.zeroize();
                     Refusal::BadSignature
                 })?;
@@ -2160,14 +2165,55 @@ pub mod pqc {
     ///
     /// `mu` is the caller's 64-byte message representative; it is signed as given.
     pub fn mldsa87_sign_external_mu(sk: &MlDsa87Secret, mu: &[u8; 64]) -> Result<Vec<u8>> {
-        let esk = expand(sk);
         let mu_arr = (*mu).into();
-        let sig = esk.sign_mu_deterministic(&mu_arr);
+        let sig = sk.esk.sign_mu_deterministic(&mu_arr);
         let out = sig.encode().as_slice().to_vec();
         if out.len() != MLDSA87_SIG_LEN {
             return Err(Refusal::BadLength);
         }
         Ok(out)
+    }
+
+    /// Default Merkle SHA-512 batch epoch size (`T08` / `GAP-22`).
+    pub const MERKLE_BATCH_EPOCH_SIZE: usize = 1024;
+
+    /// Sign a batch epoch of hashed leaves by committing their SHA-512 Merkle root
+    /// (bound to `leaves.len()` via `merkle_root`) with a single ML-DSA-87 signature.
+    pub fn mldsa87_sign_batch_epoch(
+        sk: &MlDsa87Secret,
+        leaves: &[[u8; 64]],
+        ctx: &[u8],
+    ) -> Result<([u8; 64], [u8; MLDSA87_SIG_LEN])> {
+        if leaves.is_empty() || leaves.len() > MERKLE_BATCH_EPOCH_SIZE {
+            return Err(Refusal::BadLength);
+        }
+        let root = crate::merkle_root(leaves);
+        let mut sig = [0u8; MLDSA87_SIG_LEN];
+        mldsa87_sign_into(sk, &root, ctx, SignMode::Deterministic, &mut sig)?;
+        Ok((root, sig))
+    }
+
+    /// Verify that `leaf` at `index` belongs to the signed Merkle SHA-512 batch epoch
+    /// whose root is `root` and ML-DSA-87 signature is `sig`.
+    pub fn mldsa87_verify_batch_epoch_leaf(
+        pk: &[u8],
+        root: &[u8; 64],
+        ctx: &[u8],
+        sig: &[u8],
+        leaf: &[u8; 64],
+        index: usize,
+        leaf_count: usize,
+        path: &[[u8; 64]],
+    ) -> Result<()> {
+        if leaf_count == 0 || leaf_count > MERKLE_BATCH_EPOCH_SIZE {
+            return Err(Refusal::BadLength);
+        }
+        mldsa87_verify(pk, root, ctx, sig)?;
+        if crate::verify_inclusion(root, leaf, index as u64, leaf_count as u64, path) {
+            Ok(())
+        } else {
+            Err(Refusal::BadSignature)
+        }
     }
 
     /// External-mu verification (FIPS 204 Algorithm 3, pre-computed mu).
@@ -2279,6 +2325,72 @@ pub mod pqc {
             assert_eq!(
                 mldsa87_sign(&sk, b"m", b"", SignMode::Hedged([0u8; 32])).err(),
                 Some(Refusal::Unsupported)
+            );
+        }
+
+        #[test]
+        fn batch_epoch_1024_roundtrip_and_tamper_leaf_rw() {
+            let (sk, pk) = mldsa87_keygen(&[0x5Au8; 32]);
+            let leaves: Vec<[u8; 64]> = (0..MERKLE_BATCH_EPOCH_SIZE)
+                .map(|i| crate::merkle_leaf(&(i as u64).to_le_bytes()))
+                .collect();
+            let ctx = b"affidavit-batch-epoch-v1";
+            let (root, sig) = mldsa87_sign_batch_epoch(&sk, &leaves, ctx).unwrap();
+
+            // Build Merkle inclusion path for leaf 731.
+            let target_idx = 731usize;
+            let mut path: Vec<[u8; 64]> = Vec::new();
+            let mut level = leaves.clone();
+            let mut idx = target_idx;
+            while level.len() > 1 {
+                if idx % 2 == 0 {
+                    if idx + 1 < level.len() {
+                        path.push(level[idx + 1]);
+                    }
+                } else {
+                    path.push(level[idx - 1]);
+                }
+                let mut next: Vec<[u8; 64]> = Vec::with_capacity(level.len().div_ceil(2));
+                for pair in level.chunks(2) {
+                    match pair {
+                        [l, r] => next.push(crate::merkle_node(l, r)),
+                        [single] => next.push(*single),
+                        _ => {}
+                    }
+                }
+                level = next;
+                idx /= 2;
+            }
+
+            assert_eq!(
+                mldsa87_verify_batch_epoch_leaf(
+                    &pk,
+                    &root,
+                    ctx,
+                    &sig,
+                    &leaves[target_idx],
+                    target_idx,
+                    leaves.len(),
+                    &path,
+                ),
+                Ok(())
+            );
+
+            // Red witness: flip one bit in the leaf -> must refuse with BadSignature.
+            let mut tampered = leaves[target_idx];
+            tampered[0] ^= 0x01;
+            assert_eq!(
+                mldsa87_verify_batch_epoch_leaf(
+                    &pk,
+                    &root,
+                    ctx,
+                    &sig,
+                    &tampered,
+                    target_idx,
+                    leaves.len(),
+                    &path,
+                ),
+                Err(Refusal::BadSignature)
             );
         }
     }
