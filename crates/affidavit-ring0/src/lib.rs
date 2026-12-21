@@ -140,16 +140,12 @@ pub mod ct_wire {
     /// always yield [`Mask64::ZERO`]. Compare time depends on `max(a.len(), b.len())`.
     #[must_use]
     pub fn ct_eq_slice(a: &[u8], b: &[u8]) -> Mask64 {
-        let n = a.len().max(b.len());
         let la = a.len() as u64;
         let lb = b.len() as u64;
-        let acc = a
-            .iter()
-            .copied()
-            .chain(core::iter::repeat(0u8))
-            .zip(b.iter().copied().chain(core::iter::repeat(0u8)))
-            .take(n)
-            .fold(la ^ lb, |acc, (x, y)| acc | u64::from(x ^ y));
+        let mut acc = la ^ lb;
+        for (&x, &y) in a.iter().zip(b.iter()) {
+            acc |= black_box(u64::from(x ^ y));
+        }
         Mask64::ct_eq(acc, 0)
     }
 
@@ -179,7 +175,10 @@ pub mod ct_wire {
     /// Returns [`Mask64::ALL`] iff every byte in `pad` is `0x00`; visits every byte.
     #[must_use]
     pub fn ct_zero_pad_check(pad: &[u8]) -> Mask64 {
-        let acc = pad.iter().fold(0u64, |acc, &x| acc | u64::from(x));
+        let mut acc = 0u64;
+        for &x in pad {
+            acc |= black_box(u64::from(x));
+        }
         Mask64::ct_eq(acc, 0)
     }
 }
