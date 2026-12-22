@@ -125,6 +125,9 @@ impl Iv96 {
     }
 }
 
+/// **Legacy / Deprecated:** `Aoq1Header192` is legacy/deprecated pending
+/// consolidation onto `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100`).
+///
 /// `PQC-CLM-RFC-0001` (Paper 1 `test_vectors.json` v3) 192-byte (`3 × 64 B`)
 /// big-endian wire header (`mode`/`slot`/`flags`/`payload_len`/`epoch`/`chain_sha512`/`reserved[104]`).
 ///
