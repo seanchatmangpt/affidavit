@@ -13,3 +13,13 @@ fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     // 1.5 x 128 B ARM64 cachelines: straddles a 128 B line by 64 B.
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 128, 64);
 }
+
+#[test]
+fn aoq_ct_profile_ok_accepts_known_and_rejects_unknown_profiles() {
+    assert_eq!(aoq_wire::ct_profile_ok(aoq_wire::PROFILE_CNSA2_NSS), u64::MAX);
+    assert_eq!(
+        aoq_wire::ct_profile_ok(aoq_wire::PROFILE_EU_NATO_HYBRID),
+        u64::MAX
+    );
+    assert_eq!(aoq_wire::ct_profile_ok(0x0016), 0);
+}
