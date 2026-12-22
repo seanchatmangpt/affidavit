@@ -534,6 +534,47 @@ impl Aoq1V4Prefix {
         })
     }
 
+    /// Convert this compatibility prefix into canonical `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100` BE).
+    /// Fails closed if `flags` exceeds the canonical 16-bit mask (`aoq_wire::FLAG_KNOWN_MASK`).
+    pub fn to_aoq_wire_prefix(&self) -> RfcResult<aoq_wire::AoqPrefix> {
+        let flags = u16::try_from(self.flags).map_err(|_| HexRefusal::DigestOrOidCanon)?;
+        if (flags & !aoq_wire::FLAG_KNOWN_MASK) != 0 {
+            return Err(HexRefusal::DigestOrOidCanon);
+        }
+        Ok(aoq_wire::AoqPrefix {
+            profile_id: self.profile_id,
+            flags,
+            gleif_elf: self.gleif_elf,
+            payload_len: self.payload_len,
+            lease_epoch: self.lease_epoch,
+            frame_seq: self.frame_seq,
+            aead_iv: self.aead_iv,
+            prefix_tag: self.prefix_tag,
+            slab_sha512: self.slab_sha512,
+            lease_nonce: self.lease_nonce,
+            label_binding: self.label_binding,
+        })
+    }
+
+    /// Construct this compatibility prefix from a canonical `aoq_wire::AoqPrefix`.
+    pub fn from_aoq_wire_prefix(p: &aoq_wire::AoqPrefix) -> Self {
+        Self {
+            magic: aoq_wire::AOQ_MAGIC,
+            version: AOQ1_V4_VERSION,
+            profile_id: p.profile_id,
+            gleif_elf: p.gleif_elf,
+            payload_len: p.payload_len,
+            lease_epoch: p.lease_epoch,
+            frame_seq: p.frame_seq,
+            flags: u32::from(p.flags),
+            aead_iv: p.aead_iv,
+            prefix_tag: p.prefix_tag,
+            slab_sha512: p.slab_sha512,
+            lease_nonce: p.lease_nonce,
+            label_binding: p.label_binding,
+        }
+    }
+
     /// Build the 176-byte authenticated prefix AAD (`bytes[0..48] || bytes[64..192]`).
     pub fn authenticated_aad(raw_prefix: &[u8; AOQ1_V4_PREFIX_LEN]) -> [u8; 176] {
         let mut aad = [0u8; 176];
