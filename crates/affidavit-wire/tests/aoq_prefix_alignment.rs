@@ -55,5 +55,7 @@ fn aoq_ct_magic_ok_accepts_canonical_and_rejects_unknown() {
 #[test]
 fn aoq_ct_gleif_elf_ok_accepts_uppercase_and_rejects_lowercase() {
     assert_eq!(aoq_wire::ct_gleif_elf_ok(*b"ABCD"), u64::MAX);
+    assert_eq!(aoq_wire::ct_gleif_elf_ok(*b"0Z9A"), u64::MAX);
     assert_eq!(aoq_wire::ct_gleif_elf_ok(*b"abcd"), 0);
+    assert_eq!(aoq_wire::ct_gleif_elf_ok(*b"AB-D"), 0);
 }
