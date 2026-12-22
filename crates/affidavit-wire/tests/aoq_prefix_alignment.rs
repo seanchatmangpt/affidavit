@@ -39,3 +39,9 @@ fn aoq_ct_flags_ok_accepts_known_and_rejects_reserved_bits() {
     assert_eq!(aoq_wire::ct_flags_ok(0x000F), u64::MAX);
     assert_eq!(aoq_wire::ct_flags_ok(0x0010), 0);
 }
+
+#[test]
+fn aoq_ct_calver_ok_accepts_canonical_and_rejects_unknown() {
+    assert_eq!(aoq_wire::ct_calver_ok(aoq_wire::AOQ_CALVER_BCD), u64::MAX);
+    assert_eq!(aoq_wire::ct_calver_ok(0x2612_2101), 0);
+}
