@@ -53,3 +53,5 @@ Although all four prefixes occupy `192 B` (`3 × 64 B`), the three legacy struct
 | `affidavit_core::aoq1_v4::Aoq1Header` (legacy) | `v26.12.8` `AoQ1 v4` + `LOUP v2` | Little-Endian | `0x414F_5131` (LE `31 51 4F 41`) + `version = 4` | Non-cryptographic `fnv1a32` wire checksum + `64 B` `LOUP v2` control + `64 B` `SHA-512` |
 
 Do not reinterpret raw `192 B` slices across these types or add implicit `From` conversions; new cross-repo wire boundaries must use `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100`).
+
+See [HEADER192_CONSOLIDATION_PLAN.md](../../docs/HEADER192_CONSOLIDATION_PLAN.md) for the full legacy header consolidation plan.
