@@ -16,6 +16,8 @@ fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
 
 #[test]
 fn aoq_ct_profile_ok_accepts_known_and_rejects_unknown_profiles() {
+    assert_eq!(aoq_wire::PROFILE_CNSA2_NSS, 0x0014);
+    assert_eq!(aoq_wire::PROFILE_EU_NATO_HYBRID, 0x0015);
     assert_eq!(aoq_wire::ct_profile_ok(aoq_wire::PROFILE_CNSA2_NSS), u64::MAX);
     assert_eq!(
         aoq_wire::ct_profile_ok(aoq_wire::PROFILE_EU_NATO_HYBRID),
@@ -36,6 +38,7 @@ fn aoq_aad_gmac_tag_tail_and_max_payload() {
 
 #[test]
 fn aoq_ct_flags_ok_accepts_known_and_rejects_reserved_bits() {
+    assert_eq!(aoq_wire::FLAG_KNOWN_MASK, 0x000F);
     assert_eq!(aoq_wire::ct_flags_ok(0x000F), u64::MAX);
     assert_eq!(aoq_wire::ct_flags_ok(0x0010), 0);
 }
