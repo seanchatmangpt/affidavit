@@ -2,7 +2,7 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.7",
-  "serialNumber": "urn:uuid:a54c9fb1-b4c0-8e4d-81a4-5e52ec208cd1",
+  "serialNumber": "urn:uuid:474a4908-3d08-8cf4-9714-f9137ebc1e6e",
   "version": 1,
   "metadata": {
     "properties": [
@@ -18,9 +18,9 @@
       "type": "application",
       "bom-ref": "pkg:cargo/affidavit",
       "name": "affidavit",
-      "hashes": [{"alg": "SHA-512", "content": "4f1d5966473b20deac25f9e5b00fb71e298308b558710e2ddb11760a4a3f076fb650eae8627e85fd630d5900c274486d7e3ed57c61e1ead4c7e5b43ad86494ab"}],
+      "hashes": [{"alg": "SHA-512", "content": "bd6c95fdb73b4915b8bc403e8e54c225352c16c3eaaaf0fffdb38f2f224eb68369988dcc4bc7b22628b78d3e69f8923df810d83137c60f0396226040b353466d"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
         {"name": "affidavit:crypto-posture", "value": "crypto"}
       ]
@@ -63,12 +63,12 @@
       "type": "library",
       "bom-ref": "pkg:cargo/affidavit-courts",
       "name": "affidavit-courts",
-      "hashes": [{"alg": "SHA-512", "content": "1aba27e2e55b5bb59ec29a641f2a8144ec349a5119d771c8c817a4994d9bda34097b4a0d18a110304eb3078600820b7ad73ab4bece019aca1e3d8c0dc66a6dea"}],
+      "hashes": [{"alg": "SHA-512", "content": "a714e7987f10b8740f3afcaff9d10e2d671d65286a19422b608853d2d292703fe9462d281cd46f125f291d9e9887209a499bf2f85d0e4778b063705c62086f34"}],
       "properties": [
-        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.2"},
+        {"name": "affidavit:profile-oid", "value": "urn:oid:1.3.6.1.4.1.0.20.1"},
         {"name": "affidavit:hash-scope", "value": "Cargo.toml"},
         {"name": "affidavit:crypto-posture", "value": "test-only"},
-        {"name": "affidavit:active-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.2"}
+        {"name": "affidavit:default-feature-profile", "value": "urn:oid:1.3.6.1.4.1.0.20.1"}
       ]
     },
     {

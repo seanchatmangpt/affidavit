@@ -2,6 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://aleph.io/schemas/affidavit-pqc2-cbom-policy-v26.12.8.schema.json",
   "title": "Affidavit v26.12.8 Strict Category-5 PQC² CycloneDX 1.6 CBOM Policy",
+  "$comment": "CycloneDX 1.7 migration note: This policy overlay intentionally remains pinned to CycloneDX 1.6 (bom-1.6.schema.json, specVersion const \"1.6\"). No official CycloneDX 1.7 JSON Schema is bundled offline, and affidavit-cbom::export_cbom_v2 currently emits a 1.6-compatible payload relabeled for 1.7. Do not bump $ref/specVersion to 1.7 until offline 1.7 schema validation is bundled and ALGORITHM_CATALOG exceptions (L1/L2/L3 vs strict L5) are reconciled. See docs/HFP2_PQC2_CBOM_GAP_MATRIX.md and docs/CBOM_18_MANIFEST_DRIFT_2026_12_20.md.",
   "type": "object",
   "allOf": [
     { "$ref": "http://cyclonedx.org/schema/bom-1.6.schema.json" }
