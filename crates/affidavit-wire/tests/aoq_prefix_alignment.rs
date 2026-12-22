@@ -18,6 +18,8 @@ fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 32, 6);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 16, 0);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 16, 12);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 12, 0);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 12, 16);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 8, 0);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 8, 24);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 4, 0);
