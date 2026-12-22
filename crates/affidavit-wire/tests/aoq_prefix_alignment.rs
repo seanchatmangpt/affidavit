@@ -27,6 +27,8 @@ fn aoq_ct_profile_ok_accepts_known_and_rejects_unknown_profiles() {
 #[test]
 fn aoq_aad_gmac_tag_tail_and_max_payload() {
     assert_eq!(aoq_wire::AOQ_MAX_PAYLOAD, 65_536);
+    assert_eq!(aoq_wire::ct_payload_len_ok(65_536), u64::MAX);
+    assert_eq!(aoq_wire::ct_payload_len_ok(65_537), 0);
     assert_eq!(aoq_wire::AOQ_AAD_LEN, 176);
     // 16 B AES-256-GMAC tag tail.
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN - aoq_wire::AOQ_AAD_LEN, 16);
