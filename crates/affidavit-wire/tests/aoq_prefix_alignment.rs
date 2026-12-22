@@ -31,3 +31,9 @@ fn aoq_aad_gmac_tag_tail_and_max_payload() {
     // 16 B AES-256-GMAC tag tail.
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN - aoq_wire::AOQ_AAD_LEN, 16);
 }
+
+#[test]
+fn aoq_ct_flags_ok_accepts_known_and_rejects_reserved_bits() {
+    assert_eq!(aoq_wire::ct_flags_ok(0x000F), u64::MAX);
+    assert_eq!(aoq_wire::ct_flags_ok(0x0010), 0);
+}
