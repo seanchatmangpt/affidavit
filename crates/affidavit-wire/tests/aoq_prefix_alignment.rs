@@ -18,6 +18,8 @@ fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 16, 12);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 8, 0);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 8, 24);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 4, 0);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 4, 48);
     assert_eq!(AOQ1_V4_HEADER_BYTES % 64, 0);
     assert_eq!(AOQ1_V4_HEADER_BYTES / 64, 3);
     // 1.5 x 128 B ARM64 cachelines: straddles a 128 B line by 64 B.
