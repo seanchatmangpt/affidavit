@@ -142,11 +142,12 @@ pub mod ct_wire {
     pub fn ct_eq_slice(a: &[u8], b: &[u8]) -> Mask64 {
         let la = a.len() as u64;
         let lb = b.len() as u64;
-        let mut acc = la ^ lb;
+        let mut acc = black_box(la ^ lb);
         for (&x, &y) in a.iter().zip(b.iter()) {
-            acc |= black_box(u64::from(x ^ y));
+            let diff = u64::from(black_box(x) ^ black_box(y));
+            acc = black_box(acc | diff);
         }
-        Mask64::ct_eq(acc, 0)
+        Mask64::ct_eq(black_box(acc), 0)
     }
 
     /// Multiplexes all 4,096 bytes of two pages into `dst` under `mask` with no early exit.
@@ -175,11 +176,11 @@ pub mod ct_wire {
     /// Returns [`Mask64::ALL`] iff every byte in `pad` is `0x00`; visits every byte.
     #[must_use]
     pub fn ct_zero_pad_check(pad: &[u8]) -> Mask64 {
-        let mut acc = 0u64;
+        let mut acc = black_box(0u64);
         for &x in pad {
-            acc |= black_box(u64::from(x));
+            acc = black_box(acc | u64::from(black_box(x)));
         }
-        Mask64::ct_eq(acc, 0)
+        Mask64::ct_eq(black_box(acc), 0)
     }
 }
 
