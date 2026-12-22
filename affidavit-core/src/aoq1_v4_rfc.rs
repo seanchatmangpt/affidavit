@@ -613,6 +613,80 @@ impl Aoq1V4Prefix {
     }
 }
 
+/// Canonical `aoq_wire::AoqPrefix` wire magic (`b"AOQ\0"`).
+const CANONICAL_AOQ_MAGIC: [u8; 4] = *b"AOQ\0";
+/// Canonical `aoq_wire::AoqPrefix` CalVer version (`0x2612_2100` BE).
+const CANONICAL_AOQ_CALVER: u32 = 0x2612_2100;
+
+/// Pure byte-level converter from `Aoq1V4Prefix` (`b"AOQ1"` + `0x0004` BE) wire bytes
+/// to canonical `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100` BE) wire bytes.
+///
+/// Permutes header bytes `0..36` and copies bytes `36..192` identically.
+pub fn aoq1_v4_to_canonical_aoq_bytes(src: &[u8; 192]) -> Result<[u8; 192], &'static str> {
+    if rd::<4>(src, 0).map_err(|_| "0xE882")? != AOQ1_V4_MAGIC {
+        return Err("0xE820");
+    }
+    let version = u16::from_be_bytes(rd::<2>(src, 4).map_err(|_| "0xE882")?);
+    if version != AOQ1_V4_VERSION {
+        return Err("0xE820");
+    }
+    let profile_id = rd::<2>(src, 6).map_err(|_| "0xE882")?;
+    let gleif_elf = rd::<4>(src, 8).map_err(|_| "0xE882")?;
+    let payload_len = rd::<4>(src, 12).map_err(|_| "0xE882")?;
+    let lease_epoch = rd::<8>(src, 16).map_err(|_| "0xE882")?;
+    let frame_seq = rd::<8>(src, 24).map_err(|_| "0xE882")?;
+    let flags_u32 = u32::from_be_bytes(rd::<4>(src, 32).map_err(|_| "0xE882")?);
+    let flags_u16 = u16::try_from(flags_u32).map_err(|_| "0xE882")?;
+
+    let mut out = [0u8; 192];
+    put(&mut out, 0, &CANONICAL_AOQ_MAGIC).map_err(|_| "0xE882")?;
+    put(&mut out, 4, &CANONICAL_AOQ_CALVER.to_be_bytes()).map_err(|_| "0xE882")?;
+    put(&mut out, 8, &lease_epoch).map_err(|_| "0xE882")?;
+    put(&mut out, 16, &frame_seq).map_err(|_| "0xE882")?;
+    put(&mut out, 24, &profile_id).map_err(|_| "0xE882")?;
+    put(&mut out, 26, &flags_u16.to_be_bytes()).map_err(|_| "0xE882")?;
+    put(&mut out, 28, &payload_len).map_err(|_| "0xE882")?;
+    put(&mut out, 32, &gleif_elf).map_err(|_| "0xE882")?;
+    if let (Some(dst), Some(tail)) = (out.get_mut(36..192), src.get(36..192)) {
+        dst.copy_from_slice(tail);
+    }
+    Ok(out)
+}
+
+/// Pure byte-level inverse converter from canonical `aoq_wire::AoqPrefix`
+/// (`b"AOQ\0"` + `0x2612_2100` BE) wire bytes to `Aoq1V4Prefix` (`b"AOQ1"` + `0x0004` BE) wire bytes.
+///
+/// Permutes header bytes `0..36` and copies bytes `36..192` identically.
+pub fn canonical_aoq_to_aoq1_v4_bytes(src: &[u8; 192]) -> Result<[u8; 192], &'static str> {
+    if rd::<4>(src, 0).map_err(|_| "0xE882")? != CANONICAL_AOQ_MAGIC {
+        return Err("0xE820");
+    }
+    let calver = u32::from_be_bytes(rd::<4>(src, 4).map_err(|_| "0xE882")?);
+    if calver != CANONICAL_AOQ_CALVER {
+        return Err("0xE820");
+    }
+    let lease_epoch = rd::<8>(src, 8).map_err(|_| "0xE882")?;
+    let frame_seq = rd::<8>(src, 16).map_err(|_| "0xE882")?;
+    let profile_id = rd::<2>(src, 24).map_err(|_| "0xE882")?;
+    let flags_u16 = u16::from_be_bytes(rd::<2>(src, 26).map_err(|_| "0xE882")?);
+    let payload_len = rd::<4>(src, 28).map_err(|_| "0xE882")?;
+    let gleif_elf = rd::<4>(src, 32).map_err(|_| "0xE882")?;
+
+    let mut out = [0u8; 192];
+    put(&mut out, 0, &AOQ1_V4_MAGIC).map_err(|_| "0xE882")?;
+    put(&mut out, 4, &AOQ1_V4_VERSION.to_be_bytes()).map_err(|_| "0xE882")?;
+    put(&mut out, 6, &profile_id).map_err(|_| "0xE882")?;
+    put(&mut out, 8, &gleif_elf).map_err(|_| "0xE882")?;
+    put(&mut out, 12, &payload_len).map_err(|_| "0xE882")?;
+    put(&mut out, 16, &lease_epoch).map_err(|_| "0xE882")?;
+    put(&mut out, 24, &frame_seq).map_err(|_| "0xE882")?;
+    put(&mut out, 32, &u32::from(flags_u16).to_be_bytes()).map_err(|_| "0xE882")?;
+    if let (Some(dst), Some(tail)) = (out.get_mut(36..192), src.get(36..192)) {
+        dst.copy_from_slice(tail);
+    }
+    Ok(out)
+}
+
 /// Seal a full `AoQ1 v4` wire frame: 192-byte authenticated prefix + AES-256-GCM encrypted payload
 /// (`payload.len() + 16` ciphertext bytes with the 192-byte prefix bound as AAD).
 #[allow(clippy::too_many_arguments)]
@@ -2142,5 +2216,48 @@ mod tests {
             bad_wide.to_aoq_wire_prefix(),
             Err(HexRefusal::DigestOrOidCanon)
         );
+    }
+
+    #[test]
+    fn aoq1_v4_canonical_bytes_roundtrip() {
+        let p = Aoq1V4Prefix {
+            magic: AOQ1_V4_MAGIC,
+            version: AOQ1_V4_VERSION,
+            profile_id: aoq_wire::PROFILE_CNSA2_NSS,
+            gleif_elf: *b"ELF4",
+            payload_len: 1024,
+            lease_epoch: 0x0102_0304_0506_0708,
+            frame_seq: 0x1112_1314_1516_1718,
+            flags: 0x000F,
+            aead_iv: [0x21; 12],
+            prefix_tag: [0x32; 16],
+            slab_sha512: [0x43; 64],
+            lease_nonce: [0x54; 32],
+            label_binding: [0x65; 32],
+        };
+        let v4_bytes = p.to_bytes();
+        let canon_bytes = aoq1_v4_to_canonical_aoq_bytes(&v4_bytes).expect("valid v4 bytes");
+
+        assert_eq!(&canon_bytes[0..4], b"AOQ\0");
+        assert_eq!(&canon_bytes[4..8], &0x2612_2100u32.to_be_bytes());
+        assert_eq!(&canon_bytes[8..16], &0x0102_0304_0506_0708u64.to_be_bytes());
+        assert_eq!(&canon_bytes[16..24], &0x1112_1314_1516_1718u64.to_be_bytes());
+        assert_eq!(&canon_bytes[24..26], &aoq_wire::PROFILE_CNSA2_NSS.to_be_bytes());
+        assert_eq!(&canon_bytes[26..28], &0x000Fu16.to_be_bytes());
+        assert_eq!(&canon_bytes[28..32], &1024u32.to_be_bytes());
+        assert_eq!(&canon_bytes[32..36], b"ELF4");
+        assert_eq!(&canon_bytes[36..192], &v4_bytes[36..192]);
+
+        let roundtrip = canonical_aoq_to_aoq1_v4_bytes(&canon_bytes).expect("valid canonical bytes");
+        assert_eq!(roundtrip, v4_bytes);
+
+        // Red witnesses
+        let mut bad_v4_magic = v4_bytes;
+        bad_v4_magic[0..4].copy_from_slice(b"NOPE");
+        assert_eq!(aoq1_v4_to_canonical_aoq_bytes(&bad_v4_magic), Err("0xE820"));
+
+        let mut bad_canon_ver = canon_bytes;
+        bad_canon_ver[4..8].copy_from_slice(&0x0000_0004u32.to_be_bytes());
+        assert_eq!(canonical_aoq_to_aoq1_v4_bytes(&bad_canon_ver), Err("0xE820"));
     }
 }
