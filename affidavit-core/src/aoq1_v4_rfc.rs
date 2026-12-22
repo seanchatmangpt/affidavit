@@ -2088,4 +2088,42 @@ mod tests {
         assert_eq!(ch.epoch(), 1);
         assert_eq!(ch.admitted_state_sha512(), &st1);
     }
+
+    #[test]
+    fn aoq_wire_prefix_adapter_roundtrip_and_flag_refusal() {
+        let p = Aoq1V4Prefix {
+            magic: aoq_wire::AOQ_MAGIC,
+            version: AOQ1_V4_VERSION,
+            profile_id: aoq_wire::PROFILE_CNSA2_NSS,
+            gleif_elf: *b"ABCD",
+            payload_len: 256,
+            lease_epoch: 7,
+            frame_seq: 42,
+            flags: 0x0003,
+            aead_iv: [0x11; 12],
+            prefix_tag: [0x22; 16],
+            slab_sha512: [0x33; 64],
+            lease_nonce: [0x44; 32],
+            label_binding: [0x55; 32],
+        };
+        let canon = p.to_aoq_wire_prefix().expect("valid flags convert");
+        let back = Aoq1V4Prefix::from_aoq_wire_prefix(&canon);
+        assert_eq!(back, p);
+
+        // Red Witness 1: unknown flag bit inside u16 refused fail-closed.
+        let mut bad_mask = p;
+        bad_mask.flags = 0x0010;
+        assert_eq!(
+            bad_mask.to_aoq_wire_prefix(),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+
+        // Red Witness 2: flags exceeding u16::MAX refused fail-closed.
+        let mut bad_wide = p;
+        bad_wide.flags = 0x0001_0001;
+        assert_eq!(
+            bad_wide.to_aoq_wire_prefix(),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+    }
 }
