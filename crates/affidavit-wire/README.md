@@ -40,3 +40,16 @@ Three distinct `192 B` `AoQ1 v4` header structs currently coexist and are **not*
 1. **Shared length anchor (done):** Bind `AOQ1_V4_HEADER_BYTES` to `aoq_wire::AOQ_PREFIX_LEN` (`192 B`) so all framing checks share one source of truth.
 2. **Explicit codec boundaries:** Keep `Aoq1Header192`, `Aoq1Header`, and `Aoq1V4Prefix` clearly separated with no implicit `From` conversions until wire-level specs converge.
 3. **Single canonical `192 B` representation:** Retire divergent layouts once Paper 1 vectors, `LOUP v2` callers, and `AOQ1-V4-RFC-0001` consumers migrate to a single Big-Endian prefix verified by shared Red Witnesses.
+
+## Compatibility Note: Legacy `192 B` Headers vs. `aoq_wire::AoqPrefix`
+
+Although all four prefixes occupy `192 B` (`3 × 64 B`), the three legacy structs are **not** wire-compatible with one another or with canonical `aoq_wire::AoqPrefix`:
+
+| Struct | Spec / Role | Endianness | Magic & Discriminator | Integrity / Auth |
+| --- | --- | --- | --- | --- |
+| `aoq_wire::AoqPrefix` (**canonical**) | `AoQ v26.12.21` (`smalt/crates/aoq-wire`) | Big-Endian | `b"AOQ\0"` + `calver = 0x2612_2100` (BCD `26.12.21.00`) | `16 B` AES-256-GMAC `prefix_tag` (`176 B` AAD) + `slab_sha512`; zero `fnv1a32` |
+| `affidavit_wire::Aoq1Header192` (legacy) | `PQC-CLM-RFC-0001` (Paper 1 v3 vectors) | Big-Endian | `b"AOQ1"` + `version = 0x0004` | `chain_sha512` (`mode`/`slot`/`flags`/`payload_len`/`epoch`/`reserved[104]`) |
+| `affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix` (legacy) | `AOQ1-V4-RFC-0001` | Big-Endian | `b"AOQ1"` + `version = 0x0004` | `prefix_tag` + `slab_sha512` + `lease_nonce` + `label_binding` |
+| `affidavit_core::aoq1_v4::Aoq1Header` (legacy) | `v26.12.8` `AoQ1 v4` + `LOUP v2` | Little-Endian | `0x414F_5131` (LE `31 51 4F 41`) + `version = 4` | Non-cryptographic `fnv1a32` wire checksum + `64 B` `LOUP v2` control + `64 B` `SHA-512` |
+
+Do not reinterpret raw `192 B` slices across these types or add implicit `From` conversions; new cross-repo wire boundaries must use `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100`).
