@@ -108,3 +108,11 @@ fn aoq_ct_gleif_elf_ok_accepts_uppercase_and_rejects_lowercase() {
     assert_eq!(aoq_wire::ct_gleif_elf_ok(*b"abcd"), 0);
     assert_eq!(aoq_wire::ct_gleif_elf_ok(*b"AB-D"), 0);
 }
+
+#[test]
+fn aoq_prefix_256_byte_pad_is_exact_2_arm64_cachelines() {
+    let padded = aoq_wire::AOQ_PREFIX_LEN + 64;
+    assert_eq!(padded, 256);
+    assert_eq!(padded % 128, 0);
+    assert_eq!(padded / 128, 2);
+}
