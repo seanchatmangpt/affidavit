@@ -458,6 +458,9 @@ fn put(buf: &mut [u8], off: usize, src: &[u8]) -> RfcResult<()> {
 ///
 /// NOT wire-compatible with legacy [`crate::aoq1_v4::Aoq1Header`] (LE, `LOUP v2`)
 /// or `affidavit_wire::Aoq1Header192` (BE, `mode`/`slot`/`chain_sha512`/`reserved[104]`).
+///
+/// Retained for compatibility (`0..36` permuted layout) pending consolidation onto
+/// `smalt/crates/aoq-wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Aoq1V4Prefix {
     /// Fixed ASCII magic `AOQ1`.
