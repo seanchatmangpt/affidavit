@@ -6,6 +6,7 @@ use affidavit_wire::AOQ1_V4_HEADER_BYTES;
 fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     assert_eq!(AOQ1_V4_HEADER_BYTES, 192);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN, 192);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN, 12 + 16 + 64 + 32 + 32 + 36);
     assert_eq!(AOQ1_V4_HEADER_BYTES, aoq_wire::AOQ_PREFIX_LEN);
 
     // 3 x 64 B x86_64 cachelines: exact multiple.
