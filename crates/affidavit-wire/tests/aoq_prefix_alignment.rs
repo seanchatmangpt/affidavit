@@ -6,6 +6,7 @@ use affidavit_wire::AOQ1_V4_HEADER_BYTES;
 fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     assert_eq!(AOQ1_V4_HEADER_BYTES, 192);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN, 192);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN * 8, 1536);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN, 12 + 16 + 64 + 32 + 32 + 36);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN, 3 * 64);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN, 128 + 64);
@@ -42,13 +43,19 @@ fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     assert_eq!(AOQ1_V4_HEADER_BYTES / 64, 3);
     // 1.5 x 128 B ARM64 cachelines: straddles a 128 B line by 64 B.
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 128, 64);
+    assert_ne!(aoq_wire::AOQ_PREFIX_LEN % 128, 0);
     assert_eq!(AOQ1_V4_HEADER_BYTES % 128, 64);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 128, AOQ1_V4_HEADER_BYTES % 128);
     assert_eq!((aoq_wire::AOQ_PREFIX_LEN + 127) / 128, 2);
     assert_eq!((AOQ1_V4_HEADER_BYTES + 127) / 128, 2);
     assert!(aoq_wire::AOQ_PREFIX_LEN < 256);
     assert_eq!(256 - aoq_wire::AOQ_PREFIX_LEN, 64);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN + 64, 256);
     assert_eq!(256 % 128, 0);
+    assert_eq!(4096 % aoq_wire::AOQ_PREFIX_LEN, 64);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN.count_ones(), 2);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN.trailing_zeros(), 6);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN.next_power_of_two(), 256);
 }
 
 #[test]
