@@ -9,6 +9,11 @@
 
 use affidavit_ring0::{ct_gmac_slot_admissible, ct_zero_pad_check, RefusalCode};
 
+pub use aoq_wire::{
+    validate_header_ct, AoqPrefix, WireError, AOQ_AAD_LEN, AOQ_CALVER_BCD, AOQ_MAGIC,
+    AOQ_MAX_PAYLOAD, AOQ_PREFIX_LEN, FLAG_KNOWN_MASK, PROFILE_CNSA2_NSS, PROFILE_EU_NATO_HYBRID,
+};
+
 /// `AoQ1 v4` header length: `192 B` (`3 × 64 B`).
 pub const AOQ1_V4_HEADER_BYTES: usize = aoq_wire::AOQ_PREFIX_LEN;
 const _: () = assert!(AOQ1_V4_HEADER_BYTES == aoq_wire::AOQ_PREFIX_LEN);
