@@ -389,6 +389,9 @@ fn validate_asset_common(a: &CbomAsset) -> Result<(), RefusalCode> {
 
 /// Emit schema-conformant `CycloneDX 1.7` / `1.6` CBOM JSON with explicit algorithm
 /// catalog entries and verified `dependencies[]` graph (`0xEB06` / `0xE549` / `0xE820`).
+///
+/// Note: CycloneDX `1.7` currently shares the `1.6` emitter pending offline
+/// CycloneDX 1.7 schema bundling.
 pub fn export_cbom_v2(
     spec_version: &str,
     expected_components: &[&str],
