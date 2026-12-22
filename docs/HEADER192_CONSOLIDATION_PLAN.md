@@ -102,3 +102,11 @@ All four structs share the length anchor `aoq_wire::AOQ_PREFIX_LEN == 192` (`3 Ã
 - **`DISASM_RC=0`:** Constant-time disassembly gate (`bin/check_ring0_ct_disasm.sh` / `bin/check_shamir_ct_disasm.sh`) must exit **`0` (`PASS`)** on the native non-LTO release artifact â€” no fake `PASS`, and exit codes `1` (`FAIL`), `2` (`ERROR`), `3` (`NOT_BUILT`), or `4` (`PARTIAL`) block landing.
 - **Red Witnesses (hermetic `env -i`):** Every migrated decoder must have paired negative tests exiting non-zero on `b"AOQ1"` magic, `calver != 0x2612_2100`, invalid `profile_id` (not `0x0014`/`0x0015`), unknown `flags`, non-`[A-Z0-9]{4}` `gleif_elf`, and `payload_len > 65_536`.
 - **Single-builder discipline:** Run all `cargo`, `anti-cheat scan`, and disassembly checks foregrounded one at a time under `build_ceiling = 1`.
+
+---
+
+## Tick-3 Verified Audit Findings
+
+- `crates/affidavit-wire/` has `11` tests (`0` reference `Aoq1Header192`).
+- Sole live Rust consumer of `Aoq1Header192`: `courts/affidavit-courts/tests/lifecycle_and_parity_courts.rs` (`build_archive`/`verify_frame` + 3 test functions).
+- `aoq1_v4_rfc.rs` lives at repo root `affidavit-core/src/aoq1_v4_rfc.rs` (2,049 lines, `3` tests, `AOQ1_V4_PREFIX_LEN = aoq_wire::AOQ_PREFIX_LEN`).

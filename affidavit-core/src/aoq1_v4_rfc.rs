@@ -29,6 +29,7 @@ pub const AOQ1_V4_MAGIC: [u8; 4] = *b"AOQ1";
 pub const AOQ1_V4_VERSION: u16 = 0x0004;
 /// Canonical 192-byte wire prefix length (`3 x 64B`).
 pub const AOQ1_V4_PREFIX_LEN: usize = aoq_wire::AOQ_PREFIX_LEN;
+const _: () = assert!(AOQ1_V4_PREFIX_LEN == 192);
 /// Maximum unpadded datagram payload length (`64 KiB`).
 pub const AOQ1_V4_MAX_PAYLOAD: usize = 65_536;
 /// Reconciled `PccfV2` seam length (`12 x 64B`).
