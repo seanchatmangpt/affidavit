@@ -116,3 +116,27 @@ fn aoq_prefix_256_byte_pad_is_exact_2_arm64_cachelines() {
     assert_eq!(padded % 128, 0);
     assert_eq!(padded / 128, 2);
 }
+
+#[test]
+fn aoq_prefix_stride_misalignment_boundaries() {
+    // Adjacent 192 B prefixes stay 64 B aligned, while 128 B alignment alternates.
+    for idx in 0..4 {
+        let offset = idx * aoq_wire::AOQ_PREFIX_LEN;
+        assert_eq!(offset % 64, 0);
+        assert_eq!(offset % 128, (idx % 2) * 64);
+    }
+    assert_eq!((2 * AOQ1_V4_HEADER_BYTES) % 128, 0);
+    assert_eq!(2 * aoq_wire::AOQ_PREFIX_LEN, 3 * 128);
+
+    // +/- 1 B from the 192 B prefix breaks both 64 B and 128 B alignment.
+    assert_eq!((aoq_wire::AOQ_PREFIX_LEN - 1) % 64, 63);
+    assert_eq!((aoq_wire::AOQ_PREFIX_LEN + 1) % 64, 1);
+    assert_eq!((aoq_wire::AOQ_PREFIX_LEN - 1) % 128, 63);
+    assert_eq!((aoq_wire::AOQ_PREFIX_LEN + 1) % 128, 65);
+
+    // 176 B AAD alone is misaligned to both 64 B and 128 B until the 16 B tag tail.
+    assert_eq!(aoq_wire::AOQ_AAD_LEN % 64, 48);
+    assert_eq!(aoq_wire::AOQ_AAD_LEN % 128, 48);
+    assert_ne!(aoq_wire::AOQ_AAD_LEN % 64, 0);
+    assert_ne!(aoq_wire::AOQ_AAD_LEN % 128, 0);
+}
