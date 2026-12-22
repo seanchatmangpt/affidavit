@@ -14,6 +14,8 @@ fn aoq_prefix_is_192_bytes_and_discloses_cacheline_alignment() {
     // 3 x 64 B x86_64 cachelines: exact multiple.
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 64, 0);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 64, 3);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 96, 0);
+    assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 96, 2);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 48, 0);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN / 48, 4);
     assert_eq!(aoq_wire::AOQ_PREFIX_LEN % 32, 0);
