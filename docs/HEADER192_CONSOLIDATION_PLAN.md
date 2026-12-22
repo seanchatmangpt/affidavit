@@ -12,9 +12,9 @@ All four structs share the length anchor `aoq_wire::AOQ_PREFIX_LEN == 192` (`3 Ã
 | Struct & Source Path | Spec / Role | Endianness | Magic & Discriminator | Integrity / Auth |
 | --- | --- | --- | --- | --- |
 | **`aoq_wire::AoqPrefix`** (**canonical**)<br>`smalt/crates/aoq-wire/src/lib.rs` | `AoQ v26.12.21` | Big-Endian | `b"AOQ\0"` (`0x00..0x04`) + `calver = 0x2612_2100` (`0x04..0x08`) | `16 B` AES-256-GMAC `prefix_tag` (`176 B` AAD) + `64 B` `slab_sha512`; zero `fnv1a32` |
-| **`affidavit_wire::Aoq1Header192`** (legacy)<br>`crates/affidavit-wire/src/lib.rs:138` | `PQC-CLM-RFC-0001` (Paper 1 `test_vectors.json` v3) | Big-Endian | `b"AOQ1"` (`0x00..0x04`) + `version = 0x0004` (`0x04..0x06`) | `chain_sha512` (`64 B`), `reserved[104]`; **no** `prefix_tag`, `aead_iv`, `gleif_elf`, `lease_nonce`, or `label_binding` |
-| **`affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix`** (legacy)<br>`affidavit-core/src/aoq1_v4_rfc.rs:465` | `AOQ1-V4-RFC-0001` | Big-Endian | `b"AOQ1"` (`0x00..0x04`) + `version = 0x0004` (`0x04..0x06`) | `prefix_tag` (`16 B`, `0..48 \|\| 64..192`) + `slab_sha512` (`64 B`) + `lease_nonce` (`32 B`) + `label_binding` (`32 B`) |
-| **`affidavit_core::aoq1_v4::Aoq1Header`** (legacy)<br>`affidavit-core/src/wire_formats.rs:609` | `v26.12.8` `AoQ1 v4` + `LOUP v2` | Little-Endian | `0x414F_5131` (LE `31 51 4F 41`) + `version = 4` | `64 B` header + `64 B` `LoupControl` + `64 B` `SHA-512` digest; non-cryptographic `fnv1a32` checksum |
+| **`affidavit_wire::Aoq1Header192`** (legacy)<br>`crates/affidavit-wire/src/lib.rs:141` | `PQC-CLM-RFC-0001` (Paper 1 `test_vectors.json` v3) | Big-Endian | `b"AOQ1"` (`0x00..0x04`) + `version = 0x0004` (`0x04..0x06`) | `chain_sha512` (`64 B`), `reserved[104]`; **no** `prefix_tag`, `aead_iv`, `gleif_elf`, `lease_nonce`, or `label_binding` |
+| **`affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix`** (legacy)<br>`affidavit-core/src/aoq1_v4_rfc.rs:466` | `AOQ1-V4-RFC-0001` | Big-Endian | `b"AOQ1"` (`0x00..0x04`) + `version = 0x0004` (`0x04..0x06`) | `prefix_tag` (`16 B`, `0..48 \|\| 64..192`) + `slab_sha512` (`64 B`) + `lease_nonce` (`32 B`) + `label_binding` (`32 B`) |
+| **`affidavit_core::aoq1_v4::Aoq1Header`** (legacy)<br>`affidavit-core/src/wire_formats.rs:611` | `v26.12.8` `AoQ1 v4` + `LOUP v2` | Little-Endian | `0x414F_5131` (LE `31 51 4F 41`) + `version = 4` | `64 B` header + `64 B` `LoupControl` + `64 B` `SHA-512` digest; non-cryptographic `fnv1a32` checksum |
 
 ---
 
@@ -107,6 +107,6 @@ All four structs share the length anchor `aoq_wire::AOQ_PREFIX_LEN == 192` (`3 Ã
 
 ## Tick-3 Verified Audit Findings
 
-- `crates/affidavit-wire/` has `11` tests (`0` reference `Aoq1Header192`).
+- `crates/affidavit-wire/` has `20` tests (`0` reference `Aoq1Header192`).
 - Sole live Rust consumer of `Aoq1Header192`: `courts/affidavit-courts/tests/lifecycle_and_parity_courts.rs` (`build_archive`/`verify_frame` + 3 test functions).
-- `aoq1_v4_rfc.rs` lives at repo root `affidavit-core/src/aoq1_v4_rfc.rs` (2,049 lines, `3` tests, `AOQ1_V4_PREFIX_LEN = aoq_wire::AOQ_PREFIX_LEN`).
+- `aoq1_v4_rfc.rs` lives at repo root `affidavit-core/src/aoq1_v4_rfc.rs` (2,146 lines, `4` tests, `AOQ1_V4_PREFIX_LEN = aoq_wire::AOQ_PREFIX_LEN`).

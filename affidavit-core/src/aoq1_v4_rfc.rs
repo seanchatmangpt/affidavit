@@ -536,6 +536,10 @@ impl Aoq1V4Prefix {
 
     /// Convert this compatibility prefix into canonical `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100` BE).
     /// Fails closed if `flags` exceeds the canonical 16-bit mask (`aoq_wire::FLAG_KNOWN_MASK`).
+    ///
+    /// **Security warning:** `prefix_tag` is zeroed rather than copied across incompatible wire
+    /// layouts. Callers MUST recompute the AES-256-GMAC tag over the target `aoq_wire::AoqPrefix`
+    /// layout's `176 B` AAD (`0x00..0x30 || 0x40..0xC0`) before emission or verification.
     pub fn to_aoq_wire_prefix(&self) -> RfcResult<aoq_wire::AoqPrefix> {
         let flags = u16::try_from(self.flags).map_err(|_| HexRefusal::DigestOrOidCanon)?;
         if (flags & !aoq_wire::FLAG_KNOWN_MASK) != 0 {
@@ -549,17 +553,21 @@ impl Aoq1V4Prefix {
             lease_epoch: self.lease_epoch,
             frame_seq: self.frame_seq,
             aead_iv: self.aead_iv,
-            prefix_tag: self.prefix_tag,
+            prefix_tag: [0u8; 16],
             slab_sha512: self.slab_sha512,
             lease_nonce: self.lease_nonce,
             label_binding: self.label_binding,
         })
     }
 
-    /// Construct this compatibility prefix from a canonical `aoq_wire::AoqPrefix`.
+    /// Construct this compatibility prefix (`b"AOQ1"` + `0x0004` BE) from a canonical `aoq_wire::AoqPrefix`.
+    ///
+    /// **Security warning:** `prefix_tag` is zeroed rather than copied across incompatible wire
+    /// layouts. Callers MUST recompute the AES-256-GMAC tag over `Aoq1V4Prefix`'s `176 B` AAD
+    /// (`bytes[0..48] || bytes[64..192]`) via [`Self::seal_prefix_tag`] before emission or verification.
     pub fn from_aoq_wire_prefix(p: &aoq_wire::AoqPrefix) -> Self {
         Self {
-            magic: aoq_wire::AOQ_MAGIC,
+            magic: AOQ1_V4_MAGIC,
             version: AOQ1_V4_VERSION,
             profile_id: p.profile_id,
             gleif_elf: p.gleif_elf,
@@ -568,7 +576,7 @@ impl Aoq1V4Prefix {
             frame_seq: p.frame_seq,
             flags: u32::from(p.flags),
             aead_iv: p.aead_iv,
-            prefix_tag: p.prefix_tag,
+            prefix_tag: [0u8; 16],
             slab_sha512: p.slab_sha512,
             lease_nonce: p.lease_nonce,
             label_binding: p.label_binding,
@@ -2092,7 +2100,7 @@ mod tests {
     #[test]
     fn aoq_wire_prefix_adapter_roundtrip_and_flag_refusal() {
         let p = Aoq1V4Prefix {
-            magic: aoq_wire::AOQ_MAGIC,
+            magic: AOQ1_V4_MAGIC,
             version: AOQ1_V4_VERSION,
             profile_id: aoq_wire::PROFILE_CNSA2_NSS,
             gleif_elf: *b"ABCD",
@@ -2107,8 +2115,17 @@ mod tests {
             label_binding: [0x55; 32],
         };
         let canon = p.to_aoq_wire_prefix().expect("valid flags convert");
-        let back = Aoq1V4Prefix::from_aoq_wire_prefix(&canon);
-        assert_eq!(back, p);
+        assert_eq!(canon.prefix_tag, [0u8; 16]);
+
+        let mut canon_tagged = canon;
+        canon_tagged.prefix_tag = [0x99; 16];
+        let back = Aoq1V4Prefix::from_aoq_wire_prefix(&canon_tagged);
+        assert_eq!(back.magic, AOQ1_V4_MAGIC);
+        assert_eq!(back.prefix_tag, [0u8; 16]);
+
+        let mut expected = p;
+        expected.prefix_tag = [0u8; 16];
+        assert_eq!(back, expected);
 
         // Red Witness 1: unknown flag bit inside u16 refused fail-closed.
         let mut bad_mask = p;
