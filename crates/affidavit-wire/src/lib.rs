@@ -129,13 +129,19 @@ impl Iv96 {
 }
 
 /// **Legacy / Deprecated:** `Aoq1Header192` is legacy/deprecated pending
-/// consolidation onto `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100`).
+/// consolidation via `affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix` (intermediate BE)
+/// onto canonical `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100`).
+/// See `docs/HEADER192_CONSOLIDATION_PLAN.md`.
 ///
 /// `PQC-CLM-RFC-0001` (Paper 1 `test_vectors.json` v3) 192-byte (`3 × 64 B`)
 /// big-endian wire header (`mode`/`slot`/`flags`/`payload_len`/`epoch`/`chain_sha512`/`reserved[104]`).
 ///
 /// NOT wire-compatible with `affidavit_core::aoq1_v4::Aoq1Header` (LE, `LOUP v2`)
 /// or `affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix` (BE, `AOQ1-V4-RFC-0001`).
+#[deprecated(
+    since = "26.12.21",
+    note = "Legacy PQC-CLM-RFC-0001 (Paper 1 v3) 192 B BE header; consolidate via affidavit_core::aoq1_v4_rfc::Aoq1V4Prefix onto canonical aoq_wire::AoqPrefix (b\"AOQ\\0\" + 0x2612_2100). See docs/HEADER192_CONSOLIDATION_PLAN.md."
+)]
 #[repr(C, align(64))]
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Aoq1Header192 {

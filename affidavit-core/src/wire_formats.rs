@@ -651,7 +651,15 @@ pub mod aoq1_v4 {
         Err(Refusal::Aoq1Invalid)
     }
 
-    /// FNV-1a 32-bit (non-cryptographic wire checksum).
+    /// FNV-1a 32-bit (non-cryptographic wire checksum for legacy `v26.12.8` `AoQ1 v4` + `LOUP v2` LE).
+    ///
+    /// Preserved for wire compatibility with `docs/sjira/v26.12.8/aoq-vectors/make_vectors.py`,
+    /// `src/handlers.rs:10567` (`aoq1_v4::decode`), and `tests/crypto_courts.rs:409` (`aoq1_weak`).
+    /// Canonical `aoq_wire::AoqPrefix` replaces this checksum with an AES-256-GMAC `prefix_tag`.
+    #[deprecated(
+        since = "26.12.21",
+        note = "Legacy non-cryptographic checksum for v26.12.8 AoQ1 v4 + LOUP v2 LE wire format only; migrate to canonical aoq_wire::AoqPrefix (AES-256-GMAC prefix_tag)."
+    )]
     pub fn fnv1a32(data: &[u8]) -> u32 {
         let mut h: u32 = 0x811C_9DC5;
         for b in data {
@@ -701,6 +709,8 @@ pub mod aoq1_v4 {
         if let Some(s) = c.get_mut(0x0C..0x10) {
             s.fill(0);
         }
+        // Kept as fnv1a32 to preserve v26.12.8 LE wire compatibility (see fnv1a32 deprecation note).
+        #[allow(deprecated)]
         fnv1a32(&c)
     }
 
