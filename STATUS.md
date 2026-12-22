@@ -1,10 +1,28 @@
 # Affidavit — Status Report
 
-**Date:** 2026-12-19  
-**Current version:** v26.12.19 (HEAD `08e93b0` + `v26.12.19` unification working tree; see `CHANGELOG.md`)  
+**Date:** 2026-12-22  
+**Current version:** v26.12.21 (annotated tag `v26.12.21` at `c077330`, `origin/main` `ahead = 0`; see `CHANGELOG.md`)  
 **Standing:** `PARTIAL_ALIVE`  
 **GA Eligibility:** `ga_eligible = false`  
+**Crypto Mode:** `SHA-512-CHAIN-PHASE0`  
+**DCAT Enabled:** `dcat_enabled = false`  
+**Deployment Scope:** `OWNED_LOCAL_UNPLUGGABLE_ONLY`  
 **Release Face:** `PAPER_FIRST_PRIVATE_IMPL` (`foss_steward_exemption_claimed = false`)
+
+## Current `v26.12.21` Snapshot
+
+| Area / Gate | Standing | Evidence & Verified Counts |
+| --- | --- | --- |
+| Annotated tag & trunk sync | ALIVE | Tag `v26.12.21` (`c077330`), `origin/main` `ahead = 0` |
+| `aoq_prefix_alignment` | PASS | `8/8` (incl. `256 B` 2-ARM64-cacheline pad test) |
+| Standing & honesty labels | ENFORCED | `PARTIAL_ALIVE` · `ga_eligible = false` · `SHA-512-CHAIN-PHASE0` · `dcat_enabled = false` · `OWNED_LOCAL_UNPLUGGABLE_ONLY` |
+
+---
+
+## Historical `v26.12.19` Snapshot (preserved)
+
+**Date:** 2026-12-19  
+**Version:** v26.12.19 (HEAD `08e93b0` + `v26.12.19` unification working tree; see `CHANGELOG.md`)  
 
 Counts and pass/fail figures below distinguish between checks executed directly in this session, static counts observed on disk, and `cargo` / `mix` gates not executed here. Run `just unify-gate` (`bin/verify_unified_v26_12_19.sh`) and `just validate` for full host execution. `wasm-strip` / `wasm-opt -Oz` are binary-density tools only and never provide secrecy.
 

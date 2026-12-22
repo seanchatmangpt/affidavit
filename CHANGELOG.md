@@ -2,6 +2,15 @@
 
 All notable changes to the Affidavit provenance layer are documented here.
 
+## [v26.12.21] - 2026-12-22
+
+**Standing:** `PARTIAL_ALIVE` · `ga_eligible = false` · `SHA-512-CHAIN-PHASE0` · `dcat_enabled = false` · `OWNED_LOCAL_UNPLUGGABLE_ONLY`
+
+### Changed
+- **Release tag:** Tagged `v26.12.21` on `main` (`c077330`, `ahead = 0`).
+- **Verification:** `aoq_prefix_alignment` `8/8` (incl. 256 B 2-ARM64-cacheline pad test).
+- **Preserved read-only:** Pre-existing `v26.12.19` untracked files and `affidavit_v26_12_19_seal.toml` (`0444`) preserved read-only.
+
 ## [26.12.19] - 2026-12-19
 
 **Standing:** `PARTIAL_ALIVE` · `ga_eligible = false` · `release_face_mode = PAPER_FIRST_PRIVATE_IMPL` · `foss_steward_exemption_claimed = false`

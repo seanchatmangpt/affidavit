@@ -1,5 +1,8 @@
 # `v26.12.21` Consumer Cutover & Deep-Audit Remediation Map
 
+> **Archival Status (`v26.12.21`):** Tagged `v26.12.21` release cut across 6 green repos — `chatman-lean-core` (`ef42a2c`), `smalt` (`22547b9c`), `planlaw` (`1b1c3ce`), `affidavit` (`c077330`), `cgap` (`49dc9402`), and `receipts` (`33a3575`).
+> **External Blockers:** `ggen` (`GH013`), `graphlaw` (`graphlaw_no_blake3_gate.sh` `RC=1`), and `ash_graphlaw` (`BLOCKED_MISSING_WASI_SDK`).
+
 **Status:** Planned follow-on roadmap after `affidavit v26.12.18` Phase 0 seal (`ga_eligible = false`).
 **Source:** Synthesized from the 10 Deep Search Skeptic Agents run on `2026-12-18` (trunk `main`, zero push).
 
