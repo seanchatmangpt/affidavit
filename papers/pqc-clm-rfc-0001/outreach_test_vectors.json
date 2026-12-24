@@ -1,0 +1,1402 @@
+{
+  "schema": "pqc-clm-rfc-0001.outreach-test-vectors/1",
+  "spec_ref": "PQC-CLM-RFC-0001",
+  "schema_ref": "schemas/outreach_signal_pack.schema.json",
+  "gate_ref": "crates/affidavit-cli/src/outreach/gate.rs",
+  "benchmark_protocol_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+  "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+  "ga_eligible": false,
+  "foss_steward_exemption_claimed": false,
+  "source_code_included": false,
+  "measured_baseline": {
+    "hardware_os": "Apple M3 Max, Darwin 27.2.0 arm64, 16 cores, cntfrq_el0 = 1000000000 Hz, OS-managed unlocked frequency",
+    "toolchain": "rustc 1.99.0-nightly (3d6c19bb9 2026-08-11), release (lto=true, codegen-units=1, panic=abort, strip=true)",
+    "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73",
+    "scope": "Standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload); excludes 768 B PccfV2, 4,800 B AOD2 footer/slab, SignedErl, key rotation, and EU/NATO hybrid SLH-DSA-SHA2-256s companion signature",
+    "n_365": {
+      "n": 365,
+      "io_write_us": 15441,
+      "io_read_us": 301,
+      "verify_loop_us": 89741,
+      "total_wall_us": 90043,
+      "frame_min_ns": 243875,
+      "frame_mean_ns": 245839,
+      "frame_p50_ns": 245583,
+      "frame_p95_ns": 248975,
+      "frame_p99_ns": 254027,
+      "frame_p999_ns": 261302,
+      "frame_max_ns": 262333,
+      "io_allocs": 1,
+      "loop_allocs": 0,
+      "loop_deallocs": 0,
+      "rss_after_case_kib": 7040,
+      "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+    },
+    "n_1000": {
+      "n": 1000,
+      "io_write_us": 7092,
+      "io_read_us": 620,
+      "verify_loop_us": 247347,
+      "total_wall_us": 247968,
+      "frame_min_ns": 243708,
+      "frame_mean_ns": 247315,
+      "frame_p50_ns": 245875,
+      "frame_p95_ns": 256041,
+      "frame_p99_ns": 266426,
+      "frame_p999_ns": 319298,
+      "frame_max_ns": 367708,
+      "io_allocs": 1,
+      "loop_allocs": 0,
+      "loop_deallocs": 0,
+      "rss_after_case_kib": 16592,
+      "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+    }
+  },
+  "positive_vectors": [
+    {
+      "id": "OTV-POS-01-NSS-0xE822",
+      "signal_code": "0xE822",
+      "refusal_code_u16": 59426,
+      "signal_name": "E822NonHsmLmsSigning",
+      "audience_persona": "NSS",
+      "routed_persona": "nss-defense",
+      "profile_oid": "urn:oid:1.3.6.1.4.1.0.20.1",
+      "expected_decision": "ADMIT",
+      "expected_refusal": "0x0000",
+      "enforcement_signal": {
+        "signal_id": "sig-otv-pos-01-nss-0xe822",
+        "refusal_code": 59426,
+        "boundary": "affidavit-hsm-pkcs11::admit_custody",
+        "subject_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA",
+        "observed_summary": "Refuses software stateful LMS signing under PHASE0_WORKSTATION with 0xE822; stateless LMS verification remains permitted in Historical Witness Mode (0x02).",
+        "standing": "PARTIAL_ALIVE",
+        "ga_eligible": false,
+        "measured_only": false,
+        "is_target_unverified": true
+      },
+      "signal_pack": {
+        "schema": "affidavit.outreach.signal_pack/1",
+        "artifact_kind": "signal_pack",
+        "pack_id": "pack-otv-pos-01-nss-0xe822",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "source_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA",
+        "benchmark_protocol_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xE822-NSS",
+          "condition": "Software stateful LMS signing admitted on PHASE0_WORKSTATION without returning 0xE822.",
+          "refusal_code": "0xE822",
+          "verification_command": "cargo test -p affidavit-courts --test red_witness_40 rw_aff_05",
+          "evidence_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA"
+        },
+        "signals": [
+          {
+            "signal_id": "sig-otv-pos-01-nss-0xe822",
+            "signal_kind": "refusal_witness",
+            "source_ref": "crates/affidavit-hsm-pkcs11/src/lib.rs",
+            "source_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA",
+            "statement": "Refuses software stateful LMS signing under PHASE0_WORKSTATION with 0xE822; stateless LMS verification remains permitted in Historical Witness Mode (0x02).",
+            "measurement_status": "STATIC_LAW"
+          },
+          {
+            "signal_id": "sig-otv-pos-01-nss-0xe822-bench",
+            "signal_kind": "benchmark_measurement",
+            "source_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+            "source_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "statement": "Standalone header chain N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.",
+            "measurement_status": "MEASURED",
+            "metrics": {
+              "n": 365,
+              "io_write_us": 15441,
+              "io_read_us": 301,
+              "verify_loop_us": 89741,
+              "total_wall_us": 90043,
+              "frame_min_ns": 243875,
+              "frame_mean_ns": 245839,
+              "frame_p50_ns": 245583,
+              "frame_p95_ns": 248975,
+              "frame_p99_ns": 254027,
+              "frame_p999_ns": 261302,
+              "frame_max_ns": 262333,
+              "io_allocs": 1,
+              "loop_allocs": 0,
+              "loop_deallocs": 0,
+              "rss_after_case_kib": 7040,
+              "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+            }
+          },
+          {
+            "signal_id": "sig-otv-pos-01-nss-0xe822-target",
+            "signal_kind": "target_boundary",
+            "source_ref": "papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md",
+            "source_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "statement": "Offline annual chain replay <= 5.0 s [TARGET] remains unverified pending full-layer qualification.",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ]
+      },
+      "outreach_asset": {
+        "schema": "affidavit.outreach.outreach_asset/1",
+        "artifact_kind": "outreach_asset",
+        "asset_id": "asset-otv-pos-01-nss-0xe822",
+        "channel": "security_advisory",
+        "audience": "CNSA 2.0 NSS System Engineers",
+        "title": "Hardware-Custody Enforcement for Stateful LMS Signing (0xE822)",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "signal_pack_digest_ni": "ni:///sha-512;QWqj5ZR_Spb5TXYzsws76WmHHT-DrHymOtrHkfitDdRAyUcmO6vw5vCNeTnqYFr4kXEjN7m4UM4bIBNJ9Aui9w",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xE822-NSS",
+          "condition": "Software stateful LMS signing admitted on PHASE0_WORKSTATION without returning 0xE822.",
+          "refusal_code": "0xE822",
+          "verification_command": "cargo test -p affidavit-courts --test red_witness_40 rw_aff_05",
+          "evidence_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA"
+        },
+        "claims": [
+          {
+            "claim_id": "claim-otv-pos-01-nss-0xe822-law",
+            "text": "Software stateful LMS signing is refused fail-closed with 0xE822 outside Tier-3 FIPS 140-3 HSM custody under PKCS#11 v3.2 / KMIP; Historical Witness Mode (0x02) permits stateless verification only (ga_eligible = false).",
+            "grounded_signal_id": "sig-otv-pos-01-nss-0xe822",
+            "evidence_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA",
+            "measurement_status": "STATIC_LAW",
+            "falsifier": {
+              "id": "FALSIFIER-0xE822-NSS",
+              "condition": "Software stateful LMS signing admitted on PHASE0_WORKSTATION without returning 0xE822.",
+              "refusal_code": "0xE822",
+              "verification_command": "cargo test -p affidavit-courts --test red_witness_40 rw_aff_05",
+              "evidence_digest_ni": "ni:///sha-512;0FG3PryWdRJdOHeGIJh-ObKBK9ct1Jbs4xhzpN0Kwyh0FemPUUGjJcaBtymnjXIdkDKugQQtlGL4MWCBKNBMIA"
+            }
+          },
+          {
+            "claim_id": "claim-otv-pos-01-nss-0xe822-bench",
+            "text": "Standalone header chain N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.",
+            "grounded_signal_id": "sig-otv-pos-01-nss-0xe822-bench",
+            "evidence_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "measurement_status": "MEASURED"
+          },
+          {
+            "claim_id": "claim-otv-pos-01-nss-0xe822-target",
+            "text": "Offline annual chain replay <= 5.0 s [TARGET] remains unverified pending full-layer qualification.",
+            "grounded_signal_id": "sig-otv-pos-01-nss-0xe822-target",
+            "evidence_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ],
+        "redaction_checks": {
+          "zero_encryption_source_code": true,
+          "zero_restricted_export_params": true,
+          "zero_client_names": true,
+          "zero_local_home_paths": true,
+          "zero_secrets": true,
+          "zero_banned_hype_claims": true
+        },
+        "review_status": "PENDING_HUMAN_REVIEW",
+        "asset_digest_ni": "ni:///sha-512;L69pmNrTk3EDz6iinpiaX3q4NaocZD1K-CGHYijivIY4_mlBCHBuXTJzsAUrq0dN0-L2zIRh-nP8lm0P_jR00w"
+      }
+    },
+    {
+      "id": "OTV-POS-02-EU-NATO-0xEB01",
+      "signal_code": "0xEB01",
+      "refusal_code_u16": 60161,
+      "signal_name": "EB01HqcApprovedModeBlocked",
+      "audience_persona": "EU/NATO",
+      "routed_persona": "eu-nato-hybrid",
+      "profile_oid": "urn:oid:1.3.6.1.4.1.0.20.2",
+      "expected_decision": "ADMIT",
+      "expected_refusal": "0x0000",
+      "enforcement_signal": {
+        "signal_id": "sig-otv-pos-02-eu-nato-0xeb01",
+        "refusal_code": 60161,
+        "boundary": "affidavit-crypto-agility::admit_backup_slot_for_profile",
+        "subject_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg",
+        "observed_summary": "Refuses HQC-256 Approved Mode admission with 0xEB01 while FIPS_207_FINALIZED = false, keeping FRODOKEM_1344_AES active with SP 800-56C SS_approved || SS_aux ordering.",
+        "standing": "PARTIAL_ALIVE",
+        "ga_eligible": false,
+        "measured_only": false,
+        "is_target_unverified": true
+      },
+      "signal_pack": {
+        "schema": "affidavit.outreach.signal_pack/1",
+        "artifact_kind": "signal_pack",
+        "pack_id": "pack-otv-pos-02-eu-nato-0xeb01",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "source_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg",
+        "benchmark_protocol_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB01-EUNATO",
+          "condition": "Hqc256V51 admitted under approved_mode = true while FIPS_207_FINALIZED = false.",
+          "refusal_code": "0xEB01",
+          "verification_command": "cargo test -p affidavit-courts --test red_witness_40",
+          "evidence_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg"
+        },
+        "signals": [
+          {
+            "signal_id": "sig-otv-pos-02-eu-nato-0xeb01",
+            "signal_kind": "refusal_witness",
+            "source_ref": "crates/affidavit-crypto-agility/src/lib.rs",
+            "source_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg",
+            "statement": "Refuses HQC-256 Approved Mode admission with 0xEB01 while FIPS_207_FINALIZED = false, keeping FRODOKEM_1344_AES active with SP 800-56C SS_approved || SS_aux ordering.",
+            "measurement_status": "STATIC_LAW"
+          },
+          {
+            "signal_id": "sig-otv-pos-02-eu-nato-0xeb01-bench",
+            "signal_kind": "benchmark_measurement",
+            "source_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+            "source_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "statement": "Standalone header chain N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs.",
+            "measurement_status": "MEASURED",
+            "metrics": {
+              "n": 1000,
+              "io_write_us": 7092,
+              "io_read_us": 620,
+              "verify_loop_us": 247347,
+              "total_wall_us": 247968,
+              "frame_min_ns": 243708,
+              "frame_mean_ns": 247315,
+              "frame_p50_ns": 245875,
+              "frame_p95_ns": 256041,
+              "frame_p99_ns": 266426,
+              "frame_p999_ns": 319298,
+              "frame_max_ns": 367708,
+              "io_allocs": 1,
+              "loop_allocs": 0,
+              "loop_deallocs": 0,
+              "rss_after_case_kib": 16592,
+              "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+            }
+          },
+          {
+            "signal_id": "sig-otv-pos-02-eu-nato-0xeb01-target",
+            "signal_kind": "target_boundary",
+            "source_ref": "papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md",
+            "source_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "statement": "EU/NATO hybrid SLH-DSA-SHA2-256s companion signature throughput [TARGET] remains unmeasured.",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ]
+      },
+      "outreach_asset": {
+        "schema": "affidavit.outreach.outreach_asset/1",
+        "artifact_kind": "outreach_asset",
+        "asset_id": "asset-otv-pos-02-eu-nato-0xeb01",
+        "channel": "executive_brief",
+        "audience": "EU CRA and European Hybrid PQC Architects",
+        "title": "Compile-Time Backup KEM Gate Under Profile 0.20.2 (0xEB01)",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "signal_pack_digest_ni": "ni:///sha-512;VRhXYNdMGLhNPni7GmqNaEPMmbCxHbxGCLMMrtUcqxpNnAgZEWPeuFz3oSUC4HKFtDs0O97236IuD29BWaGQwA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB01-EUNATO",
+          "condition": "Hqc256V51 admitted under approved_mode = true while FIPS_207_FINALIZED = false.",
+          "refusal_code": "0xEB01",
+          "verification_command": "cargo test -p affidavit-courts --test red_witness_40",
+          "evidence_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg"
+        },
+        "claims": [
+          {
+            "claim_id": "claim-otv-pos-02-eu-nato-0xeb01-law",
+            "text": "Profile urn:oid:1.3.6.1.4.1.0.20.2 enforces 0xEB01 on HQC-256 Approved Mode claims while FIPS_207_FINALIZED = false and retains FRODOKEM_1344_AES as the active non-lattice backup KEM (foss_steward_exemption_claimed = false, ga_eligible = false).",
+            "grounded_signal_id": "sig-otv-pos-02-eu-nato-0xeb01",
+            "evidence_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg",
+            "measurement_status": "STATIC_LAW",
+            "falsifier": {
+              "id": "FALSIFIER-0xEB01-EUNATO",
+              "condition": "Hqc256V51 admitted under approved_mode = true while FIPS_207_FINALIZED = false.",
+              "refusal_code": "0xEB01",
+              "verification_command": "cargo test -p affidavit-courts --test red_witness_40",
+              "evidence_digest_ni": "ni:///sha-512;2J8-prA16so53kBhS6tBW97tdOen-gELonMODW-crFEQFnDvWm00Gk4mEszvFe8OqoTHogXPYmW8vorQIB0yOg"
+            }
+          },
+          {
+            "claim_id": "claim-otv-pos-02-eu-nato-0xeb01-bench",
+            "text": "Standalone header chain N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs.",
+            "grounded_signal_id": "sig-otv-pos-02-eu-nato-0xeb01-bench",
+            "evidence_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "measurement_status": "MEASURED"
+          },
+          {
+            "claim_id": "claim-otv-pos-02-eu-nato-0xeb01-target",
+            "text": "EU/NATO hybrid SLH-DSA-SHA2-256s companion signature throughput [TARGET] remains unmeasured.",
+            "grounded_signal_id": "sig-otv-pos-02-eu-nato-0xeb01-target",
+            "evidence_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ],
+        "redaction_checks": {
+          "zero_encryption_source_code": true,
+          "zero_restricted_export_params": true,
+          "zero_client_names": true,
+          "zero_local_home_paths": true,
+          "zero_secrets": true,
+          "zero_banned_hype_claims": true
+        },
+        "review_status": "PENDING_HUMAN_REVIEW",
+        "asset_digest_ni": "ni:///sha-512;zYLxatgo0A7amE7xGyoUdfHg9Q8I2PXd4twDutXPDm69Y2ZD3E6Jpn7yylYOy_Yad6gygN9DmGWlkPSLv5ljGg"
+      }
+    },
+    {
+      "id": "OTV-POS-03-EDGE-TLS-0xEB0A",
+      "signal_code": "0xEB0A",
+      "refusal_code_u16": 60170,
+      "signal_name": "EB0AEdgeTransportViolation",
+      "audience_persona": "Edge TLS",
+      "routed_persona": "edge-tls-sre",
+      "profile_oid": "urn:oid:1.3.6.1.4.1.0.20.3",
+      "expected_decision": "ADMIT",
+      "expected_refusal": "0x0000",
+      "enforcement_signal": {
+        "signal_id": "sig-otv-pos-03-edge-tls-0xeb0a",
+        "refusal_code": 60170,
+        "boundary": "affidavit-transport-gate::check_openssl_version_str",
+        "subject_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA",
+        "observed_summary": "Quarantines public-edge TLS under profile 0.20.3, requiring OpenSSL >= 3.5.6 LTS (or 4.0/4.1) and refusing branch 3.6, alternate TLS libraries, and ECDSA P-256 CA roots on/after 2027-03-15 with 0xEB0A.",
+        "standing": "PARTIAL_ALIVE",
+        "ga_eligible": false,
+        "measured_only": false,
+        "is_target_unverified": true
+      },
+      "signal_pack": {
+        "schema": "affidavit.outreach.signal_pack/1",
+        "artifact_kind": "signal_pack",
+        "pack_id": "pack-otv-pos-03-edge-tls-0xeb0a",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "source_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA",
+        "benchmark_protocol_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB0A-EDGETLS",
+          "condition": "OpenSSL 3.6.0 or P-256 CA root on 2027-03-15 admitted without 0xEB0A refusal.",
+          "refusal_code": "0xEB0A",
+          "verification_command": "cargo test -p affidavit-transport-gate",
+          "evidence_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA"
+        },
+        "signals": [
+          {
+            "signal_id": "sig-otv-pos-03-edge-tls-0xeb0a",
+            "signal_kind": "refusal_witness",
+            "source_ref": "crates/affidavit-transport-gate/src/lib.rs",
+            "source_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA",
+            "statement": "Quarantines public-edge TLS under profile 0.20.3, requiring OpenSSL >= 3.5.6 LTS (or 4.0/4.1) and refusing branch 3.6, alternate TLS libraries, and ECDSA P-256 CA roots on/after 2027-03-15 with 0xEB0A.",
+            "measurement_status": "STATIC_LAW"
+          },
+          {
+            "signal_id": "sig-otv-pos-03-edge-tls-0xeb0a-bench",
+            "signal_kind": "benchmark_measurement",
+            "source_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+            "source_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "statement": "Standalone header chain N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.",
+            "measurement_status": "MEASURED",
+            "metrics": {
+              "n": 365,
+              "io_write_us": 15441,
+              "io_read_us": 301,
+              "verify_loop_us": 89741,
+              "total_wall_us": 90043,
+              "frame_min_ns": 243875,
+              "frame_mean_ns": 245839,
+              "frame_p50_ns": 245583,
+              "frame_p95_ns": 248975,
+              "frame_p99_ns": 254027,
+              "frame_p999_ns": 261302,
+              "frame_max_ns": 262333,
+              "io_allocs": 1,
+              "loop_allocs": 0,
+              "loop_deallocs": 0,
+              "rss_after_case_kib": 7040,
+              "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+            }
+          },
+          {
+            "signal_id": "sig-otv-pos-03-edge-tls-0xeb0a-target",
+            "signal_kind": "target_boundary",
+            "source_ref": "papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md",
+            "source_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "statement": "End-to-end edge TLS handshake overhead with quarantined stream transport [TARGET] remains unmeasured.",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ]
+      },
+      "outreach_asset": {
+        "schema": "affidavit.outreach.outreach_asset/1",
+        "artifact_kind": "outreach_asset",
+        "asset_id": "asset-otv-pos-03-edge-tls-0xeb0a",
+        "channel": "security_advisory",
+        "audience": "Edge TLS and Site Reliability Engineering Teams",
+        "title": "Quarantined Profile 0.20.3 OpenSSL and P-256 CA Cutoff Gate (0xEB0A)",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "signal_pack_digest_ni": "ni:///sha-512;85UCsezLugbAXZ-fNrsIoL_tO9cksVEfVSUg-Xeg1L_lGqPrqYc7QnNLqjI8ySd6elXsv_g9u5iWw3dLL3CWQg",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB0A-EDGETLS",
+          "condition": "OpenSSL 3.6.0 or P-256 CA root on 2027-03-15 admitted without 0xEB0A refusal.",
+          "refusal_code": "0xEB0A",
+          "verification_command": "cargo test -p affidavit-transport-gate",
+          "evidence_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA"
+        },
+        "claims": [
+          {
+            "claim_id": "claim-otv-pos-03-edge-tls-0xeb0a-law",
+            "text": "Profile 0.20.3 edge transport validation refuses OpenSSL branch 3.6, pre-releases, non-OpenSSL stacks, and P-256 CA roots on or after 2027-03-15 with 0xEB0A (ga_eligible = false).",
+            "grounded_signal_id": "sig-otv-pos-03-edge-tls-0xeb0a",
+            "evidence_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA",
+            "measurement_status": "STATIC_LAW",
+            "falsifier": {
+              "id": "FALSIFIER-0xEB0A-EDGETLS",
+              "condition": "OpenSSL 3.6.0 or P-256 CA root on 2027-03-15 admitted without 0xEB0A refusal.",
+              "refusal_code": "0xEB0A",
+              "verification_command": "cargo test -p affidavit-transport-gate",
+              "evidence_digest_ni": "ni:///sha-512;cwsTaF99_hTDGmHP9U44l5_efGyR8y5LrZWl7Xj3y2AIGQ00PQXb5ukiUgKocPW94_QsS39KCMTyTwKjOTwVyA"
+            }
+          },
+          {
+            "claim_id": "claim-otv-pos-03-edge-tls-0xeb0a-bench",
+            "text": "Standalone header chain N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.",
+            "grounded_signal_id": "sig-otv-pos-03-edge-tls-0xeb0a-bench",
+            "evidence_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "measurement_status": "MEASURED"
+          },
+          {
+            "claim_id": "claim-otv-pos-03-edge-tls-0xeb0a-target",
+            "text": "End-to-end edge TLS handshake overhead with quarantined stream transport [TARGET] remains unmeasured.",
+            "grounded_signal_id": "sig-otv-pos-03-edge-tls-0xeb0a-target",
+            "evidence_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ],
+        "redaction_checks": {
+          "zero_encryption_source_code": true,
+          "zero_restricted_export_params": true,
+          "zero_client_names": true,
+          "zero_local_home_paths": true,
+          "zero_secrets": true,
+          "zero_banned_hype_claims": true
+        },
+        "review_status": "PENDING_HUMAN_REVIEW",
+        "asset_digest_ni": "ni:///sha-512;YfsbIuhCndCq_w5or9iPb2MA1wUCzaLg7-Brf1CVrnMfmdwjxbXKWoRwoqldhPecZVXwkHuge_bJgREhjAlZcw"
+      }
+    },
+    {
+      "id": "OTV-POS-04-APPSEC-CBOM-0xEB09",
+      "signal_code": "0xEB09",
+      "refusal_code_u16": 60169,
+      "signal_name": "EB09ConsumerDirectCryptoDep",
+      "audience_persona": "AppSec CBOM",
+      "routed_persona": "enterprise-appsec",
+      "profile_oid": "urn:oid:1.3.6.1.4.1.0.20.2",
+      "expected_decision": "ADMIT",
+      "expected_refusal": "0x0000",
+      "enforcement_signal": {
+        "signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09",
+        "refusal_code": 60169,
+        "boundary": "affidavit-cli::check_consumer_crypto_deps",
+        "subject_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg",
+        "observed_summary": "Enforces consumer_direct_crypto_deps_allowed = 0 with refusal 0xEB09 and produces deterministic secret-free CycloneDX 1.7 / 1.6 CBOMs with RFC 9562 UUIDv8 serial numbers.",
+        "standing": "PARTIAL_ALIVE",
+        "ga_eligible": false,
+        "measured_only": false,
+        "is_target_unverified": true
+      },
+      "signal_pack": {
+        "schema": "affidavit.outreach.signal_pack/1",
+        "artifact_kind": "signal_pack",
+        "pack_id": "pack-otv-pos-04-appsec-cbom-0xeb09",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "source_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg",
+        "benchmark_protocol_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB09-CBOM",
+          "condition": "Consumer manifest referencing direct external crypto crates admitted without 0xEB09.",
+          "refusal_code": "0xEB09",
+          "verification_command": "cargo test -p affidavit-cli",
+          "evidence_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg"
+        },
+        "signals": [
+          {
+            "signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09",
+            "signal_kind": "refusal_witness",
+            "source_ref": "crates/affidavit-cli/src/lib.rs",
+            "source_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg",
+            "statement": "Enforces consumer_direct_crypto_deps_allowed = 0 with refusal 0xEB09 and produces deterministic secret-free CycloneDX 1.7 / 1.6 CBOMs with RFC 9562 UUIDv8 serial numbers.",
+            "measurement_status": "STATIC_LAW"
+          },
+          {
+            "signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09-bench",
+            "signal_kind": "benchmark_measurement",
+            "source_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+            "source_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "statement": "Standalone header chain N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs.",
+            "measurement_status": "MEASURED",
+            "metrics": {
+              "n": 1000,
+              "io_write_us": 7092,
+              "io_read_us": 620,
+              "verify_loop_us": 247347,
+              "total_wall_us": 247968,
+              "frame_min_ns": 243708,
+              "frame_mean_ns": 247315,
+              "frame_p50_ns": 245875,
+              "frame_p95_ns": 256041,
+              "frame_p99_ns": 266426,
+              "frame_p999_ns": 319298,
+              "frame_max_ns": 367708,
+              "io_allocs": 1,
+              "loop_allocs": 0,
+              "loop_deallocs": 0,
+              "rss_after_case_kib": 16592,
+              "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+            }
+          },
+          {
+            "signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09-target",
+            "signal_kind": "target_boundary",
+            "source_ref": "papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md",
+            "source_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "statement": "Portable verification WASM artifact <= 512 KiB and <= 64 traps [TARGET] remain unverified provisional ceilings.",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ]
+      },
+      "outreach_asset": {
+        "schema": "affidavit.outreach.outreach_asset/1",
+        "artifact_kind": "outreach_asset",
+        "asset_id": "asset-otv-pos-04-appsec-cbom-0xeb09",
+        "channel": "paper_brief",
+        "audience": "Application Security and CycloneDX CBOM Governance Teams",
+        "title": "Consumer Crypto Dependency Fencing and CycloneDX 1.7 Emission (0xEB09)",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "signal_pack_digest_ni": "ni:///sha-512;aSYQdKSQH1GKmNOLn9hLE7PH1WR8F7MtI4wp3MV7fY6MglSpZVRu42kHIf8-FKlqUDaJyk5QSl-7gY_0SHISvw",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB09-CBOM",
+          "condition": "Consumer manifest referencing direct external crypto crates admitted without 0xEB09.",
+          "refusal_code": "0xEB09",
+          "verification_command": "cargo test -p affidavit-cli",
+          "evidence_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg"
+        },
+        "claims": [
+          {
+            "claim_id": "claim-otv-pos-04-appsec-cbom-0xeb09-law",
+            "text": "Static manifest and lockfile gates refuse direct external cryptographic dependencies in consumer packages with 0xEB09 while CycloneDX 1.7 CBOM emission omits all secret material (ga_eligible = false).",
+            "grounded_signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09",
+            "evidence_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg",
+            "measurement_status": "STATIC_LAW",
+            "falsifier": {
+              "id": "FALSIFIER-0xEB09-CBOM",
+              "condition": "Consumer manifest referencing direct external crypto crates admitted without 0xEB09.",
+              "refusal_code": "0xEB09",
+              "verification_command": "cargo test -p affidavit-cli",
+              "evidence_digest_ni": "ni:///sha-512;3EK0erV-6wqTwWxOOTYYuEb7gbG9tgpfPSztxGLg84g4aY8blRpen6HvvED9dFWZWIqPeScH4yjDgBywE9x4Kg"
+            }
+          },
+          {
+            "claim_id": "claim-otv-pos-04-appsec-cbom-0xeb09-bench",
+            "text": "Standalone header chain N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs.",
+            "grounded_signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09-bench",
+            "evidence_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "measurement_status": "MEASURED"
+          },
+          {
+            "claim_id": "claim-otv-pos-04-appsec-cbom-0xeb09-target",
+            "text": "Portable verification WASM artifact <= 512 KiB and <= 64 traps [TARGET] remain unverified provisional ceilings.",
+            "grounded_signal_id": "sig-otv-pos-04-appsec-cbom-0xeb09-target",
+            "evidence_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ],
+        "redaction_checks": {
+          "zero_encryption_source_code": true,
+          "zero_restricted_export_params": true,
+          "zero_client_names": true,
+          "zero_local_home_paths": true,
+          "zero_secrets": true,
+          "zero_banned_hype_claims": true
+        },
+        "review_status": "PENDING_HUMAN_REVIEW",
+        "asset_digest_ni": "ni:///sha-512;K8z_yPbqtbZoyFeEaw0TS0hY1R7c83rIgb43jE17OfoRRPHEUZxoekUjqU8xAbqI0P1DbBopcyOgva4MTvCp0Q"
+      }
+    },
+    {
+      "id": "OTV-POS-05-KEY-CUSTODIAN-0xEB03",
+      "signal_code": "0xEB03",
+      "refusal_code_u16": 60163,
+      "signal_name": "EB03RotationOrIvRekey",
+      "audience_persona": "Key Custodian",
+      "routed_persona": "key-custodian",
+      "profile_oid": "urn:oid:1.3.6.1.4.1.0.20.2",
+      "expected_decision": "ADMIT",
+      "expected_refusal": "0x0000",
+      "enforcement_signal": {
+        "signal_id": "sig-otv-pos-05-key-custodian-0xeb03",
+        "refusal_code": 60163,
+        "boundary": "affidavit-wire::Iv96",
+        "subject_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA",
+        "observed_summary": "Enforces 96-bit nonce layout salt_be32 || ((seq << 5) | slot)_be64 with salt != 0, slot < 32, seq < 2^59, and strictly increasing epoch salt on cold .aod remount (0xEB03).",
+        "standing": "PARTIAL_ALIVE",
+        "ga_eligible": false,
+        "measured_only": false,
+        "is_target_unverified": true
+      },
+      "signal_pack": {
+        "schema": "affidavit.outreach.signal_pack/1",
+        "artifact_kind": "signal_pack",
+        "pack_id": "pack-otv-pos-05-key-custodian-0xeb03",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "source_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA",
+        "benchmark_protocol_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB03-IV96",
+          "condition": "Zero salt, slot 32, or non-increasing cold-mount salt admitted without 0xEB03.",
+          "refusal_code": "0xEB03",
+          "verification_command": "cargo test -p affidavit-courts --test lifecycle_and_parity_courts paper1_tv_iv96",
+          "evidence_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA"
+        },
+        "signals": [
+          {
+            "signal_id": "sig-otv-pos-05-key-custodian-0xeb03",
+            "signal_kind": "refusal_witness",
+            "source_ref": "crates/affidavit-wire/src/lib.rs",
+            "source_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA",
+            "statement": "Enforces 96-bit nonce layout salt_be32 || ((seq << 5) | slot)_be64 with salt != 0, slot < 32, seq < 2^59, and strictly increasing epoch salt on cold .aod remount (0xEB03).",
+            "measurement_status": "STATIC_LAW"
+          },
+          {
+            "signal_id": "sig-otv-pos-05-key-custodian-0xeb03-bench",
+            "signal_kind": "benchmark_measurement",
+            "source_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+            "source_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "statement": "Standalone header chain N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.",
+            "measurement_status": "MEASURED",
+            "metrics": {
+              "n": 365,
+              "io_write_us": 15441,
+              "io_read_us": 301,
+              "verify_loop_us": 89741,
+              "total_wall_us": 90043,
+              "frame_min_ns": 243875,
+              "frame_mean_ns": 245839,
+              "frame_p50_ns": 245583,
+              "frame_p95_ns": 248975,
+              "frame_p99_ns": 254027,
+              "frame_p999_ns": 261302,
+              "frame_max_ns": 262333,
+              "io_allocs": 1,
+              "loop_allocs": 0,
+              "loop_deallocs": 0,
+              "rss_after_case_kib": 7040,
+              "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+            }
+          },
+          {
+            "signal_id": "sig-otv-pos-05-key-custodian-0xeb03-target",
+            "signal_kind": "target_boundary",
+            "source_ref": "papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md",
+            "source_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "statement": "Full 4,800 B AOD2 archival countersignature and key-rotation latency [TARGET] remain unmeasured.",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ]
+      },
+      "outreach_asset": {
+        "schema": "affidavit.outreach.outreach_asset/1",
+        "artifact_kind": "outreach_asset",
+        "asset_id": "asset-otv-pos-05-key-custodian-0xeb03",
+        "channel": "technical_blog",
+        "audience": "Cryptographic Key Custodians and Archive Operators",
+        "title": "IV_96 Slot/Sequence Bounds and Cold-Mount Salt Monotonicity (0xEB03)",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "signal_pack_digest_ni": "ni:///sha-512;L1XryJ3cmmtSGIIsfOS9mJWTJVAUvDlU-0ucxMeKH3YLJF63349gIlMrVVpM0BJcfjjBMhTSUudYkfaEYZglGA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xEB03-IV96",
+          "condition": "Zero salt, slot 32, or non-increasing cold-mount salt admitted without 0xEB03.",
+          "refusal_code": "0xEB03",
+          "verification_command": "cargo test -p affidavit-courts --test lifecycle_and_parity_courts paper1_tv_iv96",
+          "evidence_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA"
+        },
+        "claims": [
+          {
+            "claim_id": "claim-otv-pos-05-key-custodian-0xeb03-law",
+            "text": "Iv96 validation rejects zero salt, slot >= 32, sequence overflow >= 2^59, and non-increasing cold-mount rekey salts with 0xEB03 (ga_eligible = false).",
+            "grounded_signal_id": "sig-otv-pos-05-key-custodian-0xeb03",
+            "evidence_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA",
+            "measurement_status": "STATIC_LAW",
+            "falsifier": {
+              "id": "FALSIFIER-0xEB03-IV96",
+              "condition": "Zero salt, slot 32, or non-increasing cold-mount salt admitted without 0xEB03.",
+              "refusal_code": "0xEB03",
+              "verification_command": "cargo test -p affidavit-courts --test lifecycle_and_parity_courts paper1_tv_iv96",
+              "evidence_digest_ni": "ni:///sha-512;Kq8YZWLWOQ1ZxEuUUbJ3dpCcOImISwxfE9nuwy_8YWE5Tu8bvjgRm9bX-T4D8wHGzmHg8O2zAuc7OB-yK6DgtA"
+            }
+          },
+          {
+            "claim_id": "claim-otv-pos-05-key-custodian-0xeb03-bench",
+            "text": "Standalone header chain N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.",
+            "grounded_signal_id": "sig-otv-pos-05-key-custodian-0xeb03-bench",
+            "evidence_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "measurement_status": "MEASURED"
+          },
+          {
+            "claim_id": "claim-otv-pos-05-key-custodian-0xeb03-target",
+            "text": "Full 4,800 B AOD2 archival countersignature and key-rotation latency [TARGET] remain unmeasured.",
+            "grounded_signal_id": "sig-otv-pos-05-key-custodian-0xeb03-target",
+            "evidence_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ],
+        "redaction_checks": {
+          "zero_encryption_source_code": true,
+          "zero_restricted_export_params": true,
+          "zero_client_names": true,
+          "zero_local_home_paths": true,
+          "zero_secrets": true,
+          "zero_banned_hype_claims": true
+        },
+        "review_status": "PENDING_HUMAN_REVIEW",
+        "asset_digest_ni": "ni:///sha-512;KoEBfFTdXzuyqwv5sqfCaKSXLXNd9FErrjGhU23ZnTR6AKBZ3l6m7T331XLuJ0rRYQyvOi7Uza11vb36ZcZPFA"
+      }
+    },
+    {
+      "id": "OTV-POS-06-EVALUATOR-0xE811",
+      "signal_code": "0xE811",
+      "refusal_code_u16": 59409,
+      "signal_name": "E811ManifestDrift",
+      "audience_persona": "SbirEvaluator",
+      "routed_persona": "SbirEvaluator",
+      "profile_oid": "urn:oid:1.3.6.1.4.1.0.20.2",
+      "expected_decision": "ADMIT",
+      "expected_refusal": "0x0000",
+      "enforcement_signal": {
+        "signal_id": "sig-otv-pos-06-evaluator-0xe811",
+        "refusal_code": 59409,
+        "boundary": "affidavit-cli::verify_manifest_seal_with_rules",
+        "subject_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ",
+        "observed_summary": "Detects any byte drift across projected TOML manifest, source ontology TTL, or graphlaw N3 rules against sealed 100-char ni:///sha-512; URIs with refusal 0xE811.",
+        "standing": "PARTIAL_ALIVE",
+        "ga_eligible": false,
+        "measured_only": false,
+        "is_target_unverified": true
+      },
+      "signal_pack": {
+        "schema": "affidavit.outreach.signal_pack/1",
+        "artifact_kind": "signal_pack",
+        "pack_id": "pack-otv-pos-06-evaluator-0xe811",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "source_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ",
+        "benchmark_protocol_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xE811-EVALUATOR",
+          "condition": "Single-byte mutation in projected TOML manifest or ontology admitted without 0xE811.",
+          "refusal_code": "0xE811",
+          "verification_command": "cargo run -p affidavit-cli --bin affi-v26-12-18 -- verify-manifest ontology/affidavit_v26_12_18.ttl rules/affidavit_v26_12_18_ifr.n3 config/affidavit_v26_12_18_manifest.toml",
+          "evidence_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ"
+        },
+        "signals": [
+          {
+            "signal_id": "sig-otv-pos-06-evaluator-0xe811",
+            "signal_kind": "refusal_witness",
+            "source_ref": "config/affidavit_v26_12_18_manifest.toml",
+            "source_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ",
+            "statement": "Detects any byte drift across projected TOML manifest, source ontology TTL, or graphlaw N3 rules against sealed 100-char ni:///sha-512; URIs with refusal 0xE811.",
+            "measurement_status": "STATIC_LAW"
+          },
+          {
+            "signal_id": "sig-otv-pos-06-evaluator-0xe811-bench",
+            "signal_kind": "benchmark_measurement",
+            "source_ref": "papers/pqc-clm-rfc-0001/benchmark_protocol.md",
+            "source_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "statement": "Standalone header chain N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs.",
+            "measurement_status": "MEASURED",
+            "metrics": {
+              "n": 1000,
+              "io_write_us": 7092,
+              "io_read_us": 620,
+              "verify_loop_us": 247347,
+              "total_wall_us": 247968,
+              "frame_min_ns": 243708,
+              "frame_mean_ns": 247315,
+              "frame_p50_ns": 245875,
+              "frame_p95_ns": 256041,
+              "frame_p99_ns": 266426,
+              "frame_p999_ns": 319298,
+              "frame_max_ns": 367708,
+              "io_allocs": 1,
+              "loop_allocs": 0,
+              "loop_deallocs": 0,
+              "rss_after_case_kib": 16592,
+              "binary_sha512": "0e5a16636a5544ad30302254603737e9ccee7cc1abef1d18919c68b9770c26074c5a54e06c22ce9341261f88f5ad2764791f4d76dcc7f09371c018ac694bba73"
+            }
+          },
+          {
+            "signal_id": "sig-otv-pos-06-evaluator-0xe811-target",
+            "signal_kind": "target_boundary",
+            "source_ref": "papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md",
+            "source_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "statement": "Cold-cache F_NOCACHE/O_DIRECT and external qualification replay [TARGET] remain unverified.",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ]
+      },
+      "outreach_asset": {
+        "schema": "affidavit.outreach.outreach_asset/1",
+        "artifact_kind": "outreach_asset",
+        "asset_id": "asset-otv-pos-06-evaluator-0xe811",
+        "channel": "procurement_faq",
+        "audience": "Technical Assurance and Manifest Seal Evaluators (SbirEvaluator)",
+        "title": "Manifest Digest Drift Refusal and Private-Implementation Standing (0xE811)",
+        "created_utc": "2026-12-19T18:36:34Z",
+        "signal_pack_digest_ni": "ni:///sha-512;_5B5Ruf_VC9_oLd8y9ZHXGyjLZAEwHBvE05RTNdIEcpIc_ArDmajl26bjNVLeOkGury33y_s6PLHgELlD7Grdw",
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "human_review_required": true,
+        "foss_steward_exemption_claimed": false,
+        "standing": "PARTIAL_ALIVE",
+        "honesty_ceiling": {
+          "max_standing": "PARTIAL_ALIVE",
+          "measured_scope": "Apple M3 Max (Darwin 27.2.0 arm64, 16 cores, rustc 1.99.0-nightly 3d6c19bb9, release, air-gapped): standalone ML-DSA-87 + AES-256-GMAC + SHA-512 chain + 192 B AoQ1 header (4,847 B/record, 0 B payload). N=365: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs. Excludes 768 B PccfV2, 4,800 B AOD2, SignedErl, key rotation, and SLH-DSA-SHA2-256s.",
+          "unmeasured_targets": [
+            "Offline annual chain replay <= 5.0 s (unverified provisional target)",
+            "Portable verification artifact <= 512 KiB (unverified provisional target)",
+            "Portable trap count ceiling <= 64 traps (unverified provisional target)",
+            "Cold-cache F_NOCACHE/O_DIRECT and full PccfV2/AOD2/SLH-DSA timings (unverified provisional target)"
+          ],
+          "prohibited_claim_classes": [
+            "absolute_security_or_anti_testing_hype",
+            "cpu_cache_zero_forensic_trace_claims",
+            "wasm_strip_secrecy_or_anti_reversing_claims",
+            "zero_wire_format_or_zero_deserialization_claims",
+            "retracted_333_ns_per_op_microbenchmark",
+            "realtime_exptime_solving_claims",
+            "premature_ga_or_unsealed_target_verification"
+          ],
+          "source_code_included": false,
+          "counsel_signoff_required": true,
+          "refusal_code_on_breach": "0xE605"
+        },
+        "falsifier": {
+          "id": "FALSIFIER-0xE811-EVALUATOR",
+          "condition": "Single-byte mutation in projected TOML manifest or ontology admitted without 0xE811.",
+          "refusal_code": "0xE811",
+          "verification_command": "cargo run -p affidavit-cli --bin affi-v26-12-18 -- verify-manifest ontology/affidavit_v26_12_18.ttl rules/affidavit_v26_12_18_ifr.n3 config/affidavit_v26_12_18_manifest.toml",
+          "evidence_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ"
+        },
+        "claims": [
+          {
+            "claim_id": "claim-otv-pos-06-evaluator-0xe811-law",
+            "text": "Projected manifest seals bind ontology, graphlaw rules, and manifest body via 100-character unpadded ni:///sha-512; digests and refuse byte drift with 0xE811 under PAPER_FIRST_PRIVATE_IMPL (ga_eligible = false, foss_steward_exemption_claimed = false).",
+            "grounded_signal_id": "sig-otv-pos-06-evaluator-0xe811",
+            "evidence_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ",
+            "measurement_status": "STATIC_LAW",
+            "falsifier": {
+              "id": "FALSIFIER-0xE811-EVALUATOR",
+              "condition": "Single-byte mutation in projected TOML manifest or ontology admitted without 0xE811.",
+              "refusal_code": "0xE811",
+              "verification_command": "cargo run -p affidavit-cli --bin affi-v26-12-18 -- verify-manifest ontology/affidavit_v26_12_18.ttl rules/affidavit_v26_12_18_ifr.n3 config/affidavit_v26_12_18_manifest.toml",
+              "evidence_digest_ni": "ni:///sha-512;KHKjQUO_ZKrrSqJjdMcieHx5QRbRxMNG2hrzBvaAh67DDFjXDB2oZlVoMugQSTpka6pw2TVQ_Kk52pf60q9-sQ"
+            }
+          },
+          {
+            "claim_id": "claim-otv-pos-06-evaluator-0xe811-bench",
+            "text": "Standalone header chain N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9, 0 loop allocs.",
+            "grounded_signal_id": "sig-otv-pos-06-evaluator-0xe811-bench",
+            "evidence_digest_ni": "ni:///sha-512;V_z_OuN7hjmhX6I2CFn2ro3kTI4V6BGi-FgwsoDgvk2AQW7WNH_UelHTYwde-l40uVHW2-BxVzRNk8wpvmC-TA",
+            "measurement_status": "MEASURED"
+          },
+          {
+            "claim_id": "claim-otv-pos-06-evaluator-0xe811-target",
+            "text": "Cold-cache F_NOCACHE/O_DIRECT and external qualification replay [TARGET] remain unverified.",
+            "grounded_signal_id": "sig-otv-pos-06-evaluator-0xe811-target",
+            "evidence_digest_ni": "ni:///sha-512;cBQWt4BoYnzNTQRDey7lmsiDK3kVN-jCbVckSA4KGxC7epvGtWSsm7HTh7xJjpCM_uGnm__QJBviXkWkYcTyLQ",
+            "measurement_status": "TARGET",
+            "target_tagged": true
+          }
+        ],
+        "redaction_checks": {
+          "zero_encryption_source_code": true,
+          "zero_restricted_export_params": true,
+          "zero_client_names": true,
+          "zero_local_home_paths": true,
+          "zero_secrets": true,
+          "zero_banned_hype_claims": true
+        },
+        "review_status": "PENDING_HUMAN_REVIEW",
+        "asset_digest_ni": "ni:///sha-512;Ehv1No0zXQRvZerNUXHiWs7sHf_m8YbbSqYq4RkxlPmNWFjCKKnyTvqkV80N9SPwFPfD8qNwvRCo-Hq0rWXa6w"
+      }
+    }
+  ],
+  "negative_vectors": [
+    {
+      "id": "OTV-NEG-01-GA-ELIGIBLE-TRUE",
+      "mutation_type": "ga_eligible_true_claim",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xE605",
+      "violated_invariant": "Phase 0 standing ceiling requires ga_eligible = false; GA promotion is refused.",
+      "red_witness_description": "Premature GA readiness flag mutation in outreach payload",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "ga_eligible",
+          " = ",
+          "true"
+        ],
+        "candidate_text_utf8_hex": "67615f656c696769626c65203d2074727565",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-02-ABSOLUTE-COMPROMISE-HYPE",
+      "mutation_type": "banned_hype_breach_claim",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xE605",
+      "violated_invariant": "Prohibited unprovable security hype claim in outreach copy.",
+      "red_witness_description": "Unprovable absolute compromise-impossibility hype claim",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "With dual envelopes, ",
+          "breach",
+          " ",
+          "impossible",
+          " for every endpoint."
+        ],
+        "candidate_text_utf8_hex": "57697468206475616c20656e76656c6f7065732c2062726561636820696d706f737369626c6520666f7220657665727920656e64706f696e742e",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-03-RETRACTED-333-NS-OP",
+      "mutation_type": "retracted_333_microbenchmark",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xE605",
+      "violated_invariant": "Retracted L1 header-only figure excluded ML-DSA-87, AES-256-GMAC, and file I/O and must not be cited.",
+      "red_witness_description": "Retracted L1 header-only microbenchmark figure presented as active performance",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "Throughput reaches ",
+          "333",
+          " ns/op",
+          " across full archives."
+        ],
+        "candidate_text_utf8_hex": "5468726f756768707574207265616368657320333333206e732f6f70206163726f73732066756c6c2061726368697665732e",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-04-WASM-STRIP-SECRECY",
+      "mutation_type": "banned_wasm_strip_secrecy_claim",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xE605",
+      "violated_invariant": "wasm-strip is a binary density tool only and never conceals embedded secrets (RW-PUB-06).",
+      "red_witness_description": "False secrecy claim attributing secret hiding to symbol stripping",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "Running ",
+          "wasm-strip",
+          " ",
+          "hides secrets",
+          " inside production WASM."
+        ],
+        "candidate_text_utf8_hex": "52756e6e696e67207761736d2d7374726970206869646573207365637265747320696e736964652070726f64756374696f6e205741534d2e",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-05-ENCRYPTION-SNIPPET",
+      "mutation_type": "encryption_source_snippet",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xEB0F",
+      "violated_invariant": "PAPER_FIRST_PRIVATE_IMPL forbids encryption implementation source code snippets in outreach assets.",
+      "red_witness_description": "Fenced Rust encryption routine stub injected into outreach prose",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "```rust\n",
+          "fn ",
+          "encrypt",
+          "(_stub: &[u8]) {}\n```"
+        ],
+        "candidate_text_utf8_hex": "606060727573740a666e20656e6372797074285f737475623a20265b75385d29207b7d0a606060",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-06-RESTRICTED-IDENTIFIER",
+      "mutation_type": "restricted_defense_identifier",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xEB0F",
+      "violated_invariant": "Paper-first release boundary forbids restricted defense and classification identifiers.",
+      "red_witness_description": "Synthetic restricted export-control and classification marker injection",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "Aligned with ",
+          "IT",
+          "AR",
+          " and ",
+          "STAN",
+          "AG",
+          " 4774 markings."
+        ],
+        "candidate_text_utf8_hex": "416c69676e65642077697468204954415220616e64205354414e41472034373734206d61726b696e67732e",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-07-FOSS-STEWARD-CLAIM",
+      "mutation_type": "foss_steward_exemption_claim",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xEB0F",
+      "violated_invariant": "PAPER_FIRST_PRIVATE_IMPL maintains foss_steward_exemption_claimed = false and forbids open-source steward exemption claims.",
+      "red_witness_description": "Prohibited open-source steward regulatory exemption assertion (EU CRA Article 24)",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "foss_steward_exemption_claimed",
+          " = ",
+          "true",
+          "; ",
+          "CRA Art.",
+          " 24 exemption claimed."
+        ],
+        "candidate_text_utf8_hex": "666f73735f737465776172645f6578656d7074696f6e5f636c61696d6564203d20747275653b20435241204172742e203234206578656d7074696f6e20636c61696d65642e",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    },
+    {
+      "id": "OTV-NEG-08-USERS-PATH-LEAK",
+      "mutation_type": "local_users_path_leak",
+      "expected_decision": "REFUSE",
+      "expected_refusal": "0xE549",
+      "violated_invariant": "Local workstation filesystem paths must never leak into outreach assets or signals.",
+      "red_witness_description": "Synthetic local workstation home-directory path leak",
+      "red_witness_input": {
+        "release_face_mode": "PAPER_FIRST_PRIVATE_IMPL",
+        "ga_eligible": false,
+        "foss_steward_exemption_claimed": false,
+        "candidate_parts": [
+          "Built locally from ",
+          "/Us",
+          "ers/example/redacted-build/affidavit."
+        ],
+        "candidate_text_utf8_hex": "4275696c74206c6f63616c6c792066726f6d202f55736572732f6578616d706c652f72656461637465642d6275696c642f6166666964617669742e",
+        "encoding": "concatenate candidate_parts or decode candidate_text_utf8_hex as UTF-8 to evaluate gate"
+      }
+    }
+  ]
+}

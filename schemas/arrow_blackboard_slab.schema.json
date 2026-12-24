@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://seanchatmangpt.github.io/affidavit/arrow_blackboard_slab.schema.json",
+  "title": "Affidavit Arrow Blackboard Slab (AOSL) Descriptor and Header Schema",
+  "description": "Strict Draft-2020-12 JSON Schema for the canonical 64-byte little-endian Arrow Blackboard Header (AOSL, align = 64, zero heap allocations, zero external dependencies). Layout: bytes [0..4] magic = \"AOSL\" ([0x41, 0x4F, 0x53, 0x4C]); [4..8] flags u32 LE = 1 (FLAG_ARROW_SLAB = 1 << 0); [8..16] offset_bytes u64 LE (multiple of 64); [16..24] payload_len u64 LE (>= 1, and offset_bytes + payload_len must not overflow u64); [24..32] alignment_bytes u64 LE = 64; [32..64] reserved [u8; 32] all 0x00. Any violation refuses with 0xEB10 (60176). Companion frame sizes: AoQ1 v4 header = 192 B (3x64), PccfV2 = 768 B (12x64), AOD2 footer = 4800 B (75x64). Note: wasm-strip is density only (never secrecy); ga_eligible = false, standing = PARTIAL_ALIVE.",
+  "$comment": "refusal_code=0xEB10 (60176); companion_frames={AoQ1_v4:192,PccfV2:768,AOD2_footer:4800}; ga_eligible=false; standing=PARTIAL_ALIVE",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "magic",
+    "flags",
+    "offset_bytes",
+    "payload_len",
+    "alignment_bytes",
+    "reserved_hex"
+  ],
+  "properties": {
+    "magic": {
+      "type": "string",
+      "const": "AOSL",
+      "description": "Bytes [0..4]: canonical 4-byte magic string \"AOSL\" ([0x41, 0x4F, 0x53, 0x4C]). Violation refuses with 0xEB10 (60176)."
+    },
+    "flags": {
+      "type": "integer",
+      "const": 1,
+      "description": "Bytes [4..8]: u32 little-endian flags; MUST equal 1 (FLAG_ARROW_SLAB = 1 << 0). Violation refuses with 0xEB10 (60176)."
+    },
+    "offset_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615,
+      "multipleOf": 64,
+      "description": "Bytes [8..16]: u64 little-endian offset in bytes; MUST be >= 0 and a multiple of 64, and offset_bytes + payload_len must not overflow u64. Violation refuses with 0xEB10 (60176)."
+    },
+    "payload_len": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 18446744073709551615,
+      "description": "Bytes [16..24]: u64 little-endian payload length in bytes; MUST be >= 1, and offset_bytes + payload_len must not overflow u64. Violation refuses with 0xEB10 (60176)."
+    },
+    "alignment_bytes": {
+      "type": "integer",
+      "const": 64,
+      "description": "Bytes [24..32]: u64 little-endian alignment in bytes; MUST equal 64. Violation refuses with 0xEB10 (60176)."
+    },
+    "reserved_hex": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64,
+      "pattern": "^0{64}$",
+      "description": "Bytes [32..64]: 32 reserved zero bytes encoded as 64 hex '0' characters (all 0x00). Violation refuses with 0xEB10 (60176)."
+    },
+    "header_hex": {
+      "type": "string",
+      "minLength": 128,
+      "maxLength": 128,
+      "pattern": "^[0-9a-f]{128}$",
+      "description": "Companion 64-byte little-endian AOSL header encoded as 128 lowercase hex characters."
+    }
+  }
+}

@@ -1,0 +1,238 @@
+{
+  "schema": "affidavit.autonomic_loop.v1",
+  "contract_version": "v26.12.19",
+  "standing": "PARTIAL_ALIVE",
+  "ga_eligible": false,
+  "implementation_tier": "PAPER_FIRST_PRIVATE_IMPL",
+  "foss_steward_exemption_claimed": false,
+  "stages": {
+    "1": "Sense(OCEL2)",
+    "2": "Plan(HTN-FOND/POWL2)",
+    "3": "Admit(Kappa/Lease)",
+    "4": "Actuate(A2A/MCP)",
+    "5": "Receipt(Feedback)"
+  },
+  "kappa_verdicts": {
+    "1": "Admit",
+    "2": "Refuse",
+    "3": "Partial"
+  },
+  "refusal_codes": {
+    "0xE501": {
+      "variant": "E501BadEnvelope",
+      "u16": 58625
+    },
+    "0xE546": {
+      "variant": "E546StaleOrDestroyedEpoch",
+      "u16": 58694
+    },
+    "0xE547": {
+      "variant": "E547BrokenCausalLink",
+      "u16": 58695
+    },
+    "0xE812": {
+      "variant": "E812IfrRefusal",
+      "u16": 59410
+    }
+  },
+  "vector_counts": {
+    "positive": 5,
+    "negative": 11,
+    "total": 16
+  },
+  "note": "Canonical closed 5-stage autonomic cybernetic loop transition vectors for validate_loop_transition(from_stage, to_stage, from_epoch, to_epoch, kappa) using existing RefusalCode variants only.",
+  "vectors": [
+    {
+      "id": "sense_to_plan",
+      "expected": "OK",
+      "expected_refusal": null,
+      "expected_u16": 0,
+      "from_stage": 1,
+      "to_stage": 2,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_5_intra_stage"
+    },
+    {
+      "id": "plan_to_admit",
+      "expected": "OK",
+      "expected_refusal": null,
+      "expected_u16": 0,
+      "from_stage": 2,
+      "to_stage": 3,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_5_intra_stage"
+    },
+    {
+      "id": "admit_to_actuate",
+      "expected": "OK",
+      "expected_refusal": null,
+      "expected_u16": 0,
+      "from_stage": 3,
+      "to_stage": 4,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_5_admit_to_actuate"
+    },
+    {
+      "id": "actuate_to_receipt",
+      "expected": "OK",
+      "expected_refusal": null,
+      "expected_u16": 0,
+      "from_stage": 4,
+      "to_stage": 5,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_5_intra_stage"
+    },
+    {
+      "id": "receipt_wrap_sense",
+      "expected": "OK",
+      "expected_refusal": null,
+      "expected_u16": 0,
+      "from_stage": 5,
+      "to_stage": 1,
+      "from_epoch": 1,
+      "to_epoch": 2,
+      "kappa": 1,
+      "rule": "step_4_epoch_wrap"
+    },
+    {
+      "id": "epoch_zero",
+      "expected": "0xE546",
+      "expected_refusal": "E546StaleOrDestroyedEpoch",
+      "expected_u16": 58694,
+      "from_stage": 1,
+      "to_stage": 2,
+      "from_epoch": 0,
+      "to_epoch": 0,
+      "kappa": 1,
+      "rule": "step_3_epoch_nonzero"
+    },
+    {
+      "id": "stale_epoch_wrap",
+      "expected": "0xE546",
+      "expected_refusal": "E546StaleOrDestroyedEpoch",
+      "expected_u16": 58694,
+      "from_stage": 5,
+      "to_stage": 1,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_4_wrap_epoch_increment"
+    },
+    {
+      "id": "skipped_epoch_intra",
+      "expected": "0xE546",
+      "expected_refusal": "E546StaleOrDestroyedEpoch",
+      "expected_u16": 58694,
+      "from_stage": 1,
+      "to_stage": 2,
+      "from_epoch": 1,
+      "to_epoch": 2,
+      "kappa": 1,
+      "rule": "step_5_intra_epoch_invariant"
+    },
+    {
+      "id": "u64_max_wrap_overflow",
+      "expected": "0xE546",
+      "expected_refusal": "E546StaleOrDestroyedEpoch",
+      "expected_u16": 58694,
+      "from_stage": 5,
+      "to_stage": 1,
+      "from_epoch": 18446744073709551615,
+      "to_epoch": 18446744073709551615,
+      "kappa": 1,
+      "rule": "step_4_u64_overflow"
+    },
+    {
+      "id": "skip_1_to_4",
+      "expected": "0xE547",
+      "expected_refusal": "E547BrokenCausalLink",
+      "expected_u16": 58695,
+      "from_stage": 1,
+      "to_stage": 4,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_6_broken_causal_link"
+    },
+    {
+      "id": "reverse_4_to_2",
+      "expected": "0xE547",
+      "expected_refusal": "E547BrokenCausalLink",
+      "expected_u16": 58695,
+      "from_stage": 4,
+      "to_stage": 2,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_6_broken_causal_link"
+    },
+    {
+      "id": "self_loop_1_to_1",
+      "expected": "0xE547",
+      "expected_refusal": "E547BrokenCausalLink",
+      "expected_u16": 58695,
+      "from_stage": 1,
+      "to_stage": 1,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_6_broken_causal_link"
+    },
+    {
+      "id": "invalid_stage_6",
+      "expected": "0xE547",
+      "expected_refusal": "E547BrokenCausalLink",
+      "expected_u16": 58695,
+      "from_stage": 5,
+      "to_stage": 6,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 1,
+      "rule": "step_1_stage_bounds"
+    },
+    {
+      "id": "refuse_at_actuate_0xe812",
+      "expected": "0xE812",
+      "expected_refusal": "E812IfrRefusal",
+      "expected_u16": 59410,
+      "from_stage": 3,
+      "to_stage": 4,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 2,
+      "rule": "step_5_admit_requires_kappa_admit"
+    },
+    {
+      "id": "partial_at_actuate_0xe812",
+      "expected": "0xE812",
+      "expected_refusal": "E812IfrRefusal",
+      "expected_u16": 59410,
+      "from_stage": 3,
+      "to_stage": 4,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 3,
+      "rule": "step_5_admit_requires_kappa_admit"
+    },
+    {
+      "id": "invalid_kappa_0_0xe501",
+      "expected": "0xE501",
+      "expected_refusal": "E501BadEnvelope",
+      "expected_u16": 58625,
+      "from_stage": 3,
+      "to_stage": 4,
+      "from_epoch": 1,
+      "to_epoch": 1,
+      "kappa": 0,
+      "rule": "step_2_kappa_bounds"
+    }
+  ]
+}

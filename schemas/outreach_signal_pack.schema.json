@@ -1,0 +1,617 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://seanchatmangpt.github.io/affidavit/outreach_signal_pack.schema.json",
+  "title": "Affidavit Outreach Signal Pack and Outreach Asset Schema (v26.12.18)",
+  "description": "Strict Draft-2020-12 schema covering signal_pack inputs, outreach_asset outputs, and paired outreach_bundle envelopes under PAPER_FIRST_PRIVATE_IMPL governance with ga_eligible = false, human_review_required = true, foss_steward_exemption_claimed = false, 100-char ni:///sha-512; content addressing, constrained standing, honesty_ceiling, and falsifier enforcement.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/outreach_bundle"
+    },
+    {
+      "$ref": "#/$defs/signal_pack"
+    },
+    {
+      "$ref": "#/$defs/outreach_asset"
+    }
+  ],
+  "$defs": {
+    "ni_sha512": {
+      "type": "string",
+      "minLength": 100,
+      "maxLength": 100,
+      "pattern": "^ni:///sha-512;[A-Za-z0-9_-]{86}$",
+      "description": "Exact 100-character unpadded Base64url SHA-512 Named Information URI (14-character prefix plus 86 Base64url characters)."
+    },
+    "standing": {
+      "type": "string",
+      "enum": [
+        "PARTIAL_ALIVE",
+        "UNSUPPORTED",
+        "BLOCKED",
+        "UNKNOWN"
+      ],
+      "description": "Phase 0 standing lattice for outreach claims; full operational readiness is excluded while ga_eligible remains false."
+    },
+    "refusal_code": {
+      "type": "string",
+      "pattern": "^0x[0-9A-F]{4}$",
+      "description": "Typed Affidavit refusal code (for example 0xE549, 0xE605, 0xE882, or 0xEB0F)."
+    },
+    "relative_repo_path": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*://)(?!.*\\\\)[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$",
+      "description": "Relative repository path; absolute local filesystem paths are forbidden."
+    },
+    "falsifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "condition",
+        "refusal_code"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Stable falsifier or red-witness identifier."
+        },
+        "condition": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Concrete, testable condition that invalidates the claim or artifact."
+        },
+        "refusal_code": {
+          "$ref": "#/$defs/refusal_code"
+        },
+        "verification_command": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        }
+      }
+    },
+    "honesty_ceiling": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "max_standing",
+        "measured_scope",
+        "unmeasured_targets",
+        "source_code_included",
+        "counsel_signoff_required"
+      ],
+      "properties": {
+        "max_standing": {
+          "$ref": "#/$defs/standing"
+        },
+        "measured_scope": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact boundary of locally measured replay data (for example N=365 standalone header frames: 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; N=1000: 247968 us total, 245875 ns p50, 319298 ns p99.9)."
+        },
+        "unmeasured_targets": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Unmeasured [TARGET] items remain provisional and cannot be treated as verified."
+        },
+        "prohibited_claim_classes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "source_code_included": {
+          "const": false
+        },
+        "counsel_signoff_required": {
+          "const": true
+        },
+        "refusal_code_on_breach": {
+          "$ref": "#/$defs/refusal_code"
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "benchmark_metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "n",
+        "total_wall_us",
+        "frame_p50_ns",
+        "frame_p999_ns",
+        "loop_allocs"
+      ],
+      "properties": {
+        "n": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "io_write_us": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "io_read_us": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "verify_loop_us": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "total_wall_us": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_min_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_mean_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_p50_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_p95_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_p99_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_p999_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "frame_max_ns": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "io_allocs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loop_allocs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "loop_deallocs": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "rss_after_case_kib": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "binary_sha512": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{128}$"
+        }
+      }
+    },
+    "signal_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "signal_id",
+        "signal_kind",
+        "source_ref",
+        "source_digest_ni",
+        "statement",
+        "measurement_status"
+      ],
+      "properties": {
+        "signal_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signal_kind": {
+          "type": "string",
+          "enum": [
+            "benchmark_measurement",
+            "regulatory_milestone",
+            "wire_invariant",
+            "refusal_witness",
+            "paper_reference",
+            "target_boundary"
+          ]
+        },
+        "source_ref": {
+          "$ref": "#/$defs/relative_repo_path"
+        },
+        "source_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "statement": {
+          "type": "string",
+          "minLength": 1
+        },
+        "measurement_status": {
+          "type": "string",
+          "enum": [
+            "MEASURED",
+            "TARGET",
+            "STATIC_LAW"
+          ]
+        },
+        "target_tagged": {
+          "type": "boolean"
+        },
+        "metrics": {
+          "$ref": "#/$defs/benchmark_metrics"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "measurement_status": {
+                "const": "TARGET"
+              }
+            },
+            "required": [
+              "measurement_status"
+            ]
+          },
+          "then": {
+            "required": [
+              "target_tagged"
+            ],
+            "properties": {
+              "target_tagged": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "outreach_claim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "claim_id",
+        "text",
+        "grounded_signal_id",
+        "evidence_digest_ni",
+        "measurement_status"
+      ],
+      "properties": {
+        "claim_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        },
+        "grounded_signal_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "evidence_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "measurement_status": {
+          "type": "string",
+          "enum": [
+            "MEASURED",
+            "TARGET",
+            "STATIC_LAW"
+          ]
+        },
+        "target_tagged": {
+          "type": "boolean"
+        },
+        "falsifier": {
+          "$ref": "#/$defs/falsifier"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "measurement_status": {
+                "const": "TARGET"
+              }
+            },
+            "required": [
+              "measurement_status"
+            ]
+          },
+          "then": {
+            "required": [
+              "target_tagged"
+            ],
+            "properties": {
+              "target_tagged": {
+                "const": true
+              }
+            }
+          }
+        }
+      ]
+    },
+    "redaction_checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "zero_encryption_source_code",
+        "zero_restricted_export_params",
+        "zero_client_names",
+        "zero_local_home_paths",
+        "zero_secrets",
+        "zero_banned_hype_claims"
+      ],
+      "properties": {
+        "zero_encryption_source_code": {
+          "const": true
+        },
+        "zero_restricted_export_params": {
+          "const": true
+        },
+        "zero_client_names": {
+          "const": true
+        },
+        "zero_local_home_paths": {
+          "const": true
+        },
+        "zero_secrets": {
+          "const": true
+        },
+        "zero_banned_hype_claims": {
+          "const": true
+        }
+      }
+    },
+    "signal_pack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pack_id",
+        "source_digest_ni",
+        "release_face_mode",
+        "ga_eligible",
+        "human_review_required",
+        "foss_steward_exemption_claimed",
+        "standing",
+        "honesty_ceiling",
+        "falsifier",
+        "signals"
+      ],
+      "properties": {
+        "schema": {
+          "const": "affidavit.outreach.signal_pack/1"
+        },
+        "artifact_kind": {
+          "const": "signal_pack"
+        },
+        "pack_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "source_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "benchmark_protocol_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "release_face_mode": {
+          "const": "PAPER_FIRST_PRIVATE_IMPL"
+        },
+        "ga_eligible": {
+          "const": false
+        },
+        "human_review_required": {
+          "const": true
+        },
+        "foss_steward_exemption_claimed": {
+          "const": false
+        },
+        "standing": {
+          "$ref": "#/$defs/standing"
+        },
+        "honesty_ceiling": {
+          "$ref": "#/$defs/honesty_ceiling"
+        },
+        "falsifier": {
+          "$ref": "#/$defs/falsifier"
+        },
+        "signals": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/signal_item"
+          }
+        }
+      }
+    },
+    "outreach_asset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "asset_id",
+        "channel",
+        "title",
+        "signal_pack_digest_ni",
+        "asset_digest_ni",
+        "release_face_mode",
+        "ga_eligible",
+        "human_review_required",
+        "foss_steward_exemption_claimed",
+        "standing",
+        "honesty_ceiling",
+        "falsifier",
+        "claims",
+        "redaction_checks"
+      ],
+      "properties": {
+        "schema": {
+          "const": "affidavit.outreach.outreach_asset/1"
+        },
+        "artifact_kind": {
+          "const": "outreach_asset"
+        },
+        "asset_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "paper_brief",
+            "technical_blog",
+            "executive_brief",
+            "procurement_faq",
+            "security_advisory",
+            "social_thread",
+            "readme_excerpt"
+          ]
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "artifact_path": {
+          "$ref": "#/$defs/relative_repo_path"
+        },
+        "created_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "signal_pack_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "asset_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "release_face_mode": {
+          "const": "PAPER_FIRST_PRIVATE_IMPL"
+        },
+        "ga_eligible": {
+          "const": false
+        },
+        "human_review_required": {
+          "const": true
+        },
+        "foss_steward_exemption_claimed": {
+          "const": false
+        },
+        "standing": {
+          "$ref": "#/$defs/standing"
+        },
+        "honesty_ceiling": {
+          "$ref": "#/$defs/honesty_ceiling"
+        },
+        "falsifier": {
+          "$ref": "#/$defs/falsifier"
+        },
+        "claims": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/outreach_claim"
+          }
+        },
+        "redaction_checks": {
+          "$ref": "#/$defs/redaction_checks"
+        },
+        "review_status": {
+          "type": "string",
+          "enum": [
+            "PENDING_HUMAN_REVIEW",
+            "APPROVED_FOR_COUNSEL",
+            "REJECTED"
+          ]
+        }
+      }
+    },
+    "outreach_bundle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bundle_id",
+        "bundle_digest_ni",
+        "release_face_mode",
+        "ga_eligible",
+        "human_review_required",
+        "foss_steward_exemption_claimed",
+        "standing",
+        "honesty_ceiling",
+        "falsifier",
+        "signal_pack",
+        "outreach_asset"
+      ],
+      "properties": {
+        "schema": {
+          "const": "affidavit.outreach.bundle/1"
+        },
+        "artifact_kind": {
+          "const": "outreach_bundle"
+        },
+        "bundle_id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "created_utc": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "bundle_digest_ni": {
+          "$ref": "#/$defs/ni_sha512"
+        },
+        "release_face_mode": {
+          "const": "PAPER_FIRST_PRIVATE_IMPL"
+        },
+        "ga_eligible": {
+          "const": false
+        },
+        "human_review_required": {
+          "const": true
+        },
+        "foss_steward_exemption_claimed": {
+          "const": false
+        },
+        "standing": {
+          "$ref": "#/$defs/standing"
+        },
+        "honesty_ceiling": {
+          "$ref": "#/$defs/honesty_ceiling"
+        },
+        "falsifier": {
+          "$ref": "#/$defs/falsifier"
+        },
+        "signal_pack": {
+          "$ref": "#/$defs/signal_pack"
+        },
+        "outreach_asset": {
+          "$ref": "#/$defs/outreach_asset"
+        }
+      }
+    }
+  }
+}

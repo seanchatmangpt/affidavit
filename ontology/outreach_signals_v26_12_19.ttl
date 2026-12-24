@@ -1,0 +1,440 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+@prefix time: <http://www.w3.org/2006/time#> .
+@prefix earl: <http://www.w3.org/ns/earl#> .
+@prefix oslc_cm: <http://open-services.net/ns/cm#> .
+@prefix qudt: <http://qudt.org/schema/qudt/> .
+
+# Root Ontology Entity & Provenance Activity (RFC 9562 UUIDv7 Anchors)
+<urn:uuid:019b3949-c768-7000-8000-000000000001>
+    a prov:Entity ;
+    rdfs:label "affidavit v26.12.19 Public Outreach Signals Ontology" ;
+    dcterms:identifier "outreach-signals-v26.12.19" ;
+    dcterms:created "2026-12-19T18:36:33-08:00"^^xsd:dateTime ;
+    dcterms:description "Public, blank-node-free Turtle ontology modeling regulatory enforcement signals, outreach assets, persona routes, sunset horizons, honesty ceilings, and redaction gates under PAPER_FIRST_PRIVATE_IMPL with DCAT disabled." ;
+    dcterms:conformsTo <urn:uuid:0193c8a0-af18-7000-8000-000000000001> ;
+    oslc_cm:status "PHASE0_NON_GA" ;
+    earl:outcome earl:untested ;
+    prov:wasGeneratedBy <urn:uuid:019b3949-c768-7000-8000-000000000002> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000012> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000013> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000014> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000015> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000016> ;
+    dcterms:hasPart <urn:uuid:019b3949-c768-7000-8000-000000000701> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000002>
+    a prov:Activity ;
+    rdfs:label "affidavit v26.12.19 Outreach Signals Seal Activity" ;
+    time:inXSDDateTimeStamp "2026-12-19T18:36:33-08:00"^^xsd:dateTimeStamp ;
+    dcterms:description "Derives public outreach routing and honesty boundaries from the Phase 0 unification graph without disclosing private source code." .
+
+# Core Ontology Classes (6 Required Domain Classes)
+<urn:uuid:019b3949-c768-7000-8000-000000000011>
+    a rdfs:Class ;
+    rdfs:label "EnforcementSignal" ;
+    rdfs:comment "A dated regulatory, cryptographic distrust, or disclosure boundary signal driving outreach routing." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000012>
+    a rdfs:Class ;
+    rdfs:label "OutreachAsset" ;
+    rdfs:subClassOf prov:Entity ;
+    rdfs:comment "A public specification, protocol, test-vector bundle, or schema permitted for distribution under PAPER_FIRST_PRIVATE_IMPL." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000013>
+    a rdfs:Class ;
+    rdfs:label "PersonaRoute" ;
+    rdfs:subClassOf prov:Agent ;
+    rdfs:comment "A target evaluator or operator persona route receiving bounded public outreach assets." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000014>
+    a rdfs:Class ;
+    rdfs:label "RegulatoryHorizon" ;
+    rdfs:subClassOf time:Instant ;
+    rdfs:comment "An exact XSD date milestone marking a mandatory cryptographic transition or distrust horizon." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000015>
+    a rdfs:Class ;
+    rdfs:label "HonestyCeiling" ;
+    rdfs:subClassOf odrl:Constraint ;
+    rdfs:comment "A binding claim boundary pinning standing status, release track, measured scopes, and provisional target tags." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000016>
+    a rdfs:Class ;
+    rdfs:label "RedactionGate" ;
+    rdfs:subClassOf earl:TestCriterion ;
+    rdfs:comment "An automated fail-closed pre-publication gate rejecting secrets, code, private IRIs, blank nodes, or unverified claims." .
+
+# Domain Properties (UUIDv7-Anchored rdf:Property)
+<urn:uuid:019b3949-c768-7000-8000-000000000021>
+    a rdf:Property ;
+    rdfs:label "routesToPersona" ;
+    rdfs:domain <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:range <urn:uuid:019b3949-c768-7000-8000-000000000013> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000022>
+    a rdf:Property ;
+    rdfs:label "boundedByHorizon" ;
+    rdfs:domain <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:range <urn:uuid:019b3949-c768-7000-8000-000000000014> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000023>
+    a rdf:Property ;
+    rdfs:label "deliversAsset" ;
+    rdfs:domain <urn:uuid:019b3949-c768-7000-8000-000000000013> ;
+    rdfs:range <urn:uuid:019b3949-c768-7000-8000-000000000012> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000024>
+    a rdf:Property ;
+    rdfs:label "enforcesHonestyCeiling" ;
+    rdfs:domain <urn:uuid:019b3949-c768-7000-8000-000000000012> ;
+    rdfs:range <urn:uuid:019b3949-c768-7000-8000-000000000015> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000025>
+    a rdf:Property ;
+    rdfs:label "gatedByRedaction" ;
+    rdfs:domain <urn:uuid:019b3949-c768-7000-8000-000000000012> ;
+    rdfs:range <urn:uuid:019b3949-c768-7000-8000-000000000016> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000026>
+    a rdf:Property ;
+    rdfs:label "refusalCode" ;
+    rdfs:domain <urn:uuid:019b3949-c768-7000-8000-000000000016> ;
+    rdfs:range xsd:string .
+
+# Regulatory Horizons (Exact Sunset Dates: 2027-01-01, 2027-03-15, 2027-12-11, 2030-12-31, 2035-12-31)
+<urn:uuid:019b3949-c768-7000-8000-000000000101>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000014> , time:Instant ;
+    rdfs:label "CNSA-2.0-NSS" ;
+    dcterms:identifier "horizon-cnsa-2.0-nss" ;
+    time:inXSDDate "2027-01-01"^^xsd:date ;
+    dcterms:references <urn:uuid:0193c8a0-af18-7000-8000-000000000201> ;
+    dcterms:description "National Security Systems Category-5 post-quantum acquisition sunset milestone." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000102>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000014> , time:Instant ;
+    rdfs:label "CA-P256-DISTRUST" ;
+    dcterms:identifier "horizon-ca-p256-distrust" ;
+    time:inXSDDate "2027-03-15"^^xsd:date ;
+    dcterms:references <urn:uuid:0193c8a0-af18-7000-8000-000000000202> ;
+    dcterms:description "Public TLS certificate authority classical P-256 distrust enforcement sunset." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000103>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000014> , time:Instant ;
+    rdfs:label "EU-CRA-MAIN" ;
+    dcterms:identifier "horizon-eu-cra-main" ;
+    time:inXSDDate "2027-12-11"^^xsd:date ;
+    dcterms:references <urn:uuid:0193c8a0-af18-7000-8000-000000000203> ;
+    dcterms:description "EU Cyber Resilience Act main conformity, CycloneDX CBOM, and manufacturer accountability sunset." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000104>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000014> , time:Instant ;
+    rdfs:label "CNSA-2.0-FULL" ;
+    dcterms:identifier "horizon-cnsa-2.0-full" ;
+    time:inXSDDate "2030-12-31"^^xsd:date ;
+    dcterms:references <urn:uuid:0193c8a0-af18-7000-8000-000000000205> ;
+    dcterms:description "Full CNSA 2.0 transition completion sunset retiring classical fallback paths." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000105>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000014> , time:Instant ;
+    rdfs:label "ARCHIVE-RESIGN-HORIZON" ;
+    dcterms:identifier "horizon-archive-resign" ;
+    time:inXSDDate "2035-12-31"^^xsd:date ;
+    dcterms:references <urn:uuid:0193c8a0-af18-7000-8000-000000000206> ;
+    dcterms:description "Long-term archival witness verification and epoch re-signing sunset." .
+
+# Honesty Ceilings (Standing Locks, Measured Header-Chain Figures, and Provisional Targets)
+<urn:uuid:019b3949-c768-7000-8000-000000000201>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7" ;
+    rdfs:label "ga_eligible" ;
+    rdf:value "false"^^xsd:boolean ;
+    dcterms:description "General availability eligibility remains false across all Phase 0 public outreach." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000202>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ;
+    rdfs:label "release_face_mode" ;
+    rdf:value "PAPER_FIRST_PRIVATE_IMPL" ;
+    dcterms:description "Public outreach discloses specifications, test vectors, protocols, and schemas while implementation source stays private." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000203>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ;
+    rdfs:label "foss_steward_exemption_claimed" ;
+    rdf:value "false"^^xsd:boolean ;
+    dcterms:description "No open-source steward exemption is claimed under commercial manufacturer governance." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000204>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6" ;
+    rdfs:label "dcat_enabled" ;
+    rdf:value "false"^^xsd:boolean ;
+    dcterms:description "DCAT vocabulary emission is disabled across all public outreach RDF graphs (0xE881)." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000205>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ;
+    rdfs:label "paper_export_allow_code" ;
+    rdf:value "false"^^xsd:boolean ;
+    dcterms:description "Digital encryption source code export in public papers or outreach assets is forbidden." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000206>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "bench-standalone-header-n365" ;
+    rdfs:label "MeasuredStandaloneHeaderReplayN365" ;
+    qudt:numericValue "90043"^^xsd:integer ;
+    dcterms:description "Measured on Apple M3 Max Darwin 27.2.0 arm64 (N=365 standalone 192 B AoQ1 header frames, ML-DSA-87 + AES-256-GMAC + SHA-512 chain, 0 B payload, buffered read): 90043 us total wall, 245583 ns p50, 261302 ns p99.9, 0 loop allocs; excludes PccfV2, AOD2, and SLH-DSA." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000207>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "bench-standalone-header-n1000" ;
+    rdfs:label "MeasuredStandaloneHeaderReplayN1000" ;
+    qudt:numericValue "247968"^^xsd:integer ;
+    dcterms:description "Measured on Apple M3 Max Darwin 27.2.0 arm64 (N=1000 standalone 192 B AoQ1 header frames, ML-DSA-87 + AES-256-GMAC + SHA-512 chain, 0 B payload, buffered read): 247968 us total wall, 245875 ns p50, 319298 ns p99.9, 0 loop allocs; excludes PccfV2, AOD2, and SLH-DSA." .
+
+# Separated Provisional Targets (0xE605 compliant: no claim words adjacent to [TARGET])
+<urn:uuid:019b3949-c768-7000-8000-000000000208>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "target-wasm-max-bytes" ;
+    rdfs:label "ProvisionalWasmSizeCeiling" ;
+    qudt:numericValue "524288"^^xsd:integer ;
+    dcterms:description "Portable verification binary size ceiling <= 524288 B (512 KiB) [TARGET]; remains provisional pending full artifact qualification." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000209>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "target-wasm-max-traps" ;
+    rdfs:label "ProvisionalWasmTrapCeiling" ;
+    qudt:numericValue "64"^^xsd:integer ;
+    dcterms:description "Portable verification decoded trap ceiling <= 64 traps [TARGET]; remains provisional while gatekeeper witness binary retains 107 unreachable ops." .
+
+<urn:uuid:019b3949-c768-7000-8000-00000000020a>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000015> , odrl:Constraint ;
+    dcterms:identifier "target-offline-replay-secs" ;
+    rdfs:label "ProvisionalOfflineReplayCeiling" ;
+    qudt:numericValue "5"^^xsd:integer ;
+    dcterms:description "Offline annual chain replay latency ceiling <= 5.0 s [TARGET] and hot-path 0.000 allocs/op [TARGET]; remains provisional pending full-stack qualification." .
+
+# Redaction Gates
+<urn:uuid:019b3949-c768-7000-8000-000000000301>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000016> , earl:TestCriterion ;
+    dcterms:identifier "gate-0xe880-blank-node-zero" ;
+    rdfs:label "Gate0xE880BlankNodeZero" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE880" ;
+    dcterms:description "Rejects any RDF blank node syntax in Turtle or N-Triples outreach and schema graphs." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000302>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000016> , earl:TestCriterion ;
+    dcterms:identifier "gate-0xe881-public-vocab-dcat-false" ;
+    rdfs:label "Gate0xE881PublicVocabAndDcatFalse" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE881" ;
+    dcterms:description "Rejects private HTTP/HTTPS IRIs and any DCAT namespace or enabled DCAT flag." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000303>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000016> , earl:TestCriterion ;
+    dcterms:identifier "gate-0xe549-secret-zero" ;
+    rdfs:label "Gate0xE549SecretZero" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE549" ;
+    dcterms:description "Rejects private keys, credentials, customer identifiers, and local workstation filesystem paths in any public artifact." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000304>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000016> , earl:TestCriterion ;
+    dcterms:identifier "gate-0xeb0f-paper-redaction" ;
+    rdfs:label "Gate0xEB0FPaperRedaction" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xEB0F" ;
+    dcterms:description "Blocks encryption source code snippets, export-restricted defense parameters, and open-source steward exemption claims." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000305>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000016> , earl:TestCriterion ;
+    dcterms:identifier "gate-0xe605-honesty-target-tag" ;
+    rdfs:label "Gate0xE605HonestyTargetTag" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE605" ;
+    dcterms:description "Enforces explicit hardware/scope attribution on measured figures, bans retracted microbenchmarks, and requires provisional target tagging." .
+
+# Six Persona Routes
+<urn:uuid:019b3949-c768-7000-8000-000000000401>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000013> , prov:Agent ;
+    rdfs:label "NssDefense" ;
+    dcterms:identifier "persona-nss-defense" ;
+    dcterms:audience "National Security Systems acquisition and cryptographic accreditation evaluators" ;
+    dcterms:description "Routes CNSSP 15 and CNSA 2.0 Category-5 attestation questions to Paper 1 specifications and redaction-gated protocols." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000601> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000602> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000402>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000013> , prov:Agent ;
+    rdfs:label "EuNatoHybrid" ;
+    dcterms:identifier "persona-eu-nato-hybrid" ;
+    dcterms:audience "European Union CRA, NIS2, DORA, and allied multi-family diversity reviewers" ;
+    dcterms:description "Routes dual-signature and orthogonal KEM agility specifications under profile OID urn:oid:1.3.6.1.4.1.0.20.2 with commercial manufacturer governance." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000601> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000604> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000403>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000013> , prov:Agent ;
+    rdfs:label "EdgeTlsSre" ;
+    dcterms:identifier "persona-edge-tls-sre" ;
+    dcterms:audience "Edge TLS termination and site reliability engineering operators" ;
+    dcterms:description "Routes edge OpenSSL version floors (>= 3.5.6, rejecting 3.6 branch), P-256 distrust readiness, and standalone header-chain latency telemetry." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000602> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000603> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000404>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000013> , prov:Agent ;
+    rdfs:label "EnterpriseAppSec" ;
+    dcterms:identifier "persona-enterprise-appsec" ;
+    dcterms:audience "Enterprise application security and CycloneDX 1.7 CBOM governance teams" ;
+    dcterms:description "Routes zero-direct-crypto-dependency consumer isolation boundaries and public wire-geometry schema contracts." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000603> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000604> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000405>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000013> , prov:Agent ;
+    rdfs:label "KeyCustodian" ;
+    dcterms:identifier "persona-key-custodian" ;
+    dcterms:audience "Hardware root operators, archive custodians, and M-of-N threshold escrow stewards" ;
+    dcterms:description "Routes dual-mode verification invariants, read-only legacy witness boundaries, and long-horizon archive re-signing obligations." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000601> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000603> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000406>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000013> , prov:Agent ;
+    rdfs:label "SbirEvaluator" ;
+    dcterms:identifier "persona-sbirevaluator" ;
+    dcterms:audience "Federal dual-use research and procurement technical evaluators" ;
+    dcterms:description "Routes reproducible benchmark protocol disclosures, Phase 0 non-GA standing ceilings, and data-rights preservation under PAPER_FIRST_PRIVATE_IMPL." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000601> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000023> <urn:uuid:019b3949-c768-7000-8000-000000000602> .
+
+# Enforcement Signals
+<urn:uuid:019b3949-c768-7000-8000-000000000501>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:label "SignalCnsa2NssAcquisitionCutoff" ;
+    dcterms:identifier "signal-cnsa2-nss-2027" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000022> <urn:uuid:019b3949-c768-7000-8000-000000000101> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000401> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000406> ;
+    dcterms:description "2027-01-01 National Security Systems post-quantum signing and establishment horizon." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000502>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:label "SignalCaP256Distrust" ;
+    dcterms:identifier "signal-ca-p256-distrust-2027" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000022> <urn:uuid:019b3949-c768-7000-8000-000000000102> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000403> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000404> ;
+    dcterms:description "2027-03-15 classical P-256 certificate authority distrust horizon affecting edge TLS and appsec telemetry." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000503>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:label "SignalEuCraMainEnforcement" ;
+    dcterms:identifier "signal-eu-cra-main-2027" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000022> <urn:uuid:019b3949-c768-7000-8000-000000000103> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000402> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000404> ;
+    dcterms:description "2027-12-11 EU CRA main enforcement requiring CBOM visibility and commercial manufacturer responsibility." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000504>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:label "SignalCnsa2FullTransition" ;
+    dcterms:identifier "signal-cnsa2-full-2030" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000022> <urn:uuid:019b3949-c768-7000-8000-000000000104> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000401> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000405> ;
+    dcterms:description "2030-12-31 full CNSA 2.0 transition completion horizon requiring key-custody retirement of legacy algorithms." .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000505>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000011> ;
+    rdfs:label "SignalArchiveResignHorizon" ;
+    dcterms:identifier "signal-archive-resign-2035" ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000022> <urn:uuid:019b3949-c768-7000-8000-000000000105> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000405> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000021> <urn:uuid:019b3949-c768-7000-8000-000000000402> ;
+    dcterms:description "2035-12-31 long-term archive re-signing and historical witness continuity signal." .
+
+# Public Outreach Assets
+<urn:uuid:019b3949-c768-7000-8000-000000000601>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000012> , prov:Entity ;
+    rdfs:label "OutreachAssetPaper1Draft" ;
+    dcterms:identifier "pqc-clm-rfc-0001-draft" ;
+    oslc_cm:status "PHASE0_NON_GA" ;
+    prov:wasDerivedFrom <urn:uuid:0193c8a0-af18-7000-8000-000000000001> ;
+    dcterms:description "PQC-CLM-RFC-0001 Phase 0 public specification defining canonical envelope geometry and hybrid combiner invariants." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000201> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000202> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000203> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000205> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000303> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000304> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000305> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000602>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000012> , prov:Entity ;
+    rdfs:label "OutreachAssetBenchmarkProtocol" ;
+    dcterms:identifier "pqc-clm-rfc-0001-benchmark-protocol" ;
+    oslc_cm:status "PHASE0_NON_GA" ;
+    prov:wasDerivedFrom <urn:uuid:0193c8a0-af18-7000-8000-000000000001> ;
+    dcterms:description "PQC-CLM-RFC-0001 benchmark protocol reporting standalone header-chain measurements and provisional target ceilings." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000201> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000206> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000207> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000208> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000209> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-00000000020a> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000303> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000305> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000603>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000012> , prov:Entity ;
+    rdfs:label "OutreachAssetTestVectors" ;
+    dcterms:identifier "pqc-clm-rfc-0001-test-vectors" ;
+    oslc_cm:status "PHASE0_NON_GA" ;
+    prov:wasDerivedFrom <urn:uuid:0193c8a0-af18-7000-8000-000000000001> ;
+    dcterms:description "Canonical digests and expected refusal-code vectors enabling independent black-box verification." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000201> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000202> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000205> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000303> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000304> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000604>
+    a <urn:uuid:019b3949-c768-7000-8000-000000000012> , prov:Entity ;
+    rdfs:label "OutreachAssetPublicSchema" ;
+    dcterms:identifier "pqc-clm-rfc-0001-public-schema" ;
+    oslc_cm:status "PHASE0_NON_GA" ;
+    prov:wasDerivedFrom <urn:uuid:0193c8a0-af18-7000-8000-000000001001> ;
+    dcterms:requires <urn:uuid:019b3949-c768-7000-8000-000000000204> ;
+    dcterms:description "Public blank-node-free Turtle envelope schemas and outreach signal definitions." ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000201> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000202> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000024> <urn:uuid:019b3949-c768-7000-8000-000000000204> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000301> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000302> ;
+    <urn:uuid:019b3949-c768-7000-8000-000000000025> <urn:uuid:019b3949-c768-7000-8000-000000000303> .
+
+# ODRL Governance Policy Binding Outreach Constraints
+<urn:uuid:019b3949-c768-7000-8000-000000000701>
+    a odrl:Policy ;
+    rdfs:label "Phase0OutreachHonestyPolicy" ;
+    dcterms:identifier "policy-phase0-outreach-honesty" ;
+    odrl:constraint <urn:uuid:019b3949-c768-7000-8000-000000000201> ;
+    odrl:constraint <urn:uuid:019b3949-c768-7000-8000-000000000202> ;
+    odrl:constraint <urn:uuid:019b3949-c768-7000-8000-000000000203> ;
+    odrl:constraint <urn:uuid:019b3949-c768-7000-8000-000000000204> ;
+    odrl:constraint <urn:uuid:019b3949-c768-7000-8000-000000000205> ;
+    odrl:prohibition <urn:uuid:019b3949-c768-7000-8000-000000000702> .
+
+<urn:uuid:019b3949-c768-7000-8000-000000000702>
+    a odrl:Prohibition ;
+    rdfs:label "ProhibitUnredactedOrGaClaim" ;
+    odrl:action odrl:distribute ;
+    odrl:target <urn:uuid:019b3949-c768-7000-8000-000000000601> ;
+    odrl:target <urn:uuid:019b3949-c768-7000-8000-000000000602> ;
+    odrl:target <urn:uuid:019b3949-c768-7000-8000-000000000603> ;
+    odrl:target <urn:uuid:019b3949-c768-7000-8000-000000000604> ;
+    dcterms:description "Distribution of outreach assets is prohibited unless all redaction gates pass and ga_eligible remains false." .

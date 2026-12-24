@@ -1,0 +1,373 @@
+% Stratified Datalog (Strata 0-3, zero negation/stratification cycles) IFR rules
+% for affidavit v26.12.19.
+%
+% Standing: PARTIAL_ALIVE
+% ga_eligible = false
+% release_face_mode = PAPER_FIRST_PRIVATE_IMPL
+% foss_steward_exemption_claimed = false
+%
+% NOTE: Local `graphlaw` main CLI is MISSING_LOCAL (GAP-APPL-12). Cross-engine
+% Datalog parity remains UNVERIFIED; rules below mirror the verified Rust
+% policy gates in affidavit-wire, affidavit-transport-gate, affidavit-cli, and
+% affidavit-courts.
+
+% =============================================================================
+% Stratum 0: Base Facts (EDB Schema + Static Phase 0 Policy Constants)
+% =============================================================================
+
+% --- EDB Schema Declarations (supplied per evaluation subject) ---
+% dep(From, To).
+% active_artifact(Name).
+% in_ring0_or_prod_wasm(Name).
+% revoked_key(KeyId).
+% sign_call(KeyId, ReqId).
+%
+% 0xEB09 direct consumer crypto EDB:
+% consumer_repo(Consumer).
+% consumer_direct_crypto_dep(Consumer, Dep).
+% consumer_dep(Consumer, Dep).
+% consumer_direct_crypto_quota_nonzero(Consumer).
+%
+% 0xEB0E sibling fence EDB:
+% sibling_crosses_fence(Repo, Boundary).
+%
+% 0xEB0A -> 0xEB10 edge-to-blackboard handoff EDB:
+% edge_request(MsgId).
+% edge_tls_terminated(MsgId).
+% edge_openssl_ok(MsgId).
+% edge_ca_root_ok(MsgId).
+% edge_internal_cipher(MsgId, Cipher).
+% internal_blackboard_slab(MsgId).
+% aosl_magic_ok(MsgId).
+% aosl_flags_ok(MsgId).
+% aosl_offset_64_aligned(MsgId).
+% aosl_payload_nonzero(MsgId).
+% aosl_align_64_ok(MsgId).
+% aosl_no_u64_overflow(MsgId).
+% aosl_reserved_zero(MsgId).
+% blackboard_companion_frame(FrameId, Kind, Bytes).
+%
+% 0xEB0F & 0xE605 paper / outreach gate EDB:
+% declared_release_face_mode(Mode).
+% declared_foss_steward_exemption(Val).
+% declared_paper_export_allow_code(Val).
+% declared_ga_eligible(Val).
+% outreach_pack(DocId).
+% outreach_bundle_human_review(DocId, Val).
+% paper_or_outreach_artifact(DocId).
+% contains_fenced_crypto_code(DocId).
+% contains_foss_steward_claim(DocId).
+% contains_restricted_defense_marker(DocId).
+% contains_unattributed_permissive_license(DocId).
+% contains_secret_or_local_path(DocId).
+% outreach_digest_valid(DocId).
+% signal_ga_eligible(SigId, Val).
+% signal_is_target_unverified(SigId).
+% signal_is_measured_only(SigId).
+% artifact_emits_hype_tag(DocId, Tag).
+% provisional_target_claimed_verified(Subject).
+% ct_disasm_violation(Sym).
+
+% --- Static Policy Constants (Stratum 0) ---
+
+% Retired legacy artifacts forbidden from active use (0xEB0D)
+retired_artifact("ctdd_ledger").
+retired_artifact("cq").
+retired_artifact("approver_wire_reference.py").
+
+% Ring 0 and production WASM roots (0xEB0E)
+ring0_or_prod_wasm_root("affidavit-ring0").
+ring0_or_prod_wasm_root("affidavit-ffi-wasm").
+ring0_or_prod_wasm_root("affidavit-wire").
+
+% Fenced-out crates/subsystems forbidden in Ring 0 or production WASM (0xEB0E)
+fenced_out("duckdb").
+fenced_out("frozen-duckdb").
+fenced_out("web-sys").
+fenced_out("dom-sink").
+fenced_out("serde_json").
+fenced_out("blake3").
+fenced_out("ml-dsa-65").
+fenced_out("ed25519-dalek").
+fenced_out("bulletproofs").
+fenced_out("parquet").
+fenced_out("n09").
+fenced_out("loupe-dom-sink").
+fenced_out("fmam-n09").
+
+% Sibling fenced boundaries: cgap (DuckDB), loupe (DIV-LOUPE-04 DOM sink), fmam (N09)
+fenced_sibling_boundary("cgap", "duckdb").
+fenced_sibling_boundary("cgap", "frozen-duckdb").
+fenced_sibling_boundary("cgap", "parquet").
+fenced_sibling_boundary("loupe", "dom-sink").
+fenced_sibling_boundary("loupe", "web-sys").
+fenced_sibling_boundary("loupe", "loupe-dom-sink").
+fenced_sibling_boundary("fmam", "n09").
+fenced_sibling_boundary("fmam", "fmam-n09").
+fenced_sibling_boundary("fmam", "ml-dsa-65").
+fenced_sibling_boundary("fmam", "bulletproofs").
+
+% Banned direct consumer crypto dependencies (0xEB09; BANNED_CONSUMER_CRYPTO_DEPS)
+banned_consumer_crypto_dep("fips204").
+banned_consumer_crypto_dep("fips203").
+banned_consumer_crypto_dep("fips205").
+banned_consumer_crypto_dep("sha2").
+banned_consumer_crypto_dep("sha3").
+banned_consumer_crypto_dep("blake3").
+banned_consumer_crypto_dep("ed25519-dalek").
+banned_consumer_crypto_dep("ml-dsa").
+banned_consumer_crypto_dep("ml-kem").
+banned_consumer_crypto_dep("libcrux-ml-dsa").
+banned_consumer_crypto_dep("libcrux-ml-kem").
+banned_consumer_crypto_dep("aes-gcm").
+banned_consumer_crypto_dep("chacha20poly1305").
+banned_consumer_crypto_dep("rsa").
+banned_consumer_crypto_dep("p256").
+banned_consumer_crypto_dep("ring").
+banned_consumer_crypto_dep("rustls").
+banned_consumer_crypto_dep("openssl").
+banned_consumer_crypto_dep(":crypto").
+
+% Profile 0.20.3 positive internal cipher allowlist (0xEB0A)
+allowed_internal_cipher("AES-256-GCM").
+allowed_internal_cipher("AES-256-GMAC").
+
+% Canonical 64 B Arrow Blackboard slab and companion frame byte lengths (0xEB10)
+valid_companion_frame_bytes("aosl_header", 64).
+valid_companion_frame_bytes("aoq1_v4_header", 192).
+valid_companion_frame_bytes("pccf_v2", 768).
+valid_companion_frame_bytes("aod2_footer", 4800).
+
+% Paper-first & Phase 0 standing posture locks (0xEB0F / 0xE605)
+allowed_release_face_mode("PAPER_FIRST_PRIVATE_IMPL").
+required_boolean_false("false").
+required_boolean_true("true").
+
+% Symbolic banned hype / retracted microbenchmark categories (0xE605)
+banned_hype_tag("hype_absolute_breach_immunity").
+banned_hype_tag("hype_pentest_immunity_or_obsolescence").
+banned_hype_tag("hype_retracted_header_microbench").
+banned_hype_tag("hype_zero_forensic_trace").
+banned_hype_tag("hype_wasm_strip_secrecy").
+banned_hype_tag("hype_reverse_engineering_immunity").
+banned_hype_tag("hype_no_wire_format_to_sniff").
+banned_hype_tag("hype_exptime_realtime_claim").
+
+% =============================================================================
+% Stratum 1: Positive Derivations (Reachability & Admission Preconditions)
+% =============================================================================
+
+% Transitive crate/module reachability (positive least-fixed-point over dep/2)
+reach(A, B) :- dep(A, B).
+reach(A, C) :- dep(A, B), reach(B, C).
+
+% Non-trivial dependency cycle witness
+dep_cycle(A) :- reach(A, A).
+
+% Non-empty Stratum 0 fact witness guard
+has_stratum0_facts :- dep(_A, _B).
+
+% Outer 0.20.3 edge TLS admission (OpenSSL >= 3.5.6/4.0/4.1, P-256 CA cutoff, allowlisted cipher)
+edge_tls_admitted(MsgId) :-
+    edge_request(MsgId),
+    edge_tls_terminated(MsgId),
+    edge_openssl_ok(MsgId),
+    edge_ca_root_ok(MsgId),
+    edge_internal_cipher(MsgId, Cipher),
+    allowed_internal_cipher(Cipher).
+
+% Canonical 64 B AOSL Arrow Blackboard header validity
+aosl_header_valid(MsgId) :-
+    aosl_magic_ok(MsgId),
+    aosl_flags_ok(MsgId),
+    aosl_offset_64_aligned(MsgId),
+    aosl_payload_nonzero(MsgId),
+    aosl_align_64_ok(MsgId),
+    aosl_no_u64_overflow(MsgId),
+    aosl_reserved_zero(MsgId).
+
+% Outreach human review predicate (positive form for Stratum 2 negation)
+outreach_human_review_true(DocId) :-
+    outreach_bundle_human_review(DocId, "true").
+
+% Phase 0 standing posture declaration completeness
+posture_phase0_declared :-
+    declared_ga_eligible("false"),
+    declared_release_face_mode("PAPER_FIRST_PRIVATE_IMPL"),
+    declared_foss_steward_exemption("false"),
+    declared_paper_export_allow_code("false").
+
+% =============================================================================
+% Stratum 2: Refusal Derivations (Depends Strictly on Strata 0 and 1 Only)
+% =============================================================================
+
+% --- 0xEB0E: Ring 0 Acyclicity & Fenced Boundaries (cgap, loupe, fmam) ---
+refusal("0xEB0E", "ring0_courts_cycle") :-
+    reach("affidavit-ring0", "affidavit-courts").
+
+refusal("0xEB0E", Crate) :-
+    dep_cycle(Crate).
+
+refusal("0xEB0E", X) :-
+    fenced_out(X),
+    in_ring0_or_prod_wasm(X).
+
+refusal("0xEB0E", X) :-
+    ring0_or_prod_wasm_root(Root),
+    reach(Root, X),
+    fenced_out(X).
+
+refusal("0xEB0E", Repo) :-
+    fenced_sibling_boundary(Repo, Boundary),
+    sibling_crosses_fence(Repo, Boundary).
+
+refusal("0xEB0E", Repo) :-
+    fenced_sibling_boundary(Repo, Boundary),
+    in_ring0_or_prod_wasm(Boundary).
+
+refusal("0xEB0E", Repo) :-
+    fenced_sibling_boundary(Repo, Boundary),
+    ring0_or_prod_wasm_root(Root),
+    reach(Root, Boundary).
+
+% --- 0xEB0D: Zero Active Legacy Duplicates ---
+refusal("0xEB0D", X) :-
+    retired_artifact(X),
+    active_artifact(X).
+
+% --- 0xEB04: Zero Revoked-Key Signing ---
+refusal("0xEB04", Req) :-
+    sign_call(Key, Req),
+    revoked_key(Key).
+
+% --- 0xEB09: Zero Direct Consumer Crypto Dependencies ---
+refusal("0xEB09", Consumer) :-
+    consumer_direct_crypto_dep(Consumer, _Dep).
+
+refusal("0xEB09", Consumer) :-
+    consumer_dep(Consumer, Dep),
+    banned_consumer_crypto_dep(Dep).
+
+refusal("0xEB09", Consumer) :-
+    consumer_repo(Consumer),
+    consumer_direct_crypto_quota_nonzero(Consumer).
+
+% --- 0xEB0A -> 0xEB10: Profile 0.20.3 Edge Handoff to 64 B AOSL Blackboard ---
+% Stage 1 (0xEB0A): Unterminated or non-compliant edge TLS refuses first with 0xEB0A.
+refusal("0xEB0A", MsgId) :-
+    edge_request(MsgId),
+    not edge_tls_admitted(MsgId).
+
+% Stage 2 (0xEB10): Only after edge TLS is admitted does an edge handoff proceed
+% to 64 B AOSL slab validation (preserving strict 0xEB0A > 0xEB10 precedence).
+refusal("0xEB10", MsgId) :-
+    edge_request(MsgId),
+    edge_tls_admitted(MsgId),
+    not aosl_header_valid(MsgId).
+
+% Standalone internal IPC AOSL slab validation also fails closed with 0xEB10.
+refusal("0xEB10", MsgId) :-
+    internal_blackboard_slab(MsgId),
+    not aosl_header_valid(MsgId).
+
+% Companion frame byte-length fence (64 B / 192 B / 768 B / 4800 B; refuses 736 B drafts).
+refusal("0xEB10", FrameId) :-
+    blackboard_companion_frame(FrameId, Kind, Bytes),
+    not valid_companion_frame_bytes(Kind, Bytes).
+
+% --- 0xEB0F: Paper-First & Outreach Redaction Gate ---
+refusal("0xEB0F", "release_face_mode") :-
+    declared_release_face_mode(Mode),
+    not allowed_release_face_mode(Mode).
+
+refusal("0xEB0F", "foss_steward_exemption_claimed") :-
+    declared_foss_steward_exemption(Val),
+    not required_boolean_false(Val).
+
+refusal("0xEB0F", "paper_export_allow_code") :-
+    declared_paper_export_allow_code(Val),
+    not required_boolean_false(Val).
+
+refusal("0xEB0F", DocId) :-
+    outreach_pack(DocId),
+    not outreach_human_review_true(DocId).
+
+refusal("0xEB0F", DocId) :-
+    outreach_bundle_human_review(DocId, Val),
+    not required_boolean_true(Val).
+
+refusal("0xEB0F", DocId) :-
+    paper_or_outreach_artifact(DocId),
+    contains_fenced_crypto_code(DocId).
+
+refusal("0xEB0F", DocId) :-
+    paper_or_outreach_artifact(DocId),
+    contains_foss_steward_claim(DocId).
+
+refusal("0xEB0F", DocId) :-
+    paper_or_outreach_artifact(DocId),
+    contains_restricted_defense_marker(DocId).
+
+refusal("0xEB0F", DocId) :-
+    paper_or_outreach_artifact(DocId),
+    contains_unattributed_permissive_license(DocId).
+
+% --- 0xE549 & 0xE882: Secret/Path Leaks & Subject Digest Hygiene ---
+refusal("0xE549", DocId) :-
+    paper_or_outreach_artifact(DocId),
+    contains_secret_or_local_path(DocId).
+
+refusal("0xE882", DocId) :-
+    paper_or_outreach_artifact(DocId),
+    not outreach_digest_valid(DocId).
+
+% --- 0xE605: Hype Bans, Honesty Ceiling & Constant-Time Witness ---
+refusal("0xE605", "ga_eligible_claimed") :-
+    declared_ga_eligible(Val),
+    not required_boolean_false(Val).
+
+refusal("0xE605", SigId) :-
+    signal_ga_eligible(SigId, Val),
+    not required_boolean_false(Val).
+
+refusal("0xE605", DocId) :-
+    artifact_emits_hype_tag(DocId, Tag),
+    banned_hype_tag(Tag).
+
+refusal("0xE605", Subject) :-
+    provisional_target_claimed_verified(Subject).
+
+refusal("0xE605", SigId) :-
+    signal_is_target_unverified(SigId),
+    signal_is_measured_only(SigId).
+
+refusal("0xE605", Sym) :-
+    ct_disasm_violation(Sym).
+
+% =============================================================================
+% Stratum 3: Admission Verdicts (Negation Strictly Over Stratum 2 Refusals)
+% =============================================================================
+
+admitted_phase0 :-
+    has_stratum0_facts,
+    not refusal(_Code, _Subject).
+
+admitted_v26_12_19_phase0 :-
+    has_stratum0_facts,
+    posture_phase0_declared,
+    not refusal(_Code, _Subject).
+
+handoff_admitted(MsgId) :-
+    edge_request(MsgId),
+    edge_tls_admitted(MsgId),
+    aosl_header_valid(MsgId),
+    not refusal("0xEB0A", MsgId),
+    not refusal("0xEB10", MsgId).
+
+outreach_admitted(DocId) :-
+    paper_or_outreach_artifact(DocId),
+    outreach_human_review_true(DocId),
+    not refusal("0xEB0F", DocId),
+    not refusal("0xE605", DocId),
+    not refusal("0xE549", DocId),
+    not refusal("0xE882", DocId).

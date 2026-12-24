@@ -223,6 +223,7 @@ def find_symbols(substr):
     return [(name, lines) for name, lines in sections.items() if norm_sub in name.replace("<", "").replace(">", "")]
 
 if "aarch64" in target:
+    RE_ASM_COMMENT = re.compile(r'(?://|;).*$')
     RE_COND_BR = re.compile(
         r'\b(b(?:c)?\.(?:eq|ne|cs|hs|cc|lo|mi|pl|vs|vc|hi|ls|ge|lt|gt|le)|cbz|cbnz|tbz|tbnz|br|blr|braa|blraa|brab|blrab)\b',
         re.I,
@@ -230,7 +231,7 @@ if "aarch64" in target:
     RE_CALL = re.compile(r'\b(bl|b)\s+', re.I)
     RE_DIV = re.compile(r'\b(udiv|sdiv)\b', re.I)
     RE_TABLE = re.compile(
-        r'\b(adrp|adr|tbl|tbx|ld[1-4])\b|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*\[[^\]]*,\s*[wx]\d+|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*0x[0-9a-f]+|\bldur(?:b|h|sb|sh|sw)?\b',
+        r'\b(adrp|adr|tbl|tbx|ld[1-4]|pshufb|vpgather\w*)\b|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*\[[^\]]*,\s*[wx]\d+|\bldr(?:b|h|sb|sh|sw)?\s+[^,\n]+,\s*0x[0-9a-f]+|\bldur(?:b|h|sb|sh|sw)?\b',
         re.I,
     )
     RE_SIMD = re.compile(
@@ -246,6 +247,7 @@ if "aarch64" in target:
         re.I,
     )
 elif "x86_64" in target:
+    RE_ASM_COMMENT = re.compile(r'(?://|;|#).*$')
     RE_COND_BR = re.compile(
         r'\b(j(?:e|ne|z|nz|a|ae|b|be|g|ge|l|le|c|nc|o|no|p|np|s|ns|na|nae|nb|nbe|ng|nge|nl|nle|pe|po|ecxz|rcxz|cxz)|loop(?:e|ne)?|jmpq?\s+\*|callq?\s+\*)\b',
         re.I,
@@ -253,7 +255,7 @@ elif "x86_64" in target:
     RE_CALL = re.compile(r'\b(?:callq?|jmpq?)\s+', re.I)
     RE_DIV = re.compile(r'\b(div|idiv)[bwlq]?\b', re.I)
     RE_TABLE = re.compile(
-        r'\([^)]*%rip\)|\b(?:pshufb|vpermb|vpgather\w*|xlatb?)\b|mov(?:[sz][bw]l?|[bwlq])?\s+.*\([^,)]+,',
+        r'\([^)]*%rip\)|\b(?:tbl|tbx|pshufb|vpermb|vpgather\w*|xlatb?)\b|mov(?:[sz][bw]l?|[bwlq])?\s+.*\([^,)]+,',
         re.I,
     )
     RE_SIMD = re.compile(r'\b(v?p(?:and|or|xor|cmpeq|add|sub|movdqu|movdqa)\w*|%xmm\d+|%ymm\d+|%zmm\d+)\b', re.I)
@@ -291,6 +293,20 @@ def require_found(label, substr):
 # `cbz` (empty-slice entry guard on length register) + `b.ne` (counted loop back-edge).
 RE_ALLOWED_AUDIT_CALL = re.compile(r'<affidavit_ring0::mask::Mask64>::ct_eq>')
 
+def strip_asm_comment(line):
+    return RE_ASM_COMMENT.sub('', line)
+
+def is_call_or_ext_tail(line, cur_name):
+    code = strip_asm_comment(line)
+    if re.search(r'\b(?:bl|callq?)\s+', code, re.I):
+        return True
+    m = re.search(r'\b(?:b|jmpq?)\s+.*<(.+)>\s*$', code, re.I)
+    if m:
+        sym = m.group(1).strip()
+        if sym != cur_name and not sym.startswith(cur_name + "+") and not sym.startswith("."):
+            return True
+    return False
+
 for label, substr, max_loop_br in [
     ("ct_page_mux_4096", "affidavit_ring0::ct_wire::ct_page_mux_4096", 1),
     ("ct_eq_slice", "affidavit_ring0::ct_wire::ct_eq_slice", 2),
@@ -301,11 +317,12 @@ for label, substr, max_loop_br in [
         div_lines = [ln.strip() for ln in lines if RE_DIV.search(ln)]
         adrp_lines = [
             ln.strip() for ln in lines
-            if RE_TABLE.search(ln) and re.search(r'\b(adrp|adr)\b|\(%rip\)', ln, re.I)
+            if RE_TABLE.search(strip_asm_comment(ln))
+            and re.search(r'\b(adrp|adr|tbl|tbx|pshufb|vpgather\w*)\b|\(%rip\)', strip_asm_comment(ln), re.I)
         ]
         simd_lines = [ln.strip() for ln in lines if RE_SIMD.search(ln)]
         spill_lines = [ln.strip() for ln in lines if RE_SPILL.search(ln)]
-        all_call_lines = [ln.strip() for ln in lines if re.search(r'\b(?:bl|callq?)\s+', ln, re.I)]
+        all_call_lines = [ln.strip() for ln in lines if is_call_or_ext_tail(ln, name)]
         allowed_audit_calls = [ln for ln in all_call_lines if RE_ALLOWED_AUDIT_CALL.search(ln)]
         call_lines = [ln for ln in all_call_lines if not RE_ALLOWED_AUDIT_CALL.search(ln)]
         print(

@@ -1,0 +1,524 @@
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix log: <http://www.w3.org/2000/10/swap/log#> .
+@prefix math: <http://www.w3.org/2000/10/swap/math#> .
+@prefix qudt: <http://qudt.org/schema/qudt/> .
+@prefix earl: <http://www.w3.org/ns/earl#> .
+@prefix odrl: <http://www.w3.org/ns/odrl/2/> .
+@prefix oslc_cm: <http://open-services.net/ns/cm#> .
+
+# Notation3 IFR Rules for affidavit v26.12.19 (EYE v11.23.1)
+# Blank-node-free, private-IRI-free, DCAT-free.
+# Standing: PARTIAL_ALIVE | ga_eligible = false | PAPER_FIRST_PRIVATE_IMPL | foss_steward_exemption_claimed = false
+
+# ==============================================================================
+# 1. Profile Isolation & Core Phase 0 Standing Locks (v26.12.18 retained)
+# ==============================================================================
+
+# 0xE824: Mutual exclusion check (0.20.1 and 0.20.2 active simultaneously)
+{
+  ?p1 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1" ;
+      rdf:value "urn:oid:1.3.6.1.4.1.0.20.1" .
+  ?p2 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1" ;
+      rdf:value "urn:oid:1.3.6.1.4.1.0.20.2" .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xE824_PROFILE_CONFLICT" .
+} .
+
+# 0xE548: 0.20.1 combined with PHASE0_WORKSTATION forbidden
+{
+  ?p dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1" ;
+     rdf:value "urn:oid:1.3.6.1.4.1.0.20.1" .
+  ?t dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.2" ;
+     rdf:value "PHASE0_WORKSTATION" .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xE548_WORKSTATION_IN_NSS" .
+} .
+
+# 0xE548 / 0xE605: ga_eligible != false^^xsd:boolean forbidden across Phase 0 & v26.12.19
+{
+  ?g dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7" ;
+     rdf:value ?gv .
+  ?gv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xE548_GA_ELIGIBLE_IN_PHASE0" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE605_GA_ELIGIBLE_MUST_BE_FALSE" .
+} .
+
+{
+  ?g dcterms:identifier "ga_eligible" ;
+     rdf:value ?gv .
+  ?gv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE605_GA_ELIGIBLE_MUST_BE_FALSE" .
+} .
+
+# 0xEB01: HQC-256 Approved Mode unconditionally forbidden in Phase 0
+{
+  ?b dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.4" ;
+     rdf:value "HQC_256_APPROVED" .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB01_HQC_APPROVED_BLOCKED" .
+} .
+
+# 0xE881: DCAT must remain typed boolean false
+{
+  ?d dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6" ;
+     rdf:value ?dv .
+  ?dv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xE881_DCAT_ENABLED" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE881_DCAT_ENABLED" .
+} .
+
+{
+  ?d dcterms:identifier "dcat_enabled" ;
+     rdf:value ?dv .
+  ?dv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE881_DCAT_ENABLED" .
+} .
+
+# ==============================================================================
+# 2. AOSL 64B Arrow Blackboard Alignment & FLAG_ARROW_SLAB == 1 (0xEB10)
+# ==============================================================================
+
+# 0xEB10: Operand 0.20.6.18 blackboard_alignment_bytes != 64 forbidden
+{
+  ?a dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.18" ;
+     qudt:numericValue ?v .
+  ?v log:notEqualTo 64 .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_BLACKBOARD_ALIGNMENT" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_BLACKBOARD_ALIGNMENT" .
+} .
+
+# 0xEB10: Public schema ArrowBlackboardAlignmentBytes must remain 64
+{
+  <urn:uuid:0193c8a0-af18-7000-8000-000000001005> qudt:numericValue ?v .
+  ?v log:notEqualTo 64 .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_BLACKBOARD_ALIGNMENT" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_BLACKBOARD_ALIGNMENT" .
+} .
+
+# 0xEB10: Standalone AOSL slab descriptor checks (when not deferred behind an unterminated TLS handoff)
+{
+  ?s dcterms:identifier "aosl_magic" ;
+     rdf:value ?m .
+  ?m log:notEqualTo "AOSL" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_AOSL_MAGIC" .
+} .
+
+{
+  ?s dcterms:identifier "flag_arrow_slab" ;
+     qudt:numericValue ?f .
+  ?f log:notEqualTo 1 .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_FLAG_ARROW_SLAB" .
+} .
+
+{
+  ?s dcterms:identifier "FLAG_ARROW_SLAB" ;
+     qudt:numericValue ?f .
+  ?f log:notEqualTo 1 .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_FLAG_ARROW_SLAB" .
+} .
+
+{
+  ?s dcterms:identifier "aosl_alignment_bytes" ;
+     qudt:numericValue ?a .
+  ?a log:notEqualTo 64 .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_BLACKBOARD_ALIGNMENT" .
+} .
+
+{
+  ?s dcterms:identifier "aosl_offset_mod_64" ;
+     qudt:numericValue ?rem .
+  ?rem log:notEqualTo 0 .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_OFFSET_ALIGNMENT" .
+} .
+
+{
+  ?s dcterms:identifier "aosl_payload_len" ;
+     qudt:numericValue ?len .
+  ?len math:notGreaterThan 0 .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_ZERO_PAYLOAD" .
+} .
+
+{
+  ?s dcterms:identifier "aosl_reserved_zero" ;
+     rdf:value ?rz .
+  ?rz log:notEqualTo "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_NONZERO_RESERVED" .
+} .
+
+# ==============================================================================
+# 3. 0xEB0A Before 0xEB10 Edge-to-Blackboard Handoff Gate
+# ==============================================================================
+
+# 0xEB0A: Unterminated outer 0.20.3 TLS unconditionally refused before AOSL slab validation
+{
+  ?t dcterms:identifier "outer_tls_terminated" ;
+     rdf:value ?tv .
+  ?tv log:notEqualTo "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0A_EDGE_TLS_UNTERMINATED" .
+} .
+
+# 0xEB0A: OpenSSL branch 3.6 active or min floor != 3.5.6 refused
+{
+  ?b dcterms:identifier "edge_tls_openssl_branch" ;
+     rdf:value "3.6" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0A_OPENSSL_BRANCH_3_6" .
+} .
+
+{
+  ?c dcterms:identifier "edge_tls_ca_p256_post_cutoff" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0A_CA_P256_DISTRUST" .
+} .
+
+# 0xEB0A -> 0xEB10 ordered handoff resource:
+# Stage 1 (0xEB0A): If outer TLS is not terminated, refuse handoff with 0xEB0A immediately.
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value ?tv .
+  ?tv log:notEqualTo "true"^^xsd:boolean .
+} => {
+  ?h earl:outcome "REFUSED_0xEB0A_EDGE_TRANSPORT_BEFORE_SLAB" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0A_EDGE_TRANSPORT_BEFORE_SLAB" .
+} .
+
+# Stage 2 (0xEB10): Only AFTER outer TLS is terminated ("true"^^xsd:boolean), evaluate AOSL slab invariants.
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?m .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value "true"^^xsd:boolean .
+  ?m dcterms:identifier "handoff_aosl_magic" ;
+     rdf:value ?mv .
+  ?mv log:notEqualTo "AOSL" .
+} => {
+  ?h earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+} .
+
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?f .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value "true"^^xsd:boolean .
+  ?f dcterms:identifier "handoff_flag_arrow_slab" ;
+     qudt:numericValue ?fv .
+  ?fv log:notEqualTo 1 .
+} => {
+  ?h earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+} .
+
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?a .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value "true"^^xsd:boolean .
+  ?a dcterms:identifier "handoff_alignment_bytes" ;
+     qudt:numericValue ?av .
+  ?av log:notEqualTo 64 .
+} => {
+  ?h earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+} .
+
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?o .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value "true"^^xsd:boolean .
+  ?o dcterms:identifier "handoff_offset_mod_64" ;
+     qudt:numericValue ?ov .
+  ?ov log:notEqualTo 0 .
+} => {
+  ?h earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+} .
+
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?p .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value "true"^^xsd:boolean .
+  ?p dcterms:identifier "handoff_payload_len" ;
+     qudt:numericValue ?pv .
+  ?pv math:notGreaterThan 0 .
+} => {
+  ?h earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+} .
+
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?r .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ;
+     rdf:value "true"^^xsd:boolean .
+  ?r dcterms:identifier "handoff_reserved_zero" ;
+     rdf:value ?rv .
+  ?rv log:notEqualTo "true"^^xsd:boolean .
+} => {
+  ?h earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB10_SLAB_AFTER_TLS" .
+} .
+
+# Positive Edge-to-Blackboard Handoff Derivation (requires outer TLS + full 64B AOSL header validity)
+{
+  ?h dcterms:identifier "edge_to_blackboard_handoff" ;
+     dcterms:requires ?t ;
+     dcterms:hasPart ?m ;
+     dcterms:hasPart ?f ;
+     dcterms:hasPart ?a ;
+     dcterms:hasPart ?o ;
+     dcterms:hasPart ?p ;
+     dcterms:hasPart ?r .
+  ?t dcterms:identifier "handoff_outer_tls_terminated" ; rdf:value "true"^^xsd:boolean .
+  ?m dcterms:identifier "handoff_aosl_magic" ; rdf:value "AOSL" .
+  ?f dcterms:identifier "handoff_flag_arrow_slab" ; qudt:numericValue 1 .
+  ?a dcterms:identifier "handoff_alignment_bytes" ; qudt:numericValue 64 .
+  ?o dcterms:identifier "handoff_offset_mod_64" ; qudt:numericValue 0 .
+  ?p dcterms:identifier "handoff_payload_len" ; qudt:numericValue ?pv .
+  ?pv math:greaterThan 0 .
+  ?r dcterms:identifier "handoff_reserved_zero" ; rdf:value "true"^^xsd:boolean .
+} => {
+  ?h rdfs:comment "IFR_N3_V26_12_19_EDGE_HANDOFF_ADMITTED" .
+} .
+
+# ==============================================================================
+# 4. Release Posture, Human Review, & Outreach Gate Refusals (0xEB0F, 0xE605, 0xE549)
+# ==============================================================================
+
+# 0xEB0F: FOSS steward exemption forbidden (any value != false^^xsd:boolean)
+{
+  ?m dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ;
+     rdf:value ?mv .
+  ?mv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_FOSS_EXEMPTION_CLAIMED" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_FOSS_EXEMPTION_CLAIMED" .
+} .
+
+{
+  ?m dcterms:identifier "foss_steward_exemption_claimed" ;
+     rdf:value ?mv .
+  ?mv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_FOSS_EXEMPTION_CLAIMED" .
+} .
+
+# 0xEB0F: Non-paper-first release_face_mode forbidden (must be PAPER_FIRST_PRIVATE_IMPL)
+{
+  ?f dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ;
+     rdf:value ?val .
+  ?val log:notEqualTo "PAPER_FIRST_PRIVATE_IMPL" .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_RELEASE_FACE_MODE" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_RELEASE_FACE_MODE" .
+} .
+
+{
+  ?f dcterms:identifier "release_face_mode" ;
+     rdf:value ?val .
+  ?val log:notEqualTo "PAPER_FIRST_PRIVATE_IMPL" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_RELEASE_FACE_MODE" .
+} .
+
+# 0xEB0F: paper_export_allow_code must be typed boolean false
+{
+  ?c dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ;
+     rdf:value ?cv .
+  ?cv log:notEqualTo "false"^^xsd:boolean .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_PAPER_CODE_ALLOWED" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_PAPER_CODE_ALLOWED" .
+} .
+
+# 0xEB0F: human_review_required must be typed boolean true
+{
+  ?hr dcterms:identifier "human_review_required" ;
+      rdf:value ?hv .
+  ?hv log:notEqualTo "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_HUMAN_REVIEW_REQUIRED" .
+} .
+
+# 0xEB0F: Fenced encryption source code or restricted defense/export marker in outreach
+{
+  ?x dcterms:identifier "fenced_crypto_code_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_ENCRYPTION_SOURCE_IN_OUTREACH" .
+} .
+
+{
+  ?x dcterms:identifier "restricted_defense_marker_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xEB0F_RESTRICTED_DEFENSE_MARKER" .
+} .
+
+# 0xE605: Outreach honesty gate — banned hype, mock/skip, or unverified [TARGET] claimed as measured
+{
+  ?u dcterms:identifier "is_target_unverified" ;
+     rdf:value "true"^^xsd:boolean .
+  ?m dcterms:identifier "measured_only" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE605_UNVERIFIED_TARGET_AS_MEASURED" .
+} .
+
+{
+  ?x dcterms:identifier "outreach_hype_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE605_BANNED_HYPE_CLAIM" .
+} .
+
+{
+  ?x dcterms:identifier "outreach_mock_or_skip_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE605_MOCK_OR_SKIP_IN_EVIDENCE" .
+} .
+
+# 0xE605: Root outreach ontology standing must remain PHASE0_NON_GA
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> oslc_cm:status ?st .
+  ?st log:notEqualTo "PHASE0_NON_GA" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE605_INVALID_OUTREACH_STANDING" .
+} .
+
+# 0xE549: Secret, private key material, credential, or local workstation path spill
+{
+  ?x dcterms:identifier "secret_or_key_material_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE549_SECRET_OR_KEY_SPILL" .
+} .
+
+{
+  ?x dcterms:identifier "local_workstation_path_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE549_WORKSTATION_PATH_SPILL" .
+} .
+
+{
+  ?x dcterms:identifier "wasm_secret_marker_detected" ;
+     rdf:value "true"^^xsd:boolean .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE549_SECRET_IN_WASM" .
+} .
+
+# 0xE812: Redaction gate refusalCode pin checks against outreach_signals_v26_12_19.ttl
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000301> <urn:uuid:019b3949-c768-7000-8000-000000000026> ?c .
+  ?c log:notEqualTo "0xE880" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE812_REDACTION_GATE_DRIFT" .
+} .
+
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000302> <urn:uuid:019b3949-c768-7000-8000-000000000026> ?c .
+  ?c log:notEqualTo "0xE881" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE812_REDACTION_GATE_DRIFT" .
+} .
+
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000303> <urn:uuid:019b3949-c768-7000-8000-000000000026> ?c .
+  ?c log:notEqualTo "0xE549" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE812_REDACTION_GATE_DRIFT" .
+} .
+
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000304> <urn:uuid:019b3949-c768-7000-8000-000000000026> ?c .
+  ?c log:notEqualTo "0xEB0F" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE812_REDACTION_GATE_DRIFT" .
+} .
+
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000305> <urn:uuid:019b3949-c768-7000-8000-000000000026> ?c .
+  ?c log:notEqualTo "0xE605" .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> earl:outcome "REFUSED_0xE812_REDACTION_GATE_DRIFT" .
+} .
+
+# ==============================================================================
+# 5. Positive Phase 0 & v26.12.19 IFR Standing Derivations
+# ==============================================================================
+
+# Positive Phase 0 IFR standing derivation — requires ALL 18 operands (0.20.6.1..18)
+{
+  ?o1  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.1"  ; rdf:value "urn:oid:1.3.6.1.4.1.0.20.2" .
+  ?o2  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.2"  ; rdf:value "PHASE0_WORKSTATION" .
+  ?o3  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.3"  ; rdf:value "false"^^xsd:boolean .
+  ?o4  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.4"  ; rdf:value "FRODOKEM_1344_AES" .
+  ?o5  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.5"  ; rdf:value "SHA-512-CHAIN-PHASE0" .
+  ?o6  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6"  ; rdf:value "false"^^xsd:boolean .
+  ?o7  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7"  ; rdf:value "false"^^xsd:boolean .
+  ?o8  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.8"  ; rdf:value "1.7" .
+  ?o9  dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.9"  ; qudt:numericValue 524288 .
+  ?o10 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.10" ; qudt:numericValue 64 .
+  ?o11 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.11" ; rdf:value "3.5.6" .
+  ?o12 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.12" ; rdf:value "3.6" .
+  ?o13 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.13" ; qudt:numericValue 0 .
+  ?o14 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ; rdf:value "false"^^xsd:boolean .
+  ?o15 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ; rdf:value "PAPER_FIRST_PRIVATE_IMPL" .
+  ?o16 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ; rdf:value "false"^^xsd:boolean .
+  ?o17 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.17" ; rdf:value "READ_ONLY_LEGACY" .
+  ?o18 dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.18" ; qudt:numericValue 64 .
+} => {
+  <urn:uuid:0193c8a0-af18-7000-8000-000000000001> rdfs:comment "IFR_N3_PHASE0_ADMITTED_NON_GA" .
+} .
+
+# Positive v26.12.19 Outreach Signals IFR standing derivation
+{
+  <urn:uuid:019b3949-c768-7000-8000-000000000001>
+      dcterms:identifier "outreach-signals-v26.12.19" ;
+      dcterms:conformsTo <urn:uuid:0193c8a0-af18-7000-8000-000000000001> ;
+      oslc_cm:status "PHASE0_NON_GA" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000201> dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.7"  ; rdf:value "false"^^xsd:boolean .
+  <urn:uuid:019b3949-c768-7000-8000-000000000202> dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.15" ; rdf:value "PAPER_FIRST_PRIVATE_IMPL" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000203> dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.16" ; rdf:value "false"^^xsd:boolean .
+  <urn:uuid:019b3949-c768-7000-8000-000000000204> dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.6"  ; rdf:value "false"^^xsd:boolean .
+  <urn:uuid:019b3949-c768-7000-8000-000000000205> dcterms:identifier "urn:oid:1.3.6.1.4.1.0.20.6.14" ; rdf:value "false"^^xsd:boolean .
+  <urn:uuid:019b3949-c768-7000-8000-000000000301> <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE880" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000302> <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE881" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000303> <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE549" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000304> <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xEB0F" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000305> <urn:uuid:019b3949-c768-7000-8000-000000000026> "0xE605" .
+  <urn:uuid:019b3949-c768-7000-8000-000000000701> odrl:prohibition <urn:uuid:019b3949-c768-7000-8000-000000000702> .
+  <urn:uuid:019b3949-c768-7000-8000-000000000702> odrl:action odrl:distribute .
+} => {
+  <urn:uuid:019b3949-c768-7000-8000-000000000001> rdfs:comment "IFR_N3_V26_12_19_OUTREACH_ADMITTED_NON_GA" .
+} .
