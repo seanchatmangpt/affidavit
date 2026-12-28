@@ -161,9 +161,12 @@ pub struct Aoq1Header192 {
     reserved: [u8; 104],
 }
 
+#[allow(deprecated)]
 const _: () = assert!(core::mem::size_of::<Aoq1Header192>() == AOQ1_V4_HEADER_BYTES);
+#[allow(deprecated)]
 const _: () = assert!(core::mem::align_of::<Aoq1Header192>() == BLACKBOARD_ALIGNMENT_BYTES);
 
+#[allow(deprecated)]
 impl Aoq1Header192 {
     /// Construct a validated `AoQ1 v4` header (`0xE501` on framing/bound violation).
     pub fn new(
@@ -389,15 +392,9 @@ const _: () = assert!(core::mem::size_of::<ArrowSlabHeader>() == 64);
 const _: () = assert!(core::mem::align_of::<ArrowSlabHeader>() == 64);
 
 impl ArrowSlabHeader {
-    /// Validate header fields and project into a [`BlackboardSlabDesc`] (`0xEB10`).
-    pub fn to_desc(&self) -> Result<BlackboardSlabDesc, RefusalCode> {
-        if self.magic != AOSL_MAGIC || !ct_zero_pad_check(&self.reserved).is_all() {
-            return Err(RefusalCode::EB10BlackboardAlignment);
-        }
-        if self.offset_bytes.checked_add(self.payload_len).is_none() {
-            return Err(RefusalCode::EB10BlackboardAlignment);
-        }
-        let desc = BlackboardSlabDesc {
+    /// Convert raw header fields into an unvalidated [`BlackboardSlabDesc`].
+    fn raw_desc(&self) -> Result<BlackboardSlabDesc, RefusalCode> {
+        Ok(BlackboardSlabDesc {
             alignment_bytes: usize::try_from(self.alignment_bytes)
                 .map_err(|_| RefusalCode::EB10BlackboardAlignment)?,
             offset_bytes: usize::try_from(self.offset_bytes)
@@ -405,14 +402,25 @@ impl ArrowSlabHeader {
             flags: self.flags,
             payload_len: usize::try_from(self.payload_len)
                 .map_err(|_| RefusalCode::EB10BlackboardAlignment)?,
-        };
-        validate_blackboard_slab(&desc)?;
-        Ok(desc)
+        })
+    }
+
+    /// Validate header fields and project into a [`BlackboardSlabDesc`] (`0xEB10`).
+    pub fn to_desc(&self) -> Result<BlackboardSlabDesc, RefusalCode> {
+        self.validate()?;
+        self.raw_desc()
     }
 
     /// Validate header alignment, magic, zero slack, flags, nonzero payload, and overflow (`0xEB10`).
     pub fn validate(&self) -> Result<(), RefusalCode> {
-        self.to_desc().map(|_| ())
+        if self.magic != AOSL_MAGIC || !ct_zero_pad_check(&self.reserved).is_all() {
+            return Err(RefusalCode::EB10BlackboardAlignment);
+        }
+        if self.offset_bytes.checked_add(self.payload_len).is_none() {
+            return Err(RefusalCode::EB10BlackboardAlignment);
+        }
+        let desc = self.raw_desc()?;
+        validate_blackboard_slab(&desc)
     }
 
     /// Encode header into canonical little-endian 64-byte wire format.
@@ -532,7 +540,8 @@ pub fn admit_verifier_alg(
 
 /// Validate a canonical 100-character unpadded Base64url `ni:///sha-512;<86 chars>` URI (`0xE882`).
 ///
-/// Enforces zeroed 4 trailing padding bits on character 86 (`A`, `Q`, `g`, or `w`).
+/// Enforces zeroed 4 trailing padding bits on character 86 (`A`, `Q`, `g`, or `w`),
+/// and rejects an all-zero 64-byte digest (all 86 Base64url characters equal to `b'A'`).
 pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), RefusalCode> {
     if uri.len() != NI_SHA512_URI_LEN {
         return Err(RefusalCode::E882InvalidNiSha512);
@@ -553,6 +562,9 @@ pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), RefusalCode> {
     // 86 * 6 = 516 bits for a 512-bit digest -> low 4 bits of final char must be 0.
     let last = bytes.get(85).copied().ok_or(RefusalCode::E882InvalidNiSha512)?;
     if !matches!(last, b'A' | b'Q' | b'g' | b'w') {
+        return Err(RefusalCode::E882InvalidNiSha512);
+    }
+    if bytes.iter().all(|&b| b == b'A') {
         return Err(RefusalCode::E882InvalidNiSha512);
     }
     Ok(())
@@ -639,9 +651,10 @@ pub fn validate_loop_transition(
 #[cfg(test)]
 mod tests {
     use super::{
-        validate_loop_transition, ArrowSlabHeader, BlackboardSlabDesc, KappaVerdict, LoopStage,
-        AOD2_FOOTER_BYTES, AOQ1_V4_HEADER_BYTES, AOSL_MAGIC, BLACKBOARD_ALIGNMENT_BYTES,
-        FLAG_ARROW_SLAB, PCCF_V2_BYTES,
+        validate_loop_transition, validate_ni_sha512_uri, ArrowSlabHeader, BlackboardSlabDesc,
+        KappaVerdict, LoopStage, AOD2_FOOTER_BYTES, AOQ1_V4_HEADER_BYTES, AOSL_MAGIC,
+        BLACKBOARD_ALIGNMENT_BYTES, FLAG_ARROW_SLAB, NI_SHA512_PREFIX, NI_SHA512_URI_LEN,
+        PCCF_V2_BYTES,
     };
     use affidavit_ring0::RefusalCode;
 
@@ -991,6 +1004,57 @@ mod tests {
         assert_eq!(
             validate_loop_transition(3, 4, 10, 10, KappaVerdict::Partial as u8),
             Err(RefusalCode::E812IfrRefusal)
+        );
+    }
+
+    #[test]
+    fn ni_sha512_uri_rejects_all_zero_digest_and_preserves_valid_uris() {
+        let prefix = NI_SHA512_PREFIX.as_bytes();
+        assert_eq!(prefix.len(), 14);
+        assert_eq!(NI_SHA512_URI_LEN, 100);
+
+        let mut buf = [b'A'; NI_SHA512_URI_LEN];
+        buf[..prefix.len()].copy_from_slice(prefix);
+
+        // All-zero 64-byte digest (86 'A's) must fail closed with 0xE882.
+        let all_zero = core::str::from_utf8(&buf).unwrap();
+        assert_eq!(
+            validate_ni_sha512_uri(all_zero),
+            Err(RefusalCode::E882InvalidNiSha512)
+        );
+
+        // Non-zero digest with valid trailing chars (A, Q, g, w) must succeed.
+        buf[14] = b'B';
+        for valid_last in [b'A', b'Q', b'g', b'w'] {
+            buf[99] = valid_last;
+            let valid_uri = core::str::from_utf8(&buf).unwrap();
+            assert_eq!(validate_ni_sha512_uri(valid_uri), Ok(()));
+        }
+
+        // Only the final char being non-zero (valid 'Q') is non-zero and must succeed.
+        buf[14] = b'A';
+        buf[99] = b'Q';
+        assert_eq!(
+            validate_ni_sha512_uri(core::str::from_utf8(&buf).unwrap()),
+            Ok(())
+        );
+
+        // Invalid trailing padding bits and non-base64url chars must fail with 0xE882.
+        buf[14] = b'B';
+        buf[99] = b'B';
+        assert_eq!(
+            validate_ni_sha512_uri(core::str::from_utf8(&buf).unwrap()),
+            Err(RefusalCode::E882InvalidNiSha512)
+        );
+        buf[99] = b'A';
+        buf[20] = b'+';
+        assert_eq!(
+            validate_ni_sha512_uri(core::str::from_utf8(&buf).unwrap()),
+            Err(RefusalCode::E882InvalidNiSha512)
+        );
+        assert_eq!(
+            validate_ni_sha512_uri("ni:///sha-512;short"),
+            Err(RefusalCode::E882InvalidNiSha512)
         );
     }
 }
