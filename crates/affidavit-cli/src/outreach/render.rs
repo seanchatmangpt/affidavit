@@ -227,7 +227,7 @@ pub fn render_outreach_asset(
     md.push_str("| --- | --- | --- | --- | --- | --- | --- |\n");
     for sig in &ordered {
         let posture = if sig.is_target_unverified {
-            "[TARGET] (remain provisional; not yet verified)"
+            "[TARGET] (provisional, unverified)"
         } else if sig.measured_only {
             "executed-local"
         } else {
@@ -260,7 +260,7 @@ pub fn render_outreach_asset(
     md.push_str("---\n\n");
     md.push_str("### Provisional Objectives and Explicit Non-Claims\n\n");
     md.push_str(
-        "- **Provisional targets remain unverified (`0xE605`):** Portable artifact size `<= 512 KiB` `[TARGET]`, portable trap ceiling `<= 64` traps `[TARGET]`, full-pipeline dynamic allocations `0.000 allocs/op` `[TARGET]`, and offline annual chain replay `<= 5.0 s` `[TARGET]` remain provisional and are not yet verified (`100,000` single-threaded standalone headers extrapolate to `~24.7 s` at `247315 ns/frame` mean).\n",
+        "- **Provisional targets remain unverified (`0xE605`):** Portable artifact size `<= 512 KiB` `[TARGET]`, portable trap ceiling `<= 64` traps `[TARGET]`, full-pipeline dynamic allocations `0.000 allocs/op` `[TARGET]`, and offline annual chain replay `<= 5.0 s` `[TARGET]` remain provisional and unverified (`100,000` single-threaded standalone headers extrapolate to `~24.7 s` at `247315 ns/frame` mean).\n",
     );
     md.push_str(
         "- **Not claimed — General Availability or Lab Accreditation:** `ga_eligible = false`, `PAPER_FIRST_PRIVATE_IMPL`, and `foss_steward_exemption_claimed = false` remain locked; neither `CMVP` (`FIPS 140-3` Level 3/4 HSM) nor `EUCC` certificates have been issued.\n",
