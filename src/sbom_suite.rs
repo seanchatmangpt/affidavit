@@ -499,7 +499,7 @@ pub mod sbom {
             let mut canon = self.clone();
             canon.canonicalize();
             let bytes = serde_json::to_vec(&canon).unwrap_or_default();
-            Sha512Hash::from_hex(sha512_hex(&bytes))
+            Sha512Hash::from_bytes(&bytes)
         }
 
         /// Build the transitive set of `bom_ref`s reachable from `root` via the
@@ -967,7 +967,7 @@ pub mod sbom {
     pub fn hash_artifact_file(path: &std::path::Path) -> Result<FileDigest, SbomError> {
         let digest = streaming_sha512_hex(path)?;
         Ok(FileDigest {
-            digest: Sha512Hash::from_hex(digest),
+            digest: Sha512Hash::try_from_hex(&digest).map_err(|e| SbomError::Io(e.to_string()))?,
             path: FileHashPath::Streaming,
         })
     }

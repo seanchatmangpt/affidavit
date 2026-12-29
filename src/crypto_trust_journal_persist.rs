@@ -345,7 +345,7 @@ fn acquire_lock_within(path: &Path, timeout: Duration) -> Result<FileLock, Persi
                 lock.display()
             )));
         }
-        std::thread::sleep(backoff);
+        std::thread::park_timeout(backoff);
         backoff = (backoff * 2).min(Duration::from_millis(25));
     }
 }

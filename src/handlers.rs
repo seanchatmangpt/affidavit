@@ -3318,13 +3318,30 @@ pub fn policy_enforce(
     policy_file: String,
     format: Option<String>,
 ) -> Result<()> {
-    let receipts = load_receipts_from_path(&receipts_path)?.receipts;
+    let loaded = load_receipts_from_path(&receipts_path)?;
+    if !loaded.failures.is_empty() {
+        return adapt(Err(anyhow::anyhow!(
+            "policy_enforce refused: {} unreadable/corrupt receipt(s)",
+            loaded.failures.len()
+        )));
+    }
+    let receipts = loaded.receipts;
     let policy_raw = std::fs::read_to_string(&policy_file).map_err(io_err)?;
     let policy: serde_json::Value =
         adapt(serde_json::from_str(&policy_raw).map_err(anyhow::Error::from))?;
 
-    let min_approvals = policy["min_approvals"].as_u64().unwrap_or(0);
-    let require_security_scan = policy["require_security_scan"].as_bool().unwrap_or(false);
+    let min_approvals = adapt(
+        policy["min_approvals"]
+            .as_u64()
+            .ok_or_else(|| anyhow::anyhow!("policy_enforce refused: missing/invalid min_approvals")),
+    )?;
+    let require_security_scan = adapt(
+        policy["require_security_scan"]
+            .as_bool()
+            .ok_or_else(|| {
+                anyhow::anyhow!("policy_enforce refused: missing/invalid require_security_scan")
+            }),
+    )?;
 
     let mut violations: Vec<serde_json::Value> = Vec::new();
 
@@ -4396,9 +4413,9 @@ pub fn emit_from_quality(working_dir: Option<String>, format: Option<String>) ->
 
 /// Send a quality violation to a webhook URL.
 ///
-/// Posts the violation as JSON to `webhook_url` with exponential backoff retry logic
-/// (3 attempts maximum). HTTP errors are logged but do not propagate, allowing
-/// monitoring to continue even if the webhook is temporarily unreachable.
+/// Posts the violation as JSON to `webhook_url` with fail-closed semantics:
+/// delivery is attempted once without sleep/retry, and any serialization,
+/// transport, HTTP, or unsupported-feature error is returned to the caller.
 ///
 /// # Parameters
 ///
@@ -4407,8 +4424,9 @@ pub fn emit_from_quality(working_dir: Option<String>, format: Option<String>) ->
 ///
 /// # Returns
 ///
-/// `Result<(), String>` - always returns Ok() on success or after 3 failed attempts;
-/// logs detailed messages on each attempt and failure.
+/// `anyhow::Result<()>` - returns `Ok(())` when the webhook responds with a
+/// 2xx status, or `Err` on serialization/transport/HTTP failure or when the
+/// required `shell`/`webhook` features are not compiled in (`REFUSED_UNSUPPORTED`).
 ///
 /// # HTTP Request Format
 ///
@@ -4426,22 +4444,17 @@ pub fn emit_from_quality(working_dir: Option<String>, format: Option<String>) ->
 /// }
 /// ```
 ///
-/// # Retry Behavior
+/// # Fail-Closed Behavior
 ///
-/// - Attempt 1: immediate
-/// - Attempt 2: after 500ms
-/// - Attempt 3: after 1500ms
-///
-/// Transient HTTP errors (5xx) trigger retry; client errors (4xx) fail immediately.
+/// Performs a single synchronous HTTP POST via [`execute_webhook_post`] and
+/// propagates `Err` directly on non-2xx responses, transport errors, or missing
+/// compile-time feature gates.
 pub fn send_violation_webhook(
     violation: &crate::quality::QualityViolation,
     webhook_url: &str,
 ) -> anyhow::Result<()> {
     #[cfg(feature = "shell")]
     {
-        use std::thread;
-        use std::time::Duration;
-
         // Build JSON representation of the violation
         let violation_json = match violation {
             crate::quality::QualityViolation::Rule1Sigma {
@@ -4545,34 +4558,17 @@ pub fn send_violation_webhook(
         };
 
         let payload = serde_json::to_string(&violation_json)?;
-        let max_attempts = 3;
-        let mut attempt = 1;
+        eprintln!("[webhook] POST {}", webhook_url);
 
-        loop {
-            eprintln!(
-                "[webhook] attempt {}/{}: POST {}",
-                attempt, max_attempts, webhook_url
-            );
-
-            // Use tokio runtime to execute async HTTP POST in sync context
-            match execute_webhook_post(&payload, webhook_url) {
-                Ok(status) => {
-                    eprintln!("[webhook] success (HTTP {})", status);
-                    return Ok(());
-                }
-                Err(err) => {
-                    if attempt >= max_attempts {
-                        eprintln!("[webhook] failed after {} attempts: {}", max_attempts, err);
-                        // Return Ok() to not propagate the error — allow monitoring to continue
-                        return Ok(());
-                    }
-                    eprintln!("[webhook] attempt {} failed: {}; retrying", attempt, err);
-
-                    // Exponential backoff: 500ms, then 1500ms
-                    let backoff_ms = if attempt == 1 { 500 } else { 1500 };
-                    thread::sleep(Duration::from_millis(backoff_ms));
-                    attempt += 1;
-                }
+        // Use tokio runtime to execute async HTTP POST in sync context
+        match execute_webhook_post(&payload, webhook_url) {
+            Ok(status) => {
+                eprintln!("[webhook] success (HTTP {})", status);
+                Ok(())
+            }
+            Err(err) => {
+                eprintln!("[webhook] failed: {}", err);
+                Err(err)
             }
         }
     }
@@ -4580,8 +4576,9 @@ pub fn send_violation_webhook(
     #[cfg(not(feature = "shell"))]
     {
         let _ = (violation, webhook_url);
-        eprintln!("[webhook] skipped: shell feature not enabled (build with --features shell)");
-        Ok(())
+        Err(anyhow::anyhow!(
+            "REFUSED_UNSUPPORTED: violation webhook delivery requires the `shell` and `webhook` features (not compiled into this binary)"
+        ))
     }
 }
 
@@ -9666,8 +9663,12 @@ impl FileLeaseRegistry {
 
     /// Reclaim an orphaned lock by atomic rename-aside. Returns after one attempt.
     fn try_reclaim(lock_path: &std::path::Path) {
-        let age = std::fs::metadata(lock_path)
-            .and_then(|m| m.modified())
+        let meta = match std::fs::symlink_metadata(lock_path) {
+            Ok(m) if m.file_type().is_file() => m,
+            _ => return,
+        };
+        let age = meta
+            .modified()
             .ok()
             .and_then(|t| std::time::SystemTime::now().duration_since(t).ok());
         match age {

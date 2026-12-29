@@ -159,7 +159,6 @@ fn hex_val(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c.wrapping_sub(b'0')),
         b'a'..=b'f' => Some(c.wrapping_sub(b'a').wrapping_add(10)),
-        b'A'..=b'F' => Some(c.wrapping_sub(b'A').wrapping_add(10)),
         _ => None,
     }
 }
@@ -207,7 +206,11 @@ fn req_hex(v: &Value, name: &str) -> CoreResult<Vec<u8>> {
 
 fn req_arr64(v: &Value, name: &str) -> CoreResult<[u8; 64]> {
     let b = req_hex(v, name)?;
-    b.as_slice().try_into().map_err(|_| Refusal::BadLength)
+    let arr: [u8; 64] = b.as_slice().try_into().map_err(|_| Refusal::BadLength)?;
+    if arr == [0u8; 64] {
+        return Err(Refusal::BadLength);
+    }
+    Ok(arr)
 }
 
 fn req_u64(v: &Value, name: &str) -> CoreResult<u64> {
@@ -1002,5 +1005,22 @@ mod tests {
         let commit = from_hex(v["commitment_hex"].as_str().unwrap()).unwrap();
         assert_eq!(&shadow.pqc_seal[..64], commit.as_slice());
         assert!(shadow.pqc_seal[64..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn hex_and_req_arr64_refuse_uppercase_and_all_zero() {
+        assert_eq!(from_hex("AB"), None);
+        assert_eq!(from_hex("ab"), Some(vec![0xab]));
+        assert_eq!(from_hex("00"), Some(vec![0x00]));
+        assert_eq!(from_hex(""), Some(Vec::new()));
+
+        let upper = serde_json::json!({ "h": "AB".repeat(64) });
+        assert_eq!(req_arr64(&upper, "h").err(), Some(Refusal::BadLength));
+
+        let zeros = serde_json::json!({ "h": "00".repeat(64) });
+        assert_eq!(req_arr64(&zeros, "h").err(), Some(Refusal::BadLength));
+
+        let valid = serde_json::json!({ "h": "ab".repeat(64) });
+        assert_eq!(req_arr64(&valid, "h").ok(), Some([0xab; 64]));
     }
 }

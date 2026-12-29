@@ -15,6 +15,7 @@
     "af_free",
     "affi_admit_and_seal"
   ],
+  "ga_eligible": false,
   "imports": [
     {"module": "wasi_snapshot_preview1", "name": "environ_get"},
     {"module": "wasi_snapshot_preview1", "name": "environ_sizes_get"},
@@ -44,5 +45,6 @@
   ],
   "registry_sha256": "c585d06486252d3176aab6a79b554cc72fc9af548c81524e679b61e8eb1a7cda",
   "schema": "affidavit.wasm-pin/1",
-  "sha256": "681f7033a78f31fcbbf7b7936a772ccac9c7da5f5d5d655bcea4a9e07bbaa8e8"
+  "sha256": "681f7033a78f31fcbbf7b7936a772ccac9c7da5f5d5d655bcea4a9e07bbaa8e8",
+  "standing": "STALE_OCT2026_SHA256_PIN_NOT_ABI_V2"
 }

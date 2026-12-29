@@ -734,14 +734,14 @@ mod tests {
     }
 
     /// Byte parity of the v1 `build` output with the independent Python reference client.
-    /// Loud skip (never a faked pass) when python3, `cryptography` or the script is absent.
+    /// Fails closed when python3 is unavailable; loud skip when `cryptography` or the script is absent.
     #[test]
-    fn python_reference_v1_byte_parity() {
+    fn python_reference_v1_byte_parity() -> Result<(), String> {
         let script = std::env::var("APPROVER_WIRE_REFERENCE")
             .unwrap_or_else(|_| "/Users/sac/ash_a2a/scripts/approver_wire_reference.py".into());
         if !std::path::Path::new(&script).is_file() {
             eprintln!("[SKIP] python_reference_v1_byte_parity: {script} not found");
-            return;
+            return Ok(());
         }
         let req = v1_request_json();
         let child = Command::new("python3")
@@ -754,8 +754,9 @@ mod tests {
         let mut child = match child {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[SKIP] python_reference_v1_byte_parity: python3 unavailable: {e}");
-                return;
+                return Err(format!(
+                    "python_reference_v1_byte_parity: python3 unavailable: {e}"
+                ));
             }
         };
         child
@@ -769,7 +770,7 @@ mod tests {
             let e = String::from_utf8_lossy(&o.stderr);
             if e.contains("ModuleNotFoundError") || e.contains("ImportError") {
                 eprintln!("[SKIP] python_reference_v1_byte_parity: python deps missing");
-                return;
+                return Ok(());
             }
             panic!("python reference failed: {e}");
         }
@@ -785,6 +786,7 @@ mod tests {
         ] {
             assert_eq!(rs[k], py[k], "field {k} differs from the Python reference");
         }
+        Ok(())
     }
 
     #[cfg(unix)]

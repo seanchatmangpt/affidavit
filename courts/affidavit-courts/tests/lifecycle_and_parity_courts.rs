@@ -2,6 +2,9 @@
 //! (ERRC file-count compression).
 //! Note: `e2e_airgapped_replay_bench::GLOBAL` installs `CountingAlloc` process-wide;
 //! run ignored benchmarks with `--test-threads=1`.
+//!
+//! Legacy adapter boundary: this is the sole remaining intentional legacy
+//! `Aoq1Header192` adapter boundary court (NOT a drop-in replacement for `AoqPrefix`).
 
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 mod artifact_and_deny_court {

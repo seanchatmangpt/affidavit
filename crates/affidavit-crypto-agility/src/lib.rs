@@ -20,6 +20,12 @@ pub const BACKUP_KEM_ACTIVE: &str = "FRODOKEM_1344_AES";
 /// Minimum shared-secret length enforced on each hybrid input (`MLKEM1024_SS_LEN = 32`).
 pub const MIN_HYBRID_SS_LEN: usize = 32;
 
+/// Canonical `0.20.1` (`CNSA2-NSS`) profile identifier (`0x0014`).
+pub const PROFILE_CNSA2_NSS: u16 = 0x0014;
+
+/// Canonical `0.20.2` (`EU-NATO-HYBRID`) profile identifier (`0x0015`).
+pub const PROFILE_EU_NATO_HYBRID: u16 = 0x0015;
+
 /// Profile selector used to fence agility slots (`0.20.1` vs `0.20.2`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AgilityProfile {
@@ -27,6 +33,26 @@ pub enum AgilityProfile {
     Cnsa2Nss,
     /// `urn:oid:1.3.6.1.4.1.0.20.2` (`EU-NATO-HYBRID`).
     EuNatoHybrid,
+}
+
+impl AgilityProfile {
+    /// Decode a wire `profile_id` (`0x0014` or `0x0015`), rejecting `0` and unknown IDs (`0xE824`).
+    pub const fn from_profile_id(profile_id: u16) -> Result<Self, RefusalCode> {
+        match profile_id {
+            PROFILE_CNSA2_NSS => Ok(Self::Cnsa2Nss),
+            PROFILE_EU_NATO_HYBRID => Ok(Self::EuNatoHybrid),
+            _ => Err(RefusalCode::E824ProfileConflict),
+        }
+    }
+
+    /// Encode this profile as its canonical wire `profile_id` (`0x0014` or `0x0015`).
+    #[must_use]
+    pub const fn profile_id(self) -> u16 {
+        match self {
+            Self::Cnsa2Nss => PROFILE_CNSA2_NSS,
+            Self::EuNatoHybrid => PROFILE_EU_NATO_HYBRID,
+        }
+    }
 }
 
 /// Declarative regulatory deadline entry (2027–2035).
@@ -220,4 +246,285 @@ pub fn lookup_sunset(obligation: &str) -> Result<SunsetEntry, RefusalCode> {
         .copied()
         .find(|e| e.obligation == obligation)
         .ok_or(RefusalCode::E88BInvalidTimestamp)
+}
+
+fn contains_ascii_alnum_ci(haystack: &str, compact_lower_needle: &str) -> bool {
+    let hay = haystack.as_bytes();
+    let needle = compact_lower_needle.as_bytes();
+    if needle.is_empty() {
+        return true;
+    }
+    let mut start = 0usize;
+    while start < hay.len() {
+        let mut h_idx = start;
+        let mut n_idx = 0usize;
+        while h_idx < hay.len() && n_idx < needle.len() {
+            let Some(&hb) = hay.get(h_idx) else {
+                break;
+            };
+            if !hb.is_ascii_alphanumeric() {
+                h_idx += 1;
+                continue;
+            }
+            let Some(&nb) = needle.get(n_idx) else {
+                break;
+            };
+            if hb.to_ascii_lowercase() != nb {
+                break;
+            }
+            h_idx += 1;
+            n_idx += 1;
+        }
+        if n_idx == needle.len() {
+            return true;
+        }
+        start += 1;
+    }
+    false
+}
+
+/// Fail-closed `0x0014` (`cnsa2-nss`) profile and algorithm purity gate.
+///
+/// Rejects `profile_id == 0`, `0x0015`, and any unknown `profile_id` with
+/// `RefusalCode::E824ProfileConflict` (`0xE824`), then admits only canonical
+/// `0x0014` algorithms (`SHA-512`, `AES-256-GCM`, `AES-256-GMAC`, `HKDF-SHA-512`,
+/// `ML-KEM-1024`, `ML-DSA-87`, and verify-only `LMS-VERIFY` / `XMSS-VERIFY`).
+/// Stateful signing refuses with `0xE822`, NSS-prohibited algorithms including
+/// stateless `SLH-DSA` refuse with `0xE821`, and downgraded/banned/unknown
+/// algorithms (`ML-DSA-65`, `ML-KEM-768`, etc.) refuse with `0xE820`.
+pub fn admit_cnsa2_nss_profile(profile_id: u16, alg: &str) -> Result<(), RefusalCode> {
+    if profile_id != PROFILE_CNSA2_NSS {
+        return Err(RefusalCode::E824ProfileConflict);
+    }
+    match alg {
+        "SHA-512"
+        | "AES-256-GCM"
+        | "AES-256-GMAC"
+        | "HKDF-SHA-512"
+        | "ML-KEM-1024"
+        | "ML-DSA-87"
+        | "LMS-VERIFY"
+        | "XMSS-VERIFY" => Ok(()),
+        "LMS" | "LMS-SIGN" | "XMSS" | "XMSS-SIGN" => Err(RefusalCode::E822NonHsmLmsSigning),
+        _ if alg.eq_ignore_ascii_case("hss")
+            || alg.eq_ignore_ascii_case("hqc")
+            || contains_ascii_alnum_ci(alg, "slhdsa")
+            || contains_ascii_alnum_ci(alg, "sphincs")
+            || contains_ascii_alnum_ci(alg, "fips205")
+            || contains_ascii_alnum_ci(alg, "hsslms")
+            || contains_ascii_alnum_ci(alg, "xmssmt")
+            || contains_ascii_alnum_ci(alg, "hqc256") =>
+        {
+            Err(RefusalCode::E821NssProhibited)
+        }
+        _ => Err(RefusalCode::E820BannedCrypto),
+    }
+}
+
+/// Fail-closed `0x0014` (`cnsa2-nss`) digest purity gate (`0xE824` / `0xE820`).
+///
+/// Rejects `profile_id == 0` and any non-`0x0014` `profile_id` with
+/// `RefusalCode::E824ProfileConflict` (`0xE824`). Requires an explicit
+/// `sha512:`-prefixed full 64-byte (128 lowercase hex char) non-zero `SHA-512`
+/// digest, rejecting unprefixed hex and `0xE820`-banned digests (`blake3:`,
+/// `sha256:`, `sha384:`, `sha1:`, `md5:`, truncated 64/40/32 hex, uppercase,
+/// whitespace, or all-zero digests) with `RefusalCode::E820BannedCrypto` (`0xE820`).
+pub fn admit_cnsa2_nss_digest(profile_id: u16, digest: &str) -> Result<(), RefusalCode> {
+    if profile_id != PROFILE_CNSA2_NSS {
+        return Err(RefusalCode::E824ProfileConflict);
+    }
+    let hex = digest
+        .strip_prefix("sha512:")
+        .ok_or(RefusalCode::E820BannedCrypto)?;
+    if hex.len() != 128
+        || !hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || hex.bytes().all(|b| b == b'0')
+    {
+        return Err(RefusalCode::E820BannedCrypto);
+    }
+    Ok(())
+}
+
+/// Combined `0x0014` (`cnsa2-nss`) profile, algorithm, and digest purity gate.
+pub fn admit_cnsa2_nss_0x0014(
+    profile_id: u16,
+    alg: &str,
+    digest: &str,
+) -> Result<(), RefusalCode> {
+    admit_cnsa2_nss_profile(profile_id, alg)?;
+    admit_cnsa2_nss_digest(profile_id, digest)
+}
+
+/// Enforce profile-aware backup-slot admission by numeric wire `profile_id` (`0xE824`, `0xE820`, `0xE821`, `0xEB01`).
+pub fn admit_backup_slot_for_profile_id(
+    profile_id: u16,
+    slot: BackupSlot,
+    approved_mode: bool,
+) -> Result<(), RefusalCode> {
+    let profile = AgilityProfile::from_profile_id(profile_id)?;
+    admit_backup_slot_for_profile(profile, slot, approved_mode)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cnsa2_nss_0x0014_purity_fails_closed() {
+        let valid_hex_buf = [b'a'; 128];
+        let Ok(valid_hex) = core::str::from_utf8(&valid_hex_buf) else {
+            panic!("ascii hex");
+        };
+        let mut prefixed_buf = [b'a'; 135];
+        if let Some(prefix) = prefixed_buf.get_mut(..7) {
+            prefix.copy_from_slice(b"sha512:");
+        }
+        let Ok(valid_prefixed) = core::str::from_utf8(&prefixed_buf) else {
+            panic!("ascii prefixed hex");
+        };
+
+        for alg in [
+            "SHA-512",
+            "AES-256-GCM",
+            "AES-256-GMAC",
+            "HKDF-SHA-512",
+            "ML-KEM-1024",
+            "ML-DSA-87",
+            "LMS-VERIFY",
+            "XMSS-VERIFY",
+        ] {
+            assert_eq!(
+                admit_cnsa2_nss_0x0014(0x0014, alg, valid_hex),
+                Err(RefusalCode::E820BannedCrypto)
+            );
+            assert_eq!(admit_cnsa2_nss_0x0014(0x0014, alg, valid_prefixed), Ok(()));
+        }
+
+        for bad_id in [0u16, 0x0001, 0x0013, 0x0015, u16::MAX] {
+            assert_eq!(
+                admit_cnsa2_nss_0x0014(bad_id, "ML-DSA-87", valid_prefixed),
+                Err(RefusalCode::E824ProfileConflict)
+            );
+            assert_eq!(
+                admit_cnsa2_nss_digest(bad_id, valid_prefixed),
+                Err(RefusalCode::E824ProfileConflict)
+            );
+            if bad_id != PROFILE_EU_NATO_HYBRID {
+                assert_eq!(
+                    AgilityProfile::from_profile_id(bad_id),
+                    Err(RefusalCode::E824ProfileConflict)
+                );
+                assert_eq!(
+                    admit_backup_slot_for_profile_id(bad_id, BackupSlot::SlhDsaSha2_256s, true),
+                    Err(RefusalCode::E824ProfileConflict)
+                );
+            }
+        }
+
+        for slh in [
+            "SLH-DSA",
+            "SLH-DSA-SHA2-256s",
+            "SLH-DSA-SHA2-256f",
+            "slh-dsa",
+            "SLH DSA",
+            "sphincs",
+            "fips-205",
+            "HSS",
+            "HQC-256",
+        ] {
+            assert_eq!(
+                admit_cnsa2_nss_0x0014(0x0014, slh, valid_prefixed),
+                Err(RefusalCode::E821NssProhibited)
+            );
+        }
+
+        for stateful in ["LMS", "LMS-SIGN", "XMSS", "XMSS-SIGN"] {
+            assert_eq!(
+                admit_cnsa2_nss_0x0014(0x0014, stateful, valid_prefixed),
+                Err(RefusalCode::E822NonHsmLmsSigning)
+            );
+        }
+
+        for banned_alg in [
+            "ML-DSA-65",
+            "ml-dsa-65",
+            "ML-KEM-768",
+            "ml-kem-768",
+            "BLAKE3",
+            "SHA-256",
+            "FrodoKEM-1344",
+            "",
+            " ML-DSA-87",
+            "unknown-alg",
+        ] {
+            assert_eq!(
+                admit_cnsa2_nss_0x0014(0x0014, banned_alg, valid_prefixed),
+                Err(RefusalCode::E820BannedCrypto)
+            );
+        }
+
+        let zero_hex_buf = [b'0'; 128];
+        let Ok(zero_hex) = core::str::from_utf8(&zero_hex_buf) else {
+            panic!("ascii zero hex");
+        };
+        let mut zero_prefixed_buf = [b'0'; 135];
+        if let Some(prefix) = zero_prefixed_buf.get_mut(..7) {
+            prefix.copy_from_slice(b"sha512:");
+        }
+        let Ok(zero_prefixed) = core::str::from_utf8(&zero_prefixed_buf) else {
+            panic!("ascii zero prefixed hex");
+        };
+        let upper_hex_buf = [b'A'; 128];
+        let Ok(upper_hex) = core::str::from_utf8(&upper_hex_buf) else {
+            panic!("ascii upper hex");
+        };
+        let trunc64_buf = [b'a'; 64];
+        let Ok(trunc64) = core::str::from_utf8(&trunc64_buf) else {
+            panic!("ascii trunc64");
+        };
+
+        for banned_digest in [
+            "blake3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "BLAKE3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sha384:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sha1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "md5:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            " sha512:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            trunc64,
+            upper_hex,
+            zero_hex,
+            zero_prefixed,
+            "",
+        ] {
+            assert_eq!(
+                admit_cnsa2_nss_0x0014(0x0014, "SHA-512", banned_digest),
+                Err(RefusalCode::E820BannedCrypto)
+            );
+        }
+    }
+
+    #[test]
+    fn cnsa2_nss_digest_requires_explicit_sha512_prefix() {
+        let unprefixed_buf = [b'a'; 128];
+        let Ok(unprefixed_hex) = core::str::from_utf8(&unprefixed_buf) else {
+            panic!("ascii hex");
+        };
+        let mut prefixed_buf = [b'a'; 135];
+        if let Some(prefix) = prefixed_buf.get_mut(..7) {
+            prefix.copy_from_slice(b"sha512:");
+        }
+        let Ok(prefixed_hex) = core::str::from_utf8(&prefixed_buf) else {
+            panic!("ascii prefixed hex");
+        };
+
+        assert_eq!(
+            admit_cnsa2_nss_digest(0x0014, unprefixed_hex),
+            Err(RefusalCode::E820BannedCrypto)
+        );
+        assert_eq!(admit_cnsa2_nss_digest(0x0014, prefixed_hex), Ok(()));
+    }
 }

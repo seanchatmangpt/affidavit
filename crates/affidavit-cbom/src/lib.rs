@@ -1,16 +1,26 @@
-//! `affidavit-cbom` — Deterministic, secret-free `CycloneDX 1.7` / `1.6` CBOM exporter
-//! and EU `CRA` 10-year technical-file record generator.
+//! `affidavit-cbom` — Deterministic, secret-free `CycloneDX 1.6` (and `1.7`-labeled) CBOM
+//! exporter and EU `CRA` 10-year technical-file record generator.
 //!
-//! Emits schema-conformant top-level `$schema`, `bomFormat`, `specVersion`, deterministic
+//! Emits top-level `$schema`, `bomFormat`, `specVersion`, deterministic
 //! RFC 9562 UUIDv8 `serialNumber`, `version`, `metadata.properties[]`, `components[]`
 //! (`library`/`application`/`file` crates separated from `cryptographic-asset` algorithm
 //! entries with `assetType: "algorithm"`, `oid`, and `algorithmProperties`), and `dependencies[]`.
+//!
+//! Note: [`CYCLONEDX_17_SCHEMA_BUNDLED`] is `false` — no offline CycloneDX `1.7` JSON
+//! Schema is bundled yet, so `"1.7"` exports emit the `1.6`-compatible structural layout
+//! and explicitly record `affidavit:emitted-schema-version = "1.6"` in metadata.
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 use affidavit_ring0::{sha512_digest, RefusalCode};
 use std::collections::{BTreeMap, BTreeSet};
+
+/// Whether an official offline CycloneDX `1.7` JSON Schema is bundled and enforced.
+///
+/// Currently `false`: `"1.7"` exports share the `"1.6"` emitter and are NOT validated
+/// against a bundled CycloneDX `1.7` schema.
+pub const CYCLONEDX_17_SCHEMA_BUNDLED: bool = false;
 
 /// One cryptographic asset or workspace crate entry recorded in the CBOM.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -216,8 +226,13 @@ pub struct CbomComponentSpec {
 /// Complete CBOM export bundle.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CbomExport {
-    /// CycloneDX specification version (`"1.7"` or `"1.6"`).
+    /// Requested CycloneDX specification version (`"1.7"` or `"1.6"`).
     pub spec_version: String,
+    /// Underlying CycloneDX structural schema version actually emitted (`"1.6"`).
+    ///
+    /// Note: [`CYCLONEDX_17_SCHEMA_BUNDLED`] is `false`, so `"1.7"` requests emit the
+    /// `"1.6"`-compatible layout without offline `1.7` schema validation.
+    pub emitted_schema_version: String,
     /// Deterministic JSON serialization (sorted by component name / `bom-ref`).
     pub json: String,
     /// Count of unique workspace/artifact components recorded.
@@ -237,6 +252,39 @@ fn json_escape(input: &str) -> String {
                 out.push_str(&format!("\\u{:04x}", c as u32));
             }
             c => out.push(c),
+        }
+    }
+    out
+}
+
+const OID_CNSA2_NSS: &str = "urn:oid:1.3.6.1.4.1.0.20.1";
+const OID_EU_NATO_HYBRID: &str = "urn:oid:1.3.6.1.4.1.0.20.2";
+
+const CNSA2_NSS_ALGORITHM_IDS: &[&str] = &[
+    "sha-512",
+    "hmac-sha-512",
+    "hkdf-sha-512",
+    "aes-256-gcm",
+    "aes-256-gmac",
+    "ml-dsa-87",
+    "ml-kem-1024",
+    "lms-sha256-m24",
+    "lms-sha256-m32",
+];
+
+fn is_cnsa2_nss_allowed_alg(id: &str) -> bool {
+    CNSA2_NSS_ALGORITHM_IDS.contains(&id)
+}
+
+fn has_uppercase_or_whitespace(s: &str) -> bool {
+    s.chars().any(|c| c.is_uppercase() || c.is_whitespace())
+}
+
+fn compact_ascii_alnum_lower(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
         }
     }
     out
@@ -262,12 +310,17 @@ fn contains_word_token(haystack_lower: &str, needle: &str) -> bool {
 
 fn check_no_banned_or_secret(field: &str) -> Result<(), RefusalCode> {
     let lower = field.to_ascii_lowercase();
+    let compact = compact_ascii_alnum_lower(field);
     for secret in ["private_key", "private-key", "private key", "privkey", "begin private"] {
         if lower.contains(secret) {
             return Err(RefusalCode::E549SecretSpill);
         }
     }
-    if contains_word_token(&lower, "secret") {
+    if compact.contains("privatekey")
+        || compact.contains("privkey")
+        || compact.contains("beginprivate")
+        || contains_word_token(&lower, "secret")
+    {
         return Err(RefusalCode::E549SecretSpill);
     }
     for banned in [
@@ -276,6 +329,11 @@ fn check_no_banned_or_secret(field: &str) -> Result<(), RefusalCode> {
         "md-5",
         "sha-1",
         "sha1",
+        "slh-dsa",
+        "slh_dsa",
+        "sphincs",
+        "fips-205",
+        "fips205",
         "ml-dsa-65",
         "ml-dsa-44",
         "ml-kem-512",
@@ -288,15 +346,86 @@ fn check_no_banned_or_secret(field: &str) -> Result<(), RefusalCode> {
         "chacha20",
         "x25519",
         "bulletproof",
+        "xmss-mt",
+        "xmss^mt",
+        "hss-lms",
+        "hqc-256",
+        "frodokem",
+        "lms-sign",
+        "xmss-sign",
     ] {
         if lower.contains(banned) {
             return Err(RefusalCode::E820BannedCrypto);
         }
     }
-    for token in ["rc4", "des", "3des", "rsa"] {
+    for banned_compact in [
+        "blake3",
+        "b3sum",
+        "md5",
+        "sha1",
+        "slhdsa",
+        "sphincs",
+        "fips205",
+        "mldsa65",
+        "mldsa44",
+        "mlkem512",
+        "mlkem768",
+        "ed25519",
+        "aes128",
+        "ecdsa",
+        "p256",
+        "secp256r1",
+        "prime256",
+        "chacha20",
+        "x25519",
+        "bulletproof",
+        "xmssmt",
+        "hsslms",
+        "hqc256",
+        "frodokem",
+        "lmssign",
+        "xmsssign",
+    ] {
+        if compact.contains(banned_compact) {
+            return Err(RefusalCode::E820BannedCrypto);
+        }
+    }
+    for token in ["rc4", "des", "3des", "rsa", "hqc", "hss"] {
         if contains_word_token(&lower, token) {
             return Err(RefusalCode::E820BannedCrypto);
         }
+    }
+    Ok(())
+}
+
+fn validate_sha512_hex(sha512_hex: &str) -> Result<(), RefusalCode> {
+    check_no_banned_or_secret(sha512_hex)?;
+    let compact = compact_ascii_alnum_lower(sha512_hex);
+    for banned_digest in [
+        "sha256",
+        "sha224",
+        "sha384",
+        "sha3",
+        "shake",
+        "ripemd",
+        "sm3",
+        "whirlpool",
+    ] {
+        if compact.contains(banned_digest) {
+            return Err(RefusalCode::E820BannedCrypto);
+        }
+    }
+    let trimmed = sha512_hex.trim();
+    if matches!(trimmed.len(), 32 | 40 | 64) && trimmed.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(RefusalCode::E820BannedCrypto);
+    }
+    if sha512_hex.len() != 128
+        || !sha512_hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || sha512_hex.bytes().all(|b| b == b'0')
+    {
+        return Err(RefusalCode::EB06CbomGap);
     }
     Ok(())
 }
@@ -362,19 +491,7 @@ fn derive_serial_uuid_v8(spec_version: &str, sorted: &[&CbomComponentSpec]) -> S
 fn validate_asset_common(a: &CbomAsset) -> Result<(), RefusalCode> {
     if a.name.trim().is_empty()
         || a.algorithm.trim().is_empty()
-        || !matches!(
-            a.profile_oid.as_str(),
-            "urn:oid:1.3.6.1.4.1.0.20.1" | "urn:oid:1.3.6.1.4.1.0.20.2"
-        )
-    {
-        return Err(RefusalCode::EB06CbomGap);
-    }
-    if a.sha512_hex.len() != 128
-        || !a
-            .sha512_hex
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        || a.sha512_hex.bytes().all(|b| b == b'0')
+        || !matches!(a.profile_oid.as_str(), OID_CNSA2_NSS | OID_EU_NATO_HYBRID)
     {
         return Err(RefusalCode::EB06CbomGap);
     }
@@ -384,14 +501,25 @@ fn validate_asset_common(a: &CbomAsset) -> Result<(), RefusalCode> {
     check_no_banned_or_secret(&a.name)?;
     check_no_banned_or_secret(&a.algorithm)?;
     check_no_banned_or_secret(&a.profile_oid)?;
+    validate_sha512_hex(&a.sha512_hex)?;
+    if has_uppercase_or_whitespace(&a.name) || a.algorithm.chars().any(char::is_whitespace) {
+        return Err(RefusalCode::EB06CbomGap);
+    }
+    if a.profile_oid == OID_CNSA2_NSS && has_uppercase_or_whitespace(&a.algorithm) {
+        return Err(RefusalCode::EB06CbomGap);
+    }
     Ok(())
 }
 
-/// Emit schema-conformant `CycloneDX 1.7` / `1.6` CBOM JSON with explicit algorithm
-/// catalog entries and verified `dependencies[]` graph (`0xEB06` / `0xE549` / `0xE820`).
+/// Emit `CycloneDX 1.6` CBOM JSON (or `1.7`-labeled export sharing the `1.6` emitter)
+/// with explicit algorithm catalog entries and verified `dependencies[]` graph
+/// (`0xEB06` / `0xE549` / `0xE820`).
 ///
-/// Note: CycloneDX `1.7` currently shares the `1.6` emitter pending offline
-/// CycloneDX 1.7 schema bundling.
+/// Note: [`CYCLONEDX_17_SCHEMA_BUNDLED`] is `false`. Requests with `spec_version == "1.7"`
+/// currently share the `"1.6"` emitter (`emitted_schema_version = "1.6"`) and emit explicit
+/// `affidavit:emitted-schema-version` and `affidavit:cyclonedx-1.7-schema-bundled` metadata
+/// properties so buyers and auditors are never misled into assuming offline `1.7` schema
+/// validation occurred.
 pub fn export_cbom_v2(
     spec_version: &str,
     expected_components: &[&str],
@@ -403,7 +531,11 @@ pub fn export_cbom_v2(
 
     let mut seen_expected = BTreeSet::new();
     for &req in expected_components {
-        if req.trim().is_empty() || !seen_expected.insert(req) {
+        check_no_banned_or_secret(req)?;
+        if req.trim().is_empty()
+            || has_uppercase_or_whitespace(req)
+            || !seen_expected.insert(req)
+        {
             return Err(RefusalCode::EB06CbomGap);
         }
     }
@@ -415,7 +547,9 @@ pub fn export_cbom_v2(
 
     for c in specs {
         validate_asset_common(&c.asset)?;
+        check_no_banned_or_secret(&c.bom_ref)?;
         if c.bom_ref.trim().is_empty()
+            || has_uppercase_or_whitespace(&c.bom_ref)
             || !seen_names.insert(c.asset.name.as_str())
             || !seen_refs.insert(c.bom_ref.as_str())
         {
@@ -424,10 +558,15 @@ pub fn export_cbom_v2(
         if !matches!(c.component_type, "application" | "library" | "file" | "framework") {
             return Err(RefusalCode::EB06CbomGap);
         }
-        check_no_banned_or_secret(&c.bom_ref)?;
         check_no_banned_or_secret(c.component_type)?;
         check_no_banned_or_secret(c.hash_scope)?;
+        if c.hash_scope.trim().is_empty() || c.hash_scope.chars().any(char::is_whitespace) {
+            return Err(RefusalCode::EB06CbomGap);
+        }
         check_no_banned_or_secret(c.crypto_posture)?;
+        if c.crypto_posture.trim().is_empty() || c.crypto_posture != c.crypto_posture.trim() {
+            return Err(RefusalCode::EB06CbomGap);
+        }
         let mut seen_props = BTreeSet::new();
         for &(pk, pv) in &c.extra_properties {
             if !seen_props.insert(pk) {
@@ -435,14 +574,28 @@ pub fn export_cbom_v2(
             }
             check_no_banned_or_secret(pk)?;
             check_no_banned_or_secret(pv)?;
+            if pk.trim().is_empty()
+                || has_uppercase_or_whitespace(pk)
+                || pv.trim().is_empty()
+                || pv != pv.trim()
+            {
+                return Err(RefusalCode::EB06CbomGap);
+            }
+            if c.asset.profile_oid == OID_CNSA2_NSS && has_uppercase_or_whitespace(pv) {
+                return Err(RefusalCode::EB06CbomGap);
+            }
         }
         if c.crypto_posture == "crypto" && c.algorithm_ids.is_empty() {
             return Err(RefusalCode::EB06CbomGap);
         }
         let mut seen_algs = BTreeSet::new();
         for &alg_id in &c.algorithm_ids {
-            if !seen_algs.insert(alg_id) {
+            check_no_banned_or_secret(alg_id)?;
+            if has_uppercase_or_whitespace(alg_id) || !seen_algs.insert(alg_id) {
                 return Err(RefusalCode::EB06CbomGap);
+            }
+            if c.asset.profile_oid == OID_CNSA2_NSS && !is_cnsa2_nss_allowed_alg(alg_id) {
+                return Err(RefusalCode::E820BannedCrypto);
             }
             let alg = lookup_alg(alg_id).ok_or(RefusalCode::EB06CbomGap)?;
             used_algs.insert(alg.id, alg);
@@ -459,7 +612,11 @@ pub fn export_cbom_v2(
     // Validate all workspace dependency refs resolve to real components and have no self-loops.
     for c in &sorted {
         for dep in &c.workspace_deps {
-            if dep == &c.bom_ref || !seen_refs.contains(dep.as_str()) {
+            check_no_banned_or_secret(dep)?;
+            if has_uppercase_or_whitespace(dep)
+                || dep == &c.bom_ref
+                || !seen_refs.contains(dep.as_str())
+            {
                 return Err(RefusalCode::EB06CbomGap);
             }
         }
@@ -487,7 +644,20 @@ pub fn export_cbom_v2(
     json.push_str("      {\"name\": \"cra:art14-active-since\", \"value\": \"2026-09-11\"},\n");
     json.push_str("      {\"name\": \"cra:main-enforcement\", \"value\": \"2027-12-11\"},\n");
     json.push_str("      {\"name\": \"cra:foss-steward-exemption-claimed\", \"value\": \"false\"},\n");
-    json.push_str("      {\"name\": \"affidavit:ga-eligible\", \"value\": \"false\"}\n");
+    json.push_str("      {\"name\": \"affidavit:ga-eligible\", \"value\": \"false\"},\n");
+    json.push_str("      {\"name\": \"affidavit:emitted-schema-version\", \"value\": \"1.6\"},\n");
+    if spec_version == "1.7" {
+        json.push_str(
+            "      {\"name\": \"affidavit:cyclonedx-1.7-schema-bundled\", \"value\": \"false\"},\n",
+        );
+        json.push_str(
+            "      {\"name\": \"affidavit:cyclonedx-1.7-validation-note\", \"value\": \"shared-1.6-emitter-unvalidated-against-offline-1.7-schema\"}\n",
+        );
+    } else {
+        json.push_str(
+            "      {\"name\": \"affidavit:cyclonedx-1.7-schema-bundled\", \"value\": \"false\"}\n",
+        );
+    }
     json.push_str("    ]\n");
     json.push_str("  },\n");
     json.push_str("  \"components\": [\n");
@@ -592,6 +762,7 @@ pub fn export_cbom_v2(
 
     Ok(CbomExport {
         spec_version: spec_version.to_string(),
+        emitted_schema_version: "1.6".to_string(),
         json,
         asset_count: sorted.len(),
     })
@@ -749,5 +920,313 @@ mod tests {
         assert!(escaped.contains("\"magic\":\"AO\\\"\\\\SL\\n\""));
         assert!(escaped.contains("\"release_face_mode\":\"PAPER\\tFIRST\\r\\u0001\""));
         assert!(!escaped.contains(",}"));
+    }
+
+    fn cnsa2_asset(name: &str, algorithm: &str, sha512_hex: String) -> CbomAsset {
+        CbomAsset {
+            name: name.to_string(),
+            algorithm: algorithm.to_string(),
+            sha512_hex,
+            profile_oid: OID_CNSA2_NSS.to_string(),
+            has_conflict: false,
+        }
+    }
+
+    fn valid_sha512_hex() -> String {
+        "a1".repeat(64)
+    }
+
+    #[test]
+    fn cnsa2_nss_0x0014_cbom_positive_canonical_surface() {
+        let hex = valid_sha512_hex();
+        let asset = cnsa2_asset("affidavit-crypto-core", "ml-dsa-87", hex.clone());
+        let res = export_cbom("1.7", &["affidavit-crypto-core"], &[asset]);
+        assert!(res.is_ok());
+
+        let specs = vec![
+            CbomComponentSpec {
+                asset: cnsa2_asset("affidavit-core", "ml-dsa-87", hex.clone()),
+                component_type: "library",
+                bom_ref: "pkg:cargo/affidavit-core".to_string(),
+                hash_scope: "Cargo.toml",
+                crypto_posture: "crypto",
+                workspace_deps: Vec::new(),
+                algorithm_ids: vec![
+                    "sha-512",
+                    "aes-256-gcm",
+                    "aes-256-gmac",
+                    "hkdf-sha-512",
+                    "hmac-sha-512",
+                    "ml-kem-1024",
+                    "ml-dsa-87",
+                    "lms-sha256-m24",
+                    "lms-sha256-m32",
+                ],
+                extra_properties: vec![("affidavit:default-feature-profile", OID_CNSA2_NSS)],
+            },
+            CbomComponentSpec {
+                asset: cnsa2_asset("affidavit-gatekeeper-wasm", "ml-dsa-87", "b2".repeat(64)),
+                component_type: "library",
+                bom_ref: "pkg:cargo/affidavit-gatekeeper-wasm".to_string(),
+                hash_scope: "Cargo.toml",
+                crypto_posture: "crypto",
+                workspace_deps: vec!["pkg:cargo/affidavit-core".to_string()],
+                algorithm_ids: vec!["ml-dsa-87", "lms-sha256-m32", "sha-512"],
+                extra_properties: vec![("affidavit:mldsa-usage", "verify-only")],
+            },
+        ];
+        let v2 = export_cbom_v2(
+            "1.7",
+            &["affidavit-core", "affidavit-gatekeeper-wasm"],
+            &specs,
+        );
+        assert!(v2.is_ok());
+        if let Ok(bundle) = v2 {
+            assert_eq!(bundle.asset_count, 2);
+            assert!(bundle.json.contains(OID_CNSA2_NSS));
+            assert!(bundle.json.contains("crypto/algorithm/ml-dsa-87"));
+            assert!(bundle.json.contains("crypto/algorithm/ml-kem-1024"));
+        }
+    }
+
+    #[test]
+    fn cnsa2_nss_0x0014_cbom_rejects_banned_algs_digests_and_noncanonical_tokens() {
+        let hex = valid_sha512_hex();
+
+        // Stateless SLH-DSA, ML-DSA-65, ML-KEM-768, and whitespace/case obfuscations -> 0xE820.
+        for banned_alg in [
+            "slh-dsa",
+            "SLH-DSA",
+            "SLH-DSA-SHA2-256s",
+            "SLH DSA",
+            "slh_dsa",
+            "sphincs",
+            "fips-205",
+            "ml-dsa-65",
+            "ML-DSA-65",
+            "ML DSA 65",
+            "ml_dsa_65",
+            "mldsa65",
+            "ml-kem-768",
+            "ML-KEM-768",
+            "ML\tKEM\n768",
+            "ml_kem_768",
+            "mlkem768",
+        ] {
+            let asset = cnsa2_asset("affidavit-core", banned_alg, hex.clone());
+            assert_eq!(
+                export_cbom("1.7", &["affidavit-core"], &[asset]),
+                Err(RefusalCode::E820BannedCrypto)
+            );
+        }
+
+        // Banned algorithm_ids in export_cbom_v2 -> 0xE820 (never downgraded to 0xEB06).
+        for banned_id in ["slh-dsa", "SLH-DSA", "ml-dsa-65", "ml-kem-768", "blake3"] {
+            let spec = CbomComponentSpec {
+                asset: cnsa2_asset("affidavit-core", "sha-512", hex.clone()),
+                component_type: "library",
+                bom_ref: "pkg:cargo/affidavit-core".to_string(),
+                hash_scope: "Cargo.toml",
+                crypto_posture: "crypto",
+                workspace_deps: Vec::new(),
+                algorithm_ids: vec![banned_id],
+                extra_properties: Vec::new(),
+            };
+            assert_eq!(
+                export_cbom_v2("1.7", &["affidavit-core"], &[spec]),
+                Err(RefusalCode::E820BannedCrypto)
+            );
+        }
+
+        // 0xE820-banned digests (blake3:, sha256:, sha1:, md5:, truncated 64/40/32 hex).
+        for banned_digest in [
+            format!("blake3:{}", "a".repeat(64)),
+            format!("BLAKE3:{}", "a".repeat(64)),
+            format!(" blake3:{}", "a".repeat(64)),
+            format!("sha256:{}", "a".repeat(64)),
+            format!("sha1:{}", "a".repeat(40)),
+            format!("md5:{}", "a".repeat(32)),
+            "ab".repeat(32),
+            "AB".repeat(32),
+            "cd".repeat(20),
+            "ef".repeat(16),
+        ] {
+            let asset = cnsa2_asset("affidavit-core", "sha-512", banned_digest);
+            assert_eq!(
+                export_cbom("1.7", &["affidavit-core"], &[asset]),
+                Err(RefusalCode::E820BannedCrypto)
+            );
+        }
+
+        // Uppercase or whitespace tokens rejected under 0x0014.
+        for bad_alg in [
+            "SHA-512",
+            "ML-DSA-87",
+            " sha-512",
+            "sha-512 ",
+            "ml dsa 87",
+            "ml-dsa-87\n",
+        ] {
+            let asset = cnsa2_asset("affidavit-core", bad_alg, hex.clone());
+            assert_eq!(
+                export_cbom("1.7", &["affidavit-core"], &[asset]),
+                Err(RefusalCode::EB06CbomGap)
+            );
+        }
+
+        for bad_name in [
+            "Affidavit-Core",
+            " affidavit-core",
+            "affidavit-core ",
+            "affidavit core",
+            "affidavit-core\t",
+        ] {
+            let asset = cnsa2_asset(bad_name, "sha-512", hex.clone());
+            assert_eq!(
+                export_cbom("1.7", &[bad_name], &[asset]),
+                Err(RefusalCode::EB06CbomGap)
+            );
+        }
+
+        // Uppercase or whitespace sha512_hex rejected.
+        for bad_hex in [
+            "AB".repeat(64),
+            format!(" {}", "a".repeat(127)),
+            format!("{} ", "a".repeat(127)),
+            "00".repeat(64),
+        ] {
+            let asset = cnsa2_asset("affidavit-core", "sha-512", bad_hex);
+            assert_eq!(
+                export_cbom("1.7", &["affidavit-core"], &[asset]),
+                Err(RefusalCode::EB06CbomGap)
+            );
+        }
+
+        // Uppercase or whitespace bom_ref / extra_properties rejected under 0x0014.
+        let bad_ref_spec = CbomComponentSpec {
+            asset: cnsa2_asset("affidavit-core", "sha-512", hex.clone()),
+            component_type: "library",
+            bom_ref: "pkg:cargo/Affidavit-Core".to_string(),
+            hash_scope: "Cargo.toml",
+            crypto_posture: "crypto",
+            workspace_deps: Vec::new(),
+            algorithm_ids: vec!["sha-512"],
+            extra_properties: Vec::new(),
+        };
+        assert_eq!(
+            export_cbom_v2("1.7", &["affidavit-core"], &[bad_ref_spec]),
+            Err(RefusalCode::EB06CbomGap)
+        );
+
+        let bad_prop_spec = CbomComponentSpec {
+            asset: cnsa2_asset("affidavit-core", "sha-512", hex),
+            component_type: "library",
+            bom_ref: "pkg:cargo/affidavit-core".to_string(),
+            hash_scope: "Cargo.toml",
+            crypto_posture: "crypto",
+            workspace_deps: Vec::new(),
+            algorithm_ids: vec!["sha-512"],
+            extra_properties: vec![("affidavit:mldsa-usage", "Verify Only")],
+        };
+        assert_eq!(
+            export_cbom_v2("1.7", &["affidavit-core"], &[bad_prop_spec]),
+            Err(RefusalCode::EB06CbomGap)
+        );
+    }
+
+    #[test]
+    fn cyclonedx_17_vs_16_emission_discloses_unbundled_17_schema() {
+        const _: () = assert!(!CYCLONEDX_17_SCHEMA_BUNDLED);
+
+        let asset = cnsa2_asset("affidavit-crypto-core", "ml-dsa-87", valid_sha512_hex());
+
+        let v17 = export_cbom("1.7", &["affidavit-crypto-core"], &[asset.clone()]);
+        assert!(v17.is_ok());
+        if let Ok(bundle) = v17 {
+            assert_eq!(bundle.spec_version, "1.7");
+            assert_eq!(bundle.emitted_schema_version, "1.6");
+            assert!(bundle
+                .json
+                .contains("{\"name\": \"affidavit:emitted-schema-version\", \"value\": \"1.6\"}"));
+            assert!(bundle.json.contains(
+                "{\"name\": \"affidavit:cyclonedx-1.7-schema-bundled\", \"value\": \"false\"}"
+            ));
+            assert!(bundle.json.contains(
+                "{\"name\": \"affidavit:cyclonedx-1.7-validation-note\", \"value\": \"shared-1.6-emitter-unvalidated-against-offline-1.7-schema\"}"
+            ));
+            assert!(!bundle.json.contains(",\n    ]"));
+        }
+
+        let v16 = export_cbom("1.6", &["affidavit-crypto-core"], &[asset]);
+        assert!(v16.is_ok());
+        if let Ok(bundle) = v16 {
+            assert_eq!(bundle.spec_version, "1.6");
+            assert_eq!(bundle.emitted_schema_version, "1.6");
+            assert!(bundle
+                .json
+                .contains("{\"name\": \"affidavit:emitted-schema-version\", \"value\": \"1.6\"}"));
+            assert!(bundle.json.contains(
+                "{\"name\": \"affidavit:cyclonedx-1.7-schema-bundled\", \"value\": \"false\"}"
+            ));
+            assert!(!bundle
+                .json
+                .contains("affidavit:cyclonedx-1.7-validation-note"));
+            assert!(!bundle.json.contains(",\n    ]"));
+        }
+    }
+
+    #[test]
+    fn export_cbom_v2_refuses_sha256_and_shake128_under_cnsa2_nss() {
+        let hex = valid_sha512_hex();
+        for non_cnsa2_alg in [
+            "sha-256",
+            "sha3-256",
+            "sha3-512",
+            "shake-128",
+            "shake-256",
+            "slh-dsa",
+            "ml-dsa-65",
+            "ml-kem-768",
+            "ecdsa",
+            "ed25519",
+            "p-256",
+            "p-384",
+            "rsa",
+            "chacha20",
+        ] {
+            let spec = CbomComponentSpec {
+                asset: cnsa2_asset("affidavit-core", "sha-512", hex.clone()),
+                component_type: "library",
+                bom_ref: "pkg:cargo/affidavit-core".to_string(),
+                hash_scope: "Cargo.toml",
+                crypto_posture: "crypto",
+                workspace_deps: Vec::new(),
+                algorithm_ids: vec!["sha-512", non_cnsa2_alg],
+                extra_properties: Vec::new(),
+            };
+            assert_eq!(
+                export_cbom_v2("1.7", &["affidavit-core"], &[spec]),
+                Err(RefusalCode::E820BannedCrypto),
+                "expected 0xE820 for non-CNSA2-NSS algorithm_id {non_cnsa2_alg}"
+            );
+        }
+
+        let eu_nato_spec = CbomComponentSpec {
+            asset: CbomAsset {
+                name: "affidavit-hybrid".to_string(),
+                algorithm: "sha-256".to_string(),
+                sha512_hex: hex,
+                profile_oid: OID_EU_NATO_HYBRID.to_string(),
+                has_conflict: false,
+            },
+            component_type: "library",
+            bom_ref: "pkg:cargo/affidavit-hybrid".to_string(),
+            hash_scope: "Cargo.toml",
+            crypto_posture: "crypto",
+            workspace_deps: Vec::new(),
+            algorithm_ids: vec!["sha-256", "shake-128"],
+            extra_properties: Vec::new(),
+        };
+        assert!(export_cbom_v2("1.7", &["affidavit-hybrid"], &[eu_nato_spec]).is_ok());
     }
 }

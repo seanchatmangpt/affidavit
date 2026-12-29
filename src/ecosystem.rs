@@ -735,7 +735,7 @@ mod tests {
     fn authority(subject: &str) -> AuthorityEnvelope<RustTypestateLaw> {
         let capability = Capability::<RustTypestateLaw>::new(
             "affidavit.certify-standing",
-            Digest::new("sha512:affidavit-standing-v2"),
+            Digest::new(crate::federation::STANDING_CAPABILITY_DIGEST),
         );
         AuthorityEnvelope::new(
             capability,
@@ -932,7 +932,7 @@ mod tests {
         let foreign = AuthorityEnvelope::new(
             Capability::<RustTypestateLaw>::new(
                 "some.other-capability",
-                Digest::new("sha512:affidavit-standing-v2"),
+                Digest::new(crate::federation::STANDING_CAPABILITY_DIGEST),
             ),
             vec![AuthorityConstraint::RequiresWitness],
             "repo:x".to_string(),

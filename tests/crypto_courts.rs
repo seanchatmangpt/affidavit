@@ -2248,6 +2248,7 @@ mod court_3_wycheproof_dual_oracle {
         s
     }
 
+    #[cfg(feature = "dev-oracles")]
     #[test]
     fn mldsa87_differential_against_libcrux() {
         for tag in 1u8..=4 {
@@ -2305,6 +2306,7 @@ mod court_3_wycheproof_dual_oracle {
         }
     }
 
+    #[cfg(feature = "dev-oracles")]
     #[test]
     fn mlkem1024_differential_against_libcrux() {
         for tag in 1u8..=4 {

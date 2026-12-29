@@ -64,13 +64,19 @@ else
 fi
 
 step 4 "Elixir blackboard vector verification"
+ELIXIR_BIN=""
 if command -v elixir >/dev/null 2>&1; then
-  elixir scripts/verify_elixir_blackboard_vectors.exs
-  if [ -f "scripts/verify_elixir_autonomic_loop_vectors.exs" ]; then
-    elixir scripts/verify_elixir_autonomic_loop_vectors.exs
-  fi
+  ELIXIR_BIN="$(command -v elixir)"
+elif [ -x "/opt/homebrew/opt/elixir/bin/elixir" ]; then
+  ELIXIR_BIN="/opt/homebrew/opt/elixir/bin/elixir"
 else
-  echo "SKIP: elixir absent from PATH; skipping Elixir vector verification on minimal runner"
+  echo "FAIL: elixir absent from PATH and /opt/homebrew/opt/elixir/bin/elixir; cannot run Elixir vector verification" >&2
+  exit 1
+fi
+
+"$ELIXIR_BIN" scripts/verify_elixir_blackboard_vectors.exs
+if [ -f "scripts/verify_elixir_autonomic_loop_vectors.exs" ]; then
+  "$ELIXIR_BIN" scripts/verify_elixir_autonomic_loop_vectors.exs
 fi
 
 step 5 "Cargo clippy (-D warnings)"
@@ -84,21 +90,24 @@ cargo clippy \
 
 step 6 "Cargo test workspace crates"
 cargo test \
+  -p affidavit-ring0 \
+  -p affidavit-crypto-core \
+  -p affidavit-crypto-agility \
   -p affidavit-wire \
-  -p affidavit-ffi-wasm \
-  -p affidavit-transport-gate \
+  -p affidavit-git \
+  -p affidavit-lifecycle \
   -p affidavit-cbom \
+  -p affidavit-fips-selftest \
+  -p affidavit-hsm-pkcs11 \
+  -p affidavit-transport-gate \
+  -p affidavit-ffi-wasm \
   -p affidavit-cli \
   --locked
 
-step 7 "Cargo test affidavit-courts blackboard, outreach & autonomic loop courts"
+step 7 "Cargo test all affidavit-courts suites"
 cargo test \
   -p affidavit-courts \
-  --locked \
-  --test arrow_blackboard_abi_court \
-  --test outreach_red_witness_court \
-  --test unified_blackboard_outreach_court \
-  --test autonomic_loop_v26_12_19_court
+  --locked
 
 step 8 "CLI smoke checks (blackboard-check + affi-v26-12-18 loop-check 1 2 1 1 1)"
 cargo run --quiet -p affidavit-cli --bin affi-v26-12-18 --locked -- blackboard-check "$VALID_MIN_HEX"

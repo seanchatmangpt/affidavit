@@ -1,7 +1,7 @@
 {
   "name": "@seanchatmangpt/affidavit",
-  "version": "26.10.18",
-  "description": "Affidavit: library-backed zero-trust witness verification and process mining (OCEL, Merkle, Bulletproofs, ML-DSA/SLH-DSA PQC, JCS) over a WASM ABI",
+  "version": "26.12.8",
+  "description": "Affidavit: library-backed zero-trust witness verification and process mining (OCEL, SHA-512 Merkle, ML-DSA-87 0x0014 CNSA 2.0 PQC, JCS) over a WASM ABI",
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "sideEffects": false,

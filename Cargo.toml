@@ -1,7 +1,4 @@
-# Nightly-only: `trim-paths` (profile.wasm / profile.wasm-gate) needs this cargo
-# feature, so every workspace build uses the nightly pinned in rust-toolchain.toml.
-# `rust-version` below is the declared language floor, not a stable-toolchain promise.
-cargo-features = ["trim-paths"]
+# `rust-version` below is the declared language floor (MSRV 1.88, stable-Cargo compatible).
 
 [workspace]
 members = [
@@ -164,6 +161,7 @@ slh-dsa = ["affidavit-core/slh-dsa"]
 hss = ["affidavit-core/hss"]
 lms-software-sign = ["affidavit-core/lms-software-sign"]
 standalone-lattice = ["affidavit-core/standalone-lattice"]
+dev-oracles = ["dep:libcrux-ml-dsa", "dep:libcrux-ml-kem"]
 
 [dependencies]
 linkme = "0.3"
@@ -179,6 +177,9 @@ subtle = { workspace = true }
 affidavit-core = { path = "affidavit-core", version = "26.12.8", default-features = false }
 # Structural admission vocabulary (local path pin; non-crypto).
 wasm4pm-compat = { package = "wasm4pm-contracts", path = "../wasm4pm-contracts", features = ["formats"] }
+# Optional differential test oracles (excluded from default build to avoid bindgen/clang-sys).
+libcrux-ml-dsa = { workspace = true, features = ["mldsa87"], optional = true }
+libcrux-ml-kem = { workspace = true, features = ["mlkem1024"], optional = true }
 
 # CLI framework — host-only (wasm32 lib builds exclude it).
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -192,8 +193,6 @@ getrandom03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] }
 getrandom02 = { package = "getrandom", version = "0.2", features = ["js"] }
 
 [dev-dependencies]
-libcrux-ml-dsa = { workspace = true, features = ["mldsa87"] }
-libcrux-ml-kem = { workspace = true, features = ["mlkem1024"] }
 proptest = { workspace = true }
 hkdf = { workspace = true }
 assert_cmd = "2"
@@ -249,7 +248,6 @@ opt-level = "s"
 lto = true
 codegen-units = 1
 strip = true
-trim-paths = "all"
 
 # Size-gated gatekeeper wafer (affidavit-gatekeeper-wasm).
 [profile.wasm-gate]
@@ -259,7 +257,6 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
-trim-paths = "all"
 
 [profile.dev.package.wasmi]
 opt-level = 3

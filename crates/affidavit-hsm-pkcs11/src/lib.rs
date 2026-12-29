@@ -1,13 +1,20 @@
-//! `affidavit-hsm-pkcs11` — Hardened typed `PKCS#11 v3.2` + `KMIP` custody fence.
+//! `affidavit-hsm-pkcs11` — Declarative `PKCS#11 v3.2` + `KMIP` custody policy fence.
+//!
+//! Evaluates declarative `PKCS#11 v3.2` / `KMIP` custody policy predicates only;
+//! no live HSM driver or hardware I/O executes in this crate (`LIVE_HSM_DRIVER_WIRED = false`).
 //!
 //! Enforces closed `profile_oid` allowlist (`0.20.1` or `0.20.2`, refusing unknown
-//! OIDs with `0xE824`), health checks across all tiers, `PHASE0_WORKSTATION`
+//! OIDs with `0xE824`), health checks across all tiers (`0xEB0C`), `PHASE0_WORKSTATION`
 //! refusal under `GA`/`0.20.1` (`0xE548`), and software `LMS` refusal (`0xE822`).
 
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
 use affidavit_ring0::RefusalCode;
+
+/// Honest standing marker: no live `PKCS#11 v3.2` / `KMIP` HSM driver I/O is wired here;
+/// this crate evaluates declarative custody policy predicates only.
+pub const LIVE_HSM_DRIVER_WIRED: bool = false;
 
 /// Canonical `CNSA2-NSS` profile OID.
 pub const OID_CNSA2_NSS: &str = "urn:oid:1.3.6.1.4.1.0.20.1";

@@ -176,8 +176,10 @@ fn head_preimage(head: &SignedTreeHead) -> Result<[u8; 64], WitnessError> {
     ))
 }
 
-/// Decodes exactly 128 hex characters into a 64-byte digest; anything else is a
-/// typed [`WitnessError::Serialization`] — never a coercion.
+/// Decodes exactly 128 lowercase ASCII hex characters into a non-zero 64-byte
+/// digest; anything else (wrong length, uppercase `A-F`, whitespace, non-hex,
+/// or all-zero `[0u8; 64]`) is a typed [`WitnessError::Serialization`] —
+/// never a coercion.
 fn hex_decode_64(s: &str) -> Result<[u8; 64], WitnessError> {
     let bytes = s.as_bytes();
     if bytes.len() != 128 {
@@ -187,15 +189,27 @@ fn hex_decode_64(s: &str) -> Result<[u8; 64], WitnessError> {
         )));
     }
     let bad = || WitnessError::Serialization(format!("invalid hex digit in {s:?}"));
+    let nibble = |b: u8| -> Result<u8, WitnessError> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            _ => Err(bad()),
+        }
+    };
     let mut out = [0u8; 64];
     for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-        let (hi_c, lo_c) = match pair {
+        let (hi_b, lo_b) = match pair {
             [hi, lo] => (*hi, *lo),
             _ => return Err(bad()),
         };
-        let hi = (hi_c as char).to_digit(16).ok_or_else(bad)?;
-        let lo = (lo_c as char).to_digit(16).ok_or_else(bad)?;
-        *slot = ((hi << 4) | lo) as u8;
+        let hi = nibble(hi_b)?;
+        let lo = nibble(lo_b)?;
+        *slot = (hi << 4) | lo;
+    }
+    if out == [0u8; 64] {
+        return Err(WitnessError::Serialization(
+            "digest hex must not be all-zero".to_string(),
+        ));
     }
     Ok(out)
 }
@@ -662,6 +676,36 @@ mod tests {
                 assert!(msg.contains("must be 128 characters"), "{msg}");
             }
             outcome => panic!("expected Serialization, got {outcome:?}"),
+        }
+
+        // Uppercase A-F hex: must be rejected (strict lowercase ASCII hex).
+        let mut upper = head.clone();
+        upper.head_hex = "AB".repeat(64);
+        match verify_cosigned(&upper, &[], 0, &table) {
+            Err(WitnessError::Serialization(msg)) => {
+                assert!(msg.contains("invalid hex digit"), "{msg}");
+            }
+            outcome => panic!("expected Serialization for uppercase hex, got {outcome:?}"),
+        }
+
+        // Whitespace inside 128-byte head hex: must be rejected.
+        let mut spaced = head.clone();
+        spaced.head_hex = format!(" {} ", "ab".repeat(63));
+        match verify_cosigned(&spaced, &[], 0, &table) {
+            Err(WitnessError::Serialization(msg)) => {
+                assert!(msg.contains("invalid hex digit"), "{msg}");
+            }
+            outcome => panic!("expected Serialization for whitespace hex, got {outcome:?}"),
+        }
+
+        // All-zero 64-byte digest: must be rejected.
+        let mut zeroed = head.clone();
+        zeroed.head_hex = "00".repeat(64);
+        match verify_cosigned(&zeroed, &[], 0, &table) {
+            Err(WitnessError::Serialization(msg)) => {
+                assert!(msg.contains("all-zero"), "{msg}");
+            }
+            outcome => panic!("expected Serialization for all-zero hex, got {outcome:?}"),
         }
 
         // The collector refuses the same head the same way.

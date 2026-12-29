@@ -3926,7 +3926,7 @@
 
 | `affidavit.certify-standing` | str_key | STANDING_CAPABILITY = "affidavit.certify-standing" |  |  |  |  |
 
-| `blake3:affidavit-standing-v2` | str_key | STANDING_CAPABILITY_DIGEST = "blake3:affidavit-standing-v2" |  |  |  |  |
+| `urn:affidavit:capability:standing:v2` | str_key | STANDING_CAPABILITY_DIGEST = "urn:affidavit:capability:standing:v2" |  |  |  |  |
 
 | `CourtOutcome` | struct | CourtOutcome { pub code: i32, pub report: serde_json::Value } |  |  |  |  |
 
@@ -5188,7 +5188,7 @@
 
 | `ReplayBinding` | struct | ReplayBinding { pub event_ids: Vec<String>, pub chain_head_hash: String, pub predecessor_work_order_ids: Vec<String> } |  |  |  |  |
 
-| `ReplayCommand` | struct | ReplayCommand { pub cmd: String, pub exit: i32, pub cwd: String, pub summary: Option<String>, pub output_sha256: Option<String> } |  |  |  |  |
+| `ReplayCommand` | struct | ReplayCommand { pub cmd: String, pub exit: i32, pub cwd: String, pub summary: Option<String>, pub output_sha512: Option<String> } |  |  |  |  |
 
 | `SjCampaign` | struct | SjCampaign { draft: SjCampaignDraft } |  |  |  |  |
 
@@ -11865,7 +11865,7 @@
 
 | `affidavit.certify-standing` | str_key | STANDING_CAPABILITY = "affidavit.certify-standing" |  |  |  |  |
 
-| `blake3:affidavit-standing-v2` | str_key | STANDING_CAPABILITY_DIGEST = "blake3:affidavit-standing-v2" |  |  |  |  |
+| `urn:affidavit:capability:standing:v2` | str_key | STANDING_CAPABILITY_DIGEST = "urn:affidavit:capability:standing:v2" |  |  |  |  |
 
 | `CourtOutcome` | struct | CourtOutcome { pub code: i32, pub report: serde_json::Value } |  |  |  |  |
 
@@ -13013,7 +13013,7 @@
 
 | `ReplayBinding` | struct | ReplayBinding { pub event_ids: Vec<String>, pub chain_head_hash: String, pub predecessor_work_order_ids: Vec<String> } |  |  |  |  |
 
-| `ReplayCommand` | struct | ReplayCommand { pub cmd: String, pub exit: i32, pub cwd: String, pub summary: Option<String>, pub output_sha256: Option<String> } |  |  |  |  |
+| `ReplayCommand` | struct | ReplayCommand { pub cmd: String, pub exit: i32, pub cwd: String, pub summary: Option<String>, pub output_sha512: Option<String> } |  |  |  |  |
 
 | `SjCampaign` | struct | SjCampaign { draft: SjCampaignDraft } |  |  |  |  |
 

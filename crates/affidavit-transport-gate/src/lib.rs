@@ -14,6 +14,12 @@ use affidavit_ring0::RefusalCode;
 /// Cutover date after which `ECDSA P-256` CA roots are rejected on the public edge.
 pub const P256_CA_CUTOFF: &str = "2027-03-15";
 
+/// Canonical `0.20.1` (`CNSA2-NSS`) profile identifier (`0x0014`).
+pub const PROFILE_CNSA2_NSS: u16 = 0x0014;
+
+/// Indicates whether live OpenSSL/TLS termination is wired here (`false`: this crate evaluates declarative policy predicates only).
+pub const LIVE_OPENSSL_TERMINATION_WIRED: bool = false;
+
 /// Check an OpenSSL version tuple `(major, minor, patch)` against `0.20.3` rules (`0xEB0A`).
 pub fn check_openssl_version(major: u32, minor: u32, patch: u32) -> Result<(), RefusalCode> {
     if major == 3 && minor == 5 && patch >= 6 {
@@ -174,9 +180,37 @@ pub fn check_edge_isolation(
     if !outer_tls_terminated {
         return Err(RefusalCode::EB0AEdgeTransportViolation);
     }
-    match cipher_entering_internal.trim() {
+    match cipher_entering_internal {
         "AES-256-GCM" | "AES-256-GMAC" => Ok(()),
         _ => Err(RefusalCode::EB0AEdgeTransportViolation),
+    }
+}
+
+/// Fail-closed `0x0014` (`cnsa2-nss`) profile and algorithm admission gate.
+///
+/// Rejects `profile_id == 0` and any non-`0x0014` / unknown `profile_id` with
+/// `0xE824` (`RefusalCode::E824ProfileConflict`), then admits only canonical
+/// `0x0014` algorithms (`SHA-512`, `AES-256-GCM`, `AES-256-GMAC`, `HKDF-SHA-512`,
+/// `ML-KEM-1024`, `ML-DSA-87`, and verify-only `LMS-VERIFY` / `XMSS-VERIFY`).
+/// Stateful signing (`0xE822`), NSS-prohibited algorithms (`0xE821`), and all
+/// other/unknown/downgraded algorithms (`0xE820`) fail closed.
+pub fn admit_cnsa2_nss_profile(profile_id: u16, alg: &str) -> Result<(), RefusalCode> {
+    if profile_id != PROFILE_CNSA2_NSS {
+        return Err(RefusalCode::E824ProfileConflict);
+    }
+    match alg {
+        "SHA-512"
+        | "AES-256-GCM"
+        | "AES-256-GMAC"
+        | "HKDF-SHA-512"
+        | "ML-KEM-1024"
+        | "ML-DSA-87"
+        | "LMS-VERIFY"
+        | "XMSS-VERIFY" => Ok(()),
+        "LMS" | "LMS-SIGN" | "XMSS" | "XMSS-SIGN" => Err(RefusalCode::E822NonHsmLmsSigning),
+        "SLH-DSA" | "SLH-DSA-SHA2-256s" | "SLH-DSA-SHA2-256f" | "HSS" | "HSS-LMS"
+        | "XMSS-MT" | "XMSS^MT" | "HQC-256" => Err(RefusalCode::E821NssProhibited),
+        _ => Err(RefusalCode::E820BannedCrypto),
     }
 }
 
@@ -494,6 +528,85 @@ mod tests {
             assert_eq!(
                 verify_actuate_stage_allowed(true, 1, &bad_hdr),
                 Err(RefusalCode::EB10BlackboardAlignment)
+            );
+        }
+    }
+
+    #[test]
+    fn edge_isolation_rejects_non_canonical_whitespace_fail_closed() {
+        assert_eq!(check_edge_isolation(true, "AES-256-GCM"), Ok(()));
+        assert_eq!(check_edge_isolation(true, "AES-256-GMAC"), Ok(()));
+
+        for non_canonical in [
+            " AES-256-GCM",
+            "AES-256-GCM ",
+            " AES-256-GCM ",
+            "AES-256-GCM\n",
+            "\nAES-256-GCM",
+            "\tAES-256-GMAC",
+            "AES-256-GMAC\r\n",
+        ] {
+            assert_eq!(
+                check_edge_isolation(true, non_canonical),
+                Err(RefusalCode::EB0AEdgeTransportViolation)
+            );
+        }
+    }
+
+    #[test]
+    fn cnsa2_nss_0x0014_profile_admission_fails_closed() {
+        for alg in [
+            "SHA-512",
+            "AES-256-GCM",
+            "AES-256-GMAC",
+            "HKDF-SHA-512",
+            "ML-KEM-1024",
+            "ML-DSA-87",
+            "LMS-VERIFY",
+            "XMSS-VERIFY",
+        ] {
+            assert_eq!(admit_cnsa2_nss_profile(0x0014, alg), Ok(()));
+        }
+
+        for bad_profile_id in [0u16, 0x0001, 0x0013, 0x0015, u16::MAX] {
+            assert_eq!(
+                admit_cnsa2_nss_profile(bad_profile_id, "SHA-512"),
+                Err(RefusalCode::E824ProfileConflict)
+            );
+            assert_eq!(
+                admit_cnsa2_nss_profile(bad_profile_id, "unknown"),
+                Err(RefusalCode::E824ProfileConflict)
+            );
+        }
+
+        for nss_prohibited in ["SLH-DSA", "SLH-DSA-SHA2-256s", "HSS", "HQC-256"] {
+            assert_eq!(
+                admit_cnsa2_nss_profile(0x0014, nss_prohibited),
+                Err(RefusalCode::E821NssProhibited)
+            );
+        }
+
+        for stateful_sign in ["LMS", "LMS-SIGN", "XMSS", "XMSS-SIGN"] {
+            assert_eq!(
+                admit_cnsa2_nss_profile(0x0014, stateful_sign),
+                Err(RefusalCode::E822NonHsmLmsSigning)
+            );
+        }
+
+        for banned_or_unknown in [
+            "BLAKE3",
+            "ML-DSA-65",
+            "ML-KEM-768",
+            "x25519mlkem768",
+            "FrodoKEM-1344",
+            "ECDSA-P256",
+            "",
+            " SHA-512",
+            "unknown-alg",
+        ] {
+            assert_eq!(
+                admit_cnsa2_nss_profile(0x0014, banned_or_unknown),
+                Err(RefusalCode::E820BannedCrypto)
             );
         }
     }

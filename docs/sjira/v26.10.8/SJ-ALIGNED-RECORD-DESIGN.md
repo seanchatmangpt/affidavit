@@ -135,7 +135,7 @@ happened*. Design constraints:
 
 Markdown campaign records state; they do not replay. The schema's `replay`
 face requires `commands[]` with `cmd` / `exit` / `cwd` (+ optional
-`output_sha256`), and `replay_binding` adds the causal DAG edges:
+`output_sha512`), and `replay_binding` adds the causal DAG edges:
 `event_ids` (OCEL event ids this receipt claims), `chain_head_hash` (the
 SHA-512 chain head this receipt binds to), and
 `predecessor_work_order_ids` (prior receipts extended).

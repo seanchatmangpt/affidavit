@@ -257,13 +257,13 @@ pub(crate) fn deserialize_receipt_unchecked(bytes: &[u8]) -> Result<Receipt, Cha
                     qualifier: o.qualifier,
                 })
                 .collect(),
-            payload_commitment: Sha512Hash::from_hex(e.payload_commitment),
+            payload_commitment: Sha512Hash::from_hex_unchecked(e.payload_commitment),
         })
         .collect();
     Ok(Receipt::sealed(
         raw.format_version,
         events,
-        Sha512Hash::from_hex(raw.chain_hash),
+        Sha512Hash::from_hex_unchecked(raw.chain_hash),
     ))
 }
 
@@ -280,13 +280,16 @@ pub fn save_working(events: &[OperationEvent]) -> Result<(), ChainError> {
 /// Returns an empty vector when no working receipt exists yet.
 pub fn load_working() -> Result<Vec<OperationEvent>, ChainError> {
     let path = Path::new(WORKING_PATH);
-    if !path.exists() {
-        return Ok(Vec::new());
-    }
-    let bytes = fs::read(path).map_err(|source| ChainError::Io {
-        path: WORKING_PATH.to_string(),
-        source,
-    })?;
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => {
+            return Err(ChainError::Io {
+                path: WORKING_PATH.to_string(),
+                source,
+            });
+        }
+    };
     serde_json::from_slice(&bytes).map_err(ChainError::Decode)
 }
 

@@ -167,12 +167,18 @@ if [[ "$ARTIFACT_PATH" == *.rlib ]]; then
   IS_RLIB=1
 fi
 
-python3 - "$TARGET" "$SRC_PATH" "$ARTIFACT_PATH" "$IS_RLIB" "$DISASM_TMP" "$RELOC_TMP" <<'PY'
+REQUIRE_ALL_INLINE=0
+if [[ "$NO_BUILD" == "0" && "$IS_RLIB" == "0" && "$ARTIFACT_PATH" == "$REPO_ROOT/target/ct-audit/$TARGET/release/ring0_ct_audit" ]]; then
+  REQUIRE_ALL_INLINE=1
+fi
+
+python3 - "$TARGET" "$SRC_PATH" "$ARTIFACT_PATH" "$IS_RLIB" "$REQUIRE_ALL_INLINE" "$DISASM_TMP" "$RELOC_TMP" <<'PY'
 import re
 import sys
 
-target, src_path, artifact_path, is_rlib_str, disasm_path, reloc_path = sys.argv[1:7]
+target, src_path, artifact_path, is_rlib_str, require_all_inline_str, disasm_path, reloc_path = sys.argv[1:8]
 is_rlib = is_rlib_str == "1"
+require_all_inline = require_all_inline_str == "1"
 
 print(f"INFO: target={target}")
 print(f"INFO: source={src_path}")
@@ -242,6 +248,10 @@ if "aarch64" in target:
         r'\bstr(?:b|h)?\s+[^,\n]+,\s*\[sp\b|\bstp\s+[^,\n]+,\s*[^,\n]+,\s*\[sp\b|\bstur(?:b|h)?\s+[^,\n]+,\s*\[x29\b|\bst1\b.*\[sp\b',
         re.I,
     )
+    RE_ZERO_STORE = re.compile(
+        r'\b(str(?:b|h)?\s+(?:wzr|xzr)|stp\s+(?:wzr|xzr),\s*(?:wzr|xzr)|stz(?:g|2g|gm)?\b)',
+        re.I,
+    )
     RE_ZERO = re.compile(
         r'\b(str(?:b|h)?\s+(?:wzr|xzr)|stp\s+(?:wzr|xzr),\s*(?:wzr|xzr)|stz(?:g|2g|gm)?\b|bl\s+.*(?:zeroize_bytes|memset|bzero))',
         re.I,
@@ -261,6 +271,10 @@ elif "x86_64" in target:
     RE_SIMD = re.compile(r'\b(v?p(?:and|or|xor|cmpeq|add|sub|movdqu|movdqa)\w*|%xmm\d+|%ymm\d+|%zmm\d+)\b', re.I)
     RE_SPILL = re.compile(
         r'\b(?:pushq?|v?mov(?:[bwlq]|ap[sd]|up[sd]|dq[au])?)\s+[^,\n]+,\s*(?:-?0x[0-9a-f]+)?\(%rsp\)',
+        re.I,
+    )
+    RE_ZERO_STORE = re.compile(
+        r'\b(mov[bwlq]?\s+\$0x0,\s*[^\n]*\(|rep\s+stos)',
         re.I,
     )
     RE_ZERO = re.compile(
@@ -285,68 +299,167 @@ def require_found(label, substr):
         errors.append(f"0xE605 MISSING_SYMBOL: {label} ({substr}) not found in audited artifact")
     return matches
 
-# --- 3. Audit standalone ct_wire symbols ---
+# --- 3. Audit standalone ct_wire symbols & shared CT/zeroize audit helpers ---
 # Note: under `feature = "ct-audit"`, Mask64::ct_eq is marked #[inline(never)] so it can be
 # audited as a standalone symbol. ct_eq_slice and ct_zero_pad_check therefore emit `bl` calls
 # strictly to `<affidavit_ring0::mask::Mask64>::ct_eq`. Any other call remains a hard 0xE605 error.
 # Variable-length slice loops emit 2 control-flow branches on AArch64 LLVM codegen:
 # `cbz` (empty-slice entry guard on length register) + `b.ne` (counted loop back-edge).
-RE_ALLOWED_AUDIT_CALL = re.compile(r'<affidavit_ring0::mask::Mask64>::ct_eq>')
 
 def strip_asm_comment(line):
     return RE_ASM_COMMENT.sub('', line)
 
-def is_call_or_ext_tail(line, cur_name):
+def norm_sym(s):
+    return s.replace("<", "").replace(">", "")
+
+def get_call_or_ext_tail_target(line, cur_name):
     code = strip_asm_comment(line)
     if re.search(r'\b(?:bl|callq?)\s+', code, re.I):
-        return True
-    m = re.search(r'\b(?:b|jmpq?)\s+.*<(.+)>\s*$', code, re.I)
+        m = re.search(r'\b(?:bl|callq?)\s+(?:(?:0x)?[0-9a-f]+\s+)?<(.+)>\s*$', code, re.I)
+        return True, (m.group(1).strip() if m else None)
+    m = re.search(r'\b(?:b|jmpq?)\s+(?:(?:0x)?[0-9a-f]+\s+)?<(.+)>\s*$', code, re.I)
     if m:
         sym = m.group(1).strip()
         if sym != cur_name and not sym.startswith(cur_name + "+") and not sym.startswith("."):
-            return True
+            return True, sym
+    return False, None
+
+def is_allowed_callee(target_sym, allowed_specs):
+    if not target_sym or not allowed_specs:
+        return False
+    norm_target = norm_sym(target_sym)
+    for spec in allowed_specs:
+        if isinstance(spec, re.Pattern):
+            if spec.search(norm_target):
+                return True
+        else:
+            norm_a = norm_sym(spec)
+            if (
+                norm_target == norm_a
+                or norm_target.startswith(norm_a + "::")
+                or norm_target.startswith(norm_a + "+")
+            ):
+                return True
     return False
 
-for label, substr, max_loop_br in [
-    ("ct_page_mux_4096", "affidavit_ring0::ct_wire::ct_page_mux_4096", 1),
-    ("ct_eq_slice", "affidavit_ring0::ct_wire::ct_eq_slice", 2),
-    ("ct_zero_pad_check", "affidavit_ring0::ct_wire::ct_zero_pad_check", 2),
+RE_ZEROIZE_CALLEE = re.compile(
+    r'(?:^|as )zeroize::Zeroize::zeroize(?:$|::|\+)|^zeroize::volatile_set|zeroize_bytes'
+)
+
+def has_verified_zeroize(name, lines, depth=0, visited=None):
+    if visited is None:
+        visited = set()
+    if name in visited or depth > 4:
+        return 0, 0, False
+    visited.add(name)
+    direct_hits = [ln.strip() for ln in lines if RE_ZERO_STORE.search(strip_asm_comment(ln))]
+    if direct_hits:
+        return len(direct_hits), 0, True
+    delegated_hits = 0
+    for ln in lines:
+        is_call, target_sym = get_call_or_ext_tail_target(ln, name)
+        if not is_call or not target_sym:
+            continue
+        if not RE_ZEROIZE_CALLEE.search(norm_sym(target_sym)):
+            continue
+        base_target = re.sub(r'\+0x[0-9a-f]+$', '', target_sym)
+        callees = [(cname, clines) for cname, clines in sections.items() if cname == base_target]
+        if not callees:
+            callees = find_symbols(base_target)
+        for cname, clines in callees:
+            if any(RE_DIV.search(strip_asm_comment(cln)) for cln in clines):
+                continue
+            sub_direct, sub_del, ok = has_verified_zeroize(cname, clines, depth + 1, visited)
+            if ok:
+                delegated_hits += sub_direct + sub_del
+    return 0, delegated_hits, delegated_hits > 0
+
+def audit_ct_symbol(
+    label,
+    name,
+    lines,
+    max_loop_br=0,
+    allow_adrp=False,
+    require_zero_stores=False,
+    allowed_callees=None,
+    strict_branchless=False,
+):
+    allowed_callees = allowed_callees or []
+    tag = re.sub(r'[^A-Z0-9]+', '_', label.upper()).strip('_')
+    cond_lines = [ln.strip() for ln in lines if RE_COND_BR.search(strip_asm_comment(ln))]
+    div_lines = [ln.strip() for ln in lines if RE_DIV.search(strip_asm_comment(ln))]
+    adrp_lines = [
+        ln.strip() for ln in lines
+        if RE_TABLE.search(strip_asm_comment(ln))
+        and re.search(r'\b(adrp|adr|tbl|tbx|pshufb|vpgather\w*)\b|\(%rip\)', strip_asm_comment(ln), re.I)
+    ]
+    simd_lines = [ln.strip() for ln in lines if RE_SIMD.search(strip_asm_comment(ln))]
+    spill_lines = [ln.strip() for ln in lines if RE_SPILL.search(strip_asm_comment(ln))]
+
+    call_lines = []
+    allowed_audit_calls = []
+    for ln in lines:
+        is_call, target_sym = get_call_or_ext_tail_target(ln, name)
+        if not is_call:
+            continue
+        if is_allowed_callee(target_sym, allowed_callees):
+            allowed_audit_calls.append(ln.strip())
+        else:
+            call_lines.append(ln.strip())
+
+    zero_msg = ""
+    if require_zero_stores:
+        direct_zero, del_zero, zero_ok = has_verified_zeroize(name, lines)
+        zero_msg = f" zero_store_hits={direct_zero} zero_delegate_hits={del_zero}"
+        if not zero_ok:
+            errors.append(
+                f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores and no verified zeroize delegation found"
+            )
+
+    print(
+        f"INFO: {label} [{name}] instructions={len(lines)} "
+        f"cond_br={len(cond_lines)} div={len(div_lines)} adrp={len(adrp_lines)} "
+        f"simd={len(simd_lines)} spill={len(spill_lines)} call={len(call_lines)} "
+        f"allowed_audit_call={len(allowed_audit_calls)}{zero_msg}"
+    )
+    for ln in div_lines:
+        errors.append(f"0xE605 DIV_IN_{tag} [{name}]: {ln}")
+    if not allow_adrp:
+        for ln in adrp_lines:
+            errors.append(f"0xE605 ADRP_IN_{tag} [{name}]: {ln}")
+    if call_lines:
+        errors.append(f"0xE605 CALL_IN_{tag} [{name}]: count={len(call_lines)} (first: {call_lines[0]})")
+    if len(cond_lines) > max_loop_br:
+        msg = (
+            f"0xE605 BRANCH_IN_{tag} [{name}]: count={len(cond_lines)} > {max_loop_br} "
+            f"(first: {cond_lines[0]})"
+        )
+        if strict_branchless:
+            errors.append(msg)
+        else:
+            warnings.append(msg)
+    if simd_lines:
+        warnings.append(
+            f"AUTO_VECTORIZED_SIMD_IN_{tag} [{name}]: hits={len(simd_lines)} "
+            f"(first: {simd_lines[0]})"
+        )
+
+for label, substr, max_loop_br, allowed_callees in [
+    ("ct_page_mux_4096", "affidavit_ring0::ct_wire::ct_page_mux_4096", 1, []),
+    ("ct_eq_slice", "affidavit_ring0::ct_wire::ct_eq_slice", 2, ["affidavit_ring0::mask::Mask64::ct_eq"]),
+    ("ct_zero_pad_check", "affidavit_ring0::ct_wire::ct_zero_pad_check", 2, ["affidavit_ring0::mask::Mask64::ct_eq"]),
 ]:
     for name, lines in require_found(label, substr):
-        cond_lines = [ln.strip() for ln in lines if RE_COND_BR.search(ln)]
-        div_lines = [ln.strip() for ln in lines if RE_DIV.search(ln)]
-        adrp_lines = [
-            ln.strip() for ln in lines
-            if RE_TABLE.search(strip_asm_comment(ln))
-            and re.search(r'\b(adrp|adr|tbl|tbx|pshufb|vpgather\w*)\b|\(%rip\)', strip_asm_comment(ln), re.I)
-        ]
-        simd_lines = [ln.strip() for ln in lines if RE_SIMD.search(ln)]
-        spill_lines = [ln.strip() for ln in lines if RE_SPILL.search(ln)]
-        all_call_lines = [ln.strip() for ln in lines if is_call_or_ext_tail(ln, name)]
-        allowed_audit_calls = [ln for ln in all_call_lines if RE_ALLOWED_AUDIT_CALL.search(ln)]
-        call_lines = [ln for ln in all_call_lines if not RE_ALLOWED_AUDIT_CALL.search(ln)]
-        print(
-            f"INFO: {label} [{name}] instructions={len(lines)} "
-            f"cond_br={len(cond_lines)} div={len(div_lines)} adrp={len(adrp_lines)} "
-            f"simd={len(simd_lines)} spill={len(spill_lines)} call={len(call_lines)} "
-            f"allowed_audit_call={len(allowed_audit_calls)}"
+        audit_ct_symbol(
+            label,
+            name,
+            lines,
+            max_loop_br=max_loop_br,
+            allow_adrp=False,
+            require_zero_stores=False,
+            allowed_callees=allowed_callees,
+            strict_branchless=False,
         )
-        for ln in div_lines:
-            errors.append(f"0xE605 DIV_IN_{label.upper()} [{name}]: {ln}")
-        for ln in adrp_lines:
-            errors.append(f"0xE605 ADRP_IN_{label.upper()} [{name}]: {ln}")
-        if call_lines:
-            errors.append(f"0xE605 CALL_IN_{label.upper()} [{name}]: count={len(call_lines)}")
-        if len(cond_lines) > max_loop_br:
-            warnings.append(
-                f"0xE605 BRANCH_IN_{label.upper()} [{name}]: count={len(cond_lines)} > {max_loop_br} "
-                f"(first: {cond_lines[0]})"
-            )
-        if simd_lines:
-            warnings.append(
-                f"AUTO_VECTORIZED_SIMD_IN_{label.upper()} [{name}]: hits={len(simd_lines)} "
-                f"(first: {simd_lines[0]})"
-            )
 
 # --- 4. Audit hash wrappers & Digest64 Drop zeroize survival ---
 for label, substr, require_zero_stores in [
@@ -366,7 +479,9 @@ for label, substr, require_zero_stores in [
         for ln in div_lines:
             errors.append(f"0xE605 DIV_IN_{label.upper()} [{name}]: {ln}")
         if require_zero_stores and not zero_hits:
-            errors.append(f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores found in hmac_sha512")
+            _, _, zero_ok = has_verified_zeroize(name, lines)
+            if not zero_ok:
+                errors.append(f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores found in hmac_sha512")
 
 drop_matches = [
     (name, lines)
@@ -399,39 +514,85 @@ else:
             if not zero_hits:
                 errors.append(f"0xEB0B ELIDED_ZEROIZE [{name}]: zero volatile zero stores found")
 
-# --- 5. Honestly track #[inline]/#[inline(always)]/generic items absent from .rlib ---
-declared_inline_or_generic = [
-    "affidavit_ring0::bounded::BoundedLoop",
-    "affidavit_ring0::clview::ClView",
-    "affidavit_ring0::ct_wire::ct_wasm32_addr_gate",
-    "affidavit_ring0::mask::Mask64::canonicalize",
-    "affidavit_ring0::mask::Mask64::ct_eq",
-    "affidavit_ring0::mask::Mask64::ct_lt",
-    "affidavit_ring0::mask::Mask64::ct_le",
-    "affidavit_ring0::mask::Mask64::select_u64",
-    "affidavit_ring0::mask::Mask64::select_u32",
-    "affidavit_ring0::mask::Mask64::select_u8",
-    "affidavit_ring0::mask::Mask32::canonicalize",
-    "affidavit_ring0::mask::Mask32::select_u32",
-    "affidavit_ring0::refusal::ct_refusal_select",
-    "affidavit_ring0::refusal::ct_gmac_slot_admissible",
-    "affidavit_ring0::refusal::ct_gmac_slot_refusal",
-    "affidavit_ring0::zeroize_ops::ct_zeroize_bytes",
-    "affidavit_ring0::zeroize_ops::ct_zeroize_page_4096",
+# --- 5. Audit all declared #[inline]/#[inline(always)]/generic Ring-0 items ---
+# Every present item is disassembled and audited (including ct_zeroize_bytes); any absent
+# item emits explicit UNVERIFIED and fails closed (exit 1 when ct-audit binary is required,
+# or exit 4 PARTIAL on .rlib / --no-build).
+RE_PANIC_CALLEE = re.compile(r'^core::panicking::panic(?:_|::|$|\+)')
+RE_CLOSURE_CALLEE = re.compile(r'core::ops::function::Fn(?:Mut|Once).*::call_(?:mut|once)|::\{\{closure\}\}')
+
+declared_inline_or_generic_specs = [
+    ("BoundedLoop", "affidavit_ring0::bounded::BoundedLoop", 1, False, False, [RE_CLOSURE_CALLEE], False),
+    ("ClView", "affidavit_ring0::clview::ClView", 3, False, False, [], False),
+    ("ct_wasm32_addr_gate", "affidavit_ring0::ct_wire::ct_wasm32_addr_gate", 0, False, False, ["affidavit_ring0::mask::Mask64::ct_eq"], True),
+    ("Mask64::canonicalize", "affidavit_ring0::mask::Mask64::canonicalize", 0, False, False, [], True),
+    ("Mask64::ct_eq", "affidavit_ring0::mask::Mask64::ct_eq", 0, False, False, ["affidavit_ring0::mask::Mask64::canonicalize"], True),
+    ("Mask64::ct_lt", "affidavit_ring0::mask::Mask64::ct_lt", 0, False, False, [], True),
+    ("Mask64::ct_le", "affidavit_ring0::mask::Mask64::ct_le", 0, False, False, ["affidavit_ring0::mask::Mask64::ct_lt"], True),
+    ("Mask64::select_u64", "affidavit_ring0::mask::Mask64::select_u64", 0, False, False, [], True),
+    ("Mask64::select_u32", "affidavit_ring0::mask::Mask64::select_u32", 0, False, False, [], True),
+    ("Mask64::select_u8", "affidavit_ring0::mask::Mask64::select_u8", 0, False, False, [], True),
+    ("Mask32::canonicalize", "affidavit_ring0::mask::Mask32::canonicalize", 0, False, False, [], True),
+    ("Mask32::select_u32", "affidavit_ring0::mask::Mask32::select_u32", 0, False, False, [], True),
+    ("ct_refusal_select", "affidavit_ring0::refusal::ct_refusal_select", 0, False, False, ["affidavit_ring0::mask::Mask64::select_u32"], True),
+    ("ct_gmac_slot_admissible", "affidavit_ring0::refusal::ct_gmac_slot_admissible", 0, False, False, ["affidavit_ring0::mask::Mask64::ct_le"], True),
+    ("ct_gmac_slot_refusal", "affidavit_ring0::refusal::ct_gmac_slot_refusal", 0, False, False, ["affidavit_ring0::refusal::ct_gmac_slot_admissible", "affidavit_ring0::refusal::ct_refusal_select"], True),
+    ("ct_zeroize_bytes", "affidavit_ring0::zeroize_ops::ct_zeroize_bytes", 3, True, True, [RE_ZEROIZE_CALLEE, RE_PANIC_CALLEE], False),
+    ("ct_zeroize_page_4096", "affidavit_ring0::zeroize_ops::ct_zeroize_page_4096", 1, False, True, [RE_ZEROIZE_CALLEE], False),
 ]
+
 unaudited_inline = []
-for sym in declared_inline_or_generic:
-    if find_symbols(sym):
-        print(f"INFO: INLINE_ITEM_PRESENT: {sym}")
+for label, substr, max_loop_br, allow_adrp, require_zero_stores, allowed_callees, strict_branchless in declared_inline_or_generic_specs:
+    matches = find_symbols(substr)
+    if matches:
+        print(f"INFO: INLINE_ITEM_PRESENT: {substr} (matches={len(matches)})")
+        if label in ("BoundedLoop", "ClView"):
+            print(
+                f"INFO: GENERIC_MONOMORPHIZATION_SCOPE: {substr} instantiated specializations audited: "
+                + ", ".join(name for name, _ in matches)
+            )
+        for name, lines in matches:
+            audit_ct_symbol(
+                label,
+                name,
+                lines,
+                max_loop_br=max_loop_br,
+                allow_adrp=allow_adrp,
+                require_zero_stores=require_zero_stores,
+                allowed_callees=allowed_callees,
+                strict_branchless=strict_branchless,
+            )
     else:
-        unaudited_inline.append(sym)
+        unaudited_inline.append(substr)
+        print(f"UNVERIFIED: {substr} (absent as standalone symbol in audited artifact)")
+        if require_all_inline:
+            errors.append(
+                f"0xE605 UNVERIFIED_INLINE_SYMBOL: {substr} absent from linked ct-audit binary"
+            )
+
+for opt_label, opt_substr, opt_max_br, opt_callees in [
+    ("Digest64::ct_eq", "affidavit_ring0::hash::Digest64::ct_eq", 0, ["affidavit_ring0::ct_wire::ct_eq_slice"]),
+]:
+    opt_matches = find_symbols(opt_substr)
+    if opt_matches:
+        for name, lines in opt_matches:
+            audit_ct_symbol(
+                opt_label,
+                name,
+                lines,
+                max_loop_br=opt_max_br,
+                allow_adrp=False,
+                require_zero_stores=False,
+                allowed_callees=opt_callees,
+                strict_branchless=False,
+            )
 
 if unaudited_inline:
     print(f"INFO: unaudited_inline_or_generic_count={len(unaudited_inline)}")
     for sym in unaudited_inline:
         print(f"  UNAUDITED_INLINED_OR_GENERIC: {sym}")
     warnings.append(
-        f"INLINED_OR_GENERIC_ABSENT: {len(unaudited_inline)} declared items absent as standalone symbols "
+        f"UNVERIFIED_INLINED_OR_GENERIC: {len(unaudited_inline)} declared items absent as standalone symbols "
         f"(audit requires a linked non-inlined harness binary)"
     )
 

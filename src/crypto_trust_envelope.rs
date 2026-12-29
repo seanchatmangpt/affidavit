@@ -212,16 +212,6 @@ impl SignatureEnvelope {
         Ok(domain_separated(DOMAIN_TAG, &[canonical.as_bytes()]))
     }
 
-    /// Infallible form of [`SignatureEnvelope::signing_input_checked`] for
-    /// pipelines that have already admitted the envelope through
-    /// [`SignatureEnvelope::to_bytes`]. For an envelope whose document cannot
-    /// canonicalize this yields the empty pre-image — a value no verifier will
-    /// accept, and unreachable in lawful pipelines because `to_bytes` refuses
-    /// first with [`EnvelopeError::Malformed`].
-    pub fn signing_input(&self) -> Vec<u8> {
-        self.signing_input_checked().unwrap_or_default()
-    }
-
     /// Canonical signed bytes: JCS of [`SignatureEnvelope::envelope_document`]
     /// (including the `version` field). Deterministic: byte-identical for
     /// `PartialEq`-equal envelopes. Refuses [`EnvelopeError::Malformed`] when
@@ -495,13 +485,15 @@ mod tests {
     fn signing_input_is_deterministic_and_domain_separated() {
         let a = test_envelope();
         let b = test_envelope();
-        assert_eq!(a.signing_input(), b.signing_input());
+        assert_eq!(
+            a.signing_input_checked().expect("a canonicalizes"),
+            b.signing_input_checked().expect("b canonicalizes")
+        );
 
         // Pin the exact layout against the canonical module primitives:
         // domain_separated(DOMAIN_TAG, [jcs(document)]).
         let canonical = jcs(&a.envelope_document()).expect("document canonicalizes");
         let expected = domain_separated(DOMAIN_TAG, &[canonical.as_bytes()]);
-        assert_eq!(a.signing_input(), expected);
         assert_eq!(
             a.signing_input_checked().expect("pre-image canonicalizes"),
             expected
@@ -509,7 +501,7 @@ mod tests {
 
         // A different domain tag must produce different bytes.
         assert_ne!(
-            a.signing_input(),
+            a.signing_input_checked().expect("pre-image canonicalizes"),
             domain_separated("other.domain", &[canonical.as_bytes()])
         );
     }
@@ -518,7 +510,7 @@ mod tests {
     fn signing_input_changes_when_any_field_changes() {
         type Mutation = fn(SignatureEnvelope) -> SignatureEnvelope;
         let base = test_envelope();
-        let base_input = base.signing_input();
+        let base_input = base.signing_input_checked().expect("base canonicalizes");
         let base_bytes = base.to_bytes().expect("base canonicalizes");
         let mutations: [(&str, Mutation); 12] = [
             ("version", |mut e| {
@@ -575,7 +567,9 @@ mod tests {
             let mutated = mutate(test_envelope());
             assert_ne!(mutated, base, "{field} mutation must change the value");
             assert_ne!(
-                mutated.signing_input(),
+                mutated
+                    .signing_input_checked()
+                    .expect("mutated canonicalizes"),
                 base_input,
                 "{field} mutation must change the signing pre-image"
             );
@@ -654,9 +648,7 @@ mod tests {
             Err(EnvelopeError::Malformed(_)) => {}
             other => panic!("expected Malformed from checked pre-image, got {other:?}"),
         }
-        // The infallible form refuses with the empty pre-image — never wrong
-        // bytes.
-        assert!(e.signing_input().is_empty());
+        assert!(e.signing_input_checked().is_err());
         // Boundary: exactly 2^53 is exactly representable and canonicalizes.
         let mut b = test_envelope();
         b.policy_epoch = 9_007_199_254_740_992;

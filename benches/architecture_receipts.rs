@@ -13,10 +13,14 @@ use std::hint::black_box;
 
 const SIZES: &[usize] = &[1, 16, 256];
 
+fn h(n: u64) -> String {
+    format!("sha512:{n:0128x}")
+}
+
 fn evidence(n: usize) -> Vec<String> {
     // Reverse order plus a duplicate of every other element: worst case for
     // the canonical sort/dedup path.
-    let mut v: Vec<String> = (0..n).rev().map(|i| format!("sha256:ev-{i:06}")).collect();
+    let mut v: Vec<String> = (0..n).rev().map(|i| h(1000 + i as u64)).collect();
     let dups: Vec<String> = v.iter().step_by(2).cloned().collect();
     v.extend(dups);
     v
@@ -24,19 +28,25 @@ fn evidence(n: usize) -> Vec<String> {
 
 fn certify(n: usize) -> Receipt {
     Receipt::certify(
-        "sha256:abb",
-        "sha256:contract",
-        "sha256:sbb",
-        "git:subject",
+        &h(1),
+        &h(2),
+        &h(3),
+        &h(4),
         evidence(n),
-        "sha256:producer",
-        vec!["sha256:artifact".into()],
+        &h(5),
+        vec![h(6)],
         ArchitectureStanding::Qualified,
     )
     .expect("certify")
 }
 
 fn bench_certify(c: &mut Criterion) {
+    let abb = h(1);
+    let contract = h(2);
+    let sbb = h(3);
+    let subject = h(4);
+    let producer = h(5);
+    let artifact = h(6);
     let mut g = c.benchmark_group("architecture/certify");
     for &n in SIZES {
         g.throughput(Throughput::Elements(n as u64));
@@ -45,13 +55,13 @@ fn bench_certify(c: &mut Criterion) {
                 || evidence(n),
                 |ev| {
                     Receipt::certify(
-                        "sha256:abb",
-                        "sha256:contract",
-                        "sha256:sbb",
-                        "git:subject",
+                        &abb,
+                        &contract,
+                        &sbb,
+                        &subject,
                         black_box(ev),
-                        "sha256:producer",
-                        vec!["sha256:artifact".into()],
+                        &producer,
+                        vec![artifact.clone()],
                         ArchitectureStanding::Qualified,
                     )
                     .expect("certify")
@@ -64,6 +74,10 @@ fn bench_certify(c: &mut Criterion) {
 }
 
 fn bench_replay(c: &mut Criterion) {
+    let abb = h(1);
+    let contract = h(2);
+    let sbb = h(3);
+    let subject = h(4);
     let mut g = c.benchmark_group("architecture/verify_replay");
     for &n in SIZES {
         let r = certify(n);
@@ -71,7 +85,7 @@ fn bench_replay(c: &mut Criterion) {
         g.bench_with_input(BenchmarkId::from_parameter(n), &r, |b, r| {
             b.iter(|| {
                 black_box(r)
-                    .verify_replay("sha256:abb", "sha256:contract", "sha256:sbb", "git:subject")
+                    .verify_replay(&abb, &contract, &sbb, &subject)
                     .expect("replay")
             })
         });
@@ -81,10 +95,13 @@ fn bench_replay(c: &mut Criterion) {
 
 fn bench_supersede_chain(c: &mut Criterion) {
     let r = certify(16);
+    let sbb_b = h(7);
+    let subject_b = h(8);
+    let ev_b = h(9);
     c.bench_function("architecture/supersede_and_verify_chain/16", |b| {
         b.iter(|| {
             let s = black_box(&r)
-                .supersede("sha256:sbb-b", "git:subject-b", vec!["sha256:ev-b".into()])
+                .supersede(&sbb_b, &subject_b, vec![ev_b.clone()])
                 .expect("supersede");
             s.verify(&r).expect("chain");
         })

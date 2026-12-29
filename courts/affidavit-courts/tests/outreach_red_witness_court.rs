@@ -284,6 +284,7 @@ fn rw_out_02_invalid_ni_sha512_uri_rejected_with_0xe882() -> Result<(), String> 
         wrong_alg,
         bad_b64_char,
         non_zero_pad_bits,
+        format!("ni:///sha-512;{}", "A".repeat(86)),
     ];
 
     for bad_uri in &bad_uris {

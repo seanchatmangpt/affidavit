@@ -24,6 +24,16 @@ const BANNED_HYPE_PHRASES: &[&str] = &[
     "real time exptime",
 ];
 
+/// Claim verbs forbidden alongside `[TARGET]` in the same sentence (`0xE605`).
+const TARGET_CLAIM_VERBS: &[&str] = &[
+    "verified",
+    "measured",
+    "proven",
+    "certified",
+    "confirmed",
+    "benchmarked",
+];
+
 /// Function-definition crypto markers forbidden even in inline spans or bare prose (`0xEB0F`).
 const INLINE_CRYPTO_DEF_MARKERS: &[&str] = &[
     "fn encrypt",
@@ -84,9 +94,10 @@ pub fn is_valid_ni_sha512(uri: &str) -> bool {
 /// Refuses:
 /// - `refusal_code == 0` or blank required fields (`0xE501`)
 /// - Invalid `subject_digest_ni` (`0xE882`)
-/// - `ga_eligible == true` or `is_target_unverified && measured_only` (`0xE605`)
-/// - Any secret/path spill (`0xE549`), redaction leak (`0xEB0F`), or hype claim (`0xE605`)
-///   in `signal_id`, `boundary`, or `observed_summary`.
+/// - `ga_eligible == true` or `measured_only` with `is_target_unverified` or `[TARGET]` in any
+///   signal field (`0xE605`)
+/// - Any secret/path spill (`0xE549`), redaction leak (`0xEB0F`), or hype/unsealed `[TARGET]`
+///   claim (`0xE605`) in `signal_id`, `boundary`, or `observed_summary`.
 pub fn validate_signal(signal: &EnforcementSignal) -> Result<(), OutreachError> {
     if signal.refusal_code == 0
         || signal.signal_id.trim().is_empty()
@@ -98,7 +109,13 @@ pub fn validate_signal(signal: &EnforcementSignal) -> Result<(), OutreachError> 
     if !is_valid_ni_sha512(&signal.subject_digest_ni) {
         return Err(OutreachError::E882);
     }
-    if signal.ga_eligible || (signal.is_target_unverified && signal.measured_only) {
+    if signal.ga_eligible
+        || (signal.measured_only
+            && (signal.is_target_unverified
+                || contains_unsealed_target_tag(&signal.signal_id)
+                || contains_unsealed_target_tag(&signal.boundary)
+                || contains_unsealed_target_tag(&signal.observed_summary)))
+    {
         return Err(OutreachError::E605);
     }
     validate_outreach_text(&signal.signal_id)?;
@@ -119,7 +136,8 @@ pub fn validate_signal(signal: &EnforcementSignal) -> Result<(), OutreachError> 
 /// - `0xE549`: local workstation paths, AWS/GitHub/API credentials, and PEM private-key headers
 /// - `0xEB0F`: fenced crypto implementation snippets, FOSS steward claims, and restricted
 ///   defense/classification identifiers (while permitting CFR statute names such as `22 CFR 120.34`)
-/// - `0xE605`: banned security hype and retracted microbenchmark claims
+/// - `0xE605`: banned security hype, retracted microbenchmark claims, and unsealed `[TARGET]`
+///   claims paired with verification/measurement verbs in the same sentence
 pub fn validate_outreach_text(text: &str) -> Result<(), OutreachError> {
     let cleaned = strip_zero_width(text);
     let compact = collapse_ws_ascii_lower(&cleaned);
@@ -129,6 +147,7 @@ pub fn validate_outreach_text(text: &str) -> Result<(), OutreachError> {
     check_fenced_crypto_leaks(&cleaned)?;
     check_foss_and_defense_leaks(&compact)?;
     check_banned_hype_claims(&compact)?;
+    check_unsealed_target_claims(&compact)?;
 
     Ok(())
 }
@@ -495,17 +514,74 @@ fn check_banned_hype_claims(compact: &str) -> Result<(), OutreachError> {
     Ok(())
 }
 
+/// Return `true` if `text` carries an unsealed `[TARGET]` tag after smuggling normalization.
+fn contains_unsealed_target_tag(text: &str) -> bool {
+    let cleaned = strip_zero_width(text);
+    collapse_ws_ascii_lower(&cleaned).contains("[target]")
+}
+
+/// Return `true` if a normalized sentence combines `[target]` with a verification/measurement verb.
+fn sentence_has_unsealed_target_claim(sentence: &str) -> bool {
+    sentence.contains("[target]")
+        && TARGET_CLAIM_VERBS
+            .iter()
+            .any(|&verb| contains_ascii_word(sentence, verb))
+}
+
+/// Enforce `0xE605` against unsealed `[TARGET]` tags paired with verification or measurement verbs
+/// in the same sentence.
+fn check_unsealed_target_claims(compact: &str) -> Result<(), OutreachError> {
+    if !compact.contains("[target]") {
+        return Ok(());
+    }
+
+    let bytes = compact.as_bytes();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let is_term = matches!(bytes.get(i), Some(b'.' | b'!' | b'?'));
+        if is_term {
+            let mut end = i + 1;
+            while matches!(
+                bytes.get(end),
+                Some(b'.' | b'!' | b'?' | b')' | b']' | b'"' | b'\'' | b'`')
+            ) {
+                end += 1;
+            }
+            if bytes.get(end).is_none_or(|&b| b == b' ') {
+                if let Some(sentence) = compact.get(start..end) {
+                    if sentence_has_unsealed_target_claim(sentence) {
+                        return Err(OutreachError::E605);
+                    }
+                }
+                start = if bytes.get(end) == Some(&b' ') {
+                    end + 1
+                } else {
+                    end
+                };
+                i = start;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    if let Some(tail) = compact.get(start..) {
+        if !tail.is_empty() && sentence_has_unsealed_target_claim(tail) {
+            return Err(OutreachError::E605);
+        }
+    }
+
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::{is_valid_ni_sha512, validate_outreach_text, validate_signal};
     use super::super::signal::{EnforcementSignal, OutreachError, StandingCeiling};
 
     fn valid_ni_uri() -> String {
-        let mut s = String::from("ni:///sha-512;");
-        for _ in 0..86 {
-            s.push('A');
-        }
-        s
+        format!("ni:///sha-512;{}A", "B".repeat(85))
     }
 
     fn valid_signal() -> EnforcementSignal {
@@ -528,6 +604,10 @@ mod tests {
     fn ni_sha512_validator_checks_exact_format() {
         let good = valid_ni_uri();
         assert!(is_valid_ni_sha512(&good));
+        assert!(!is_valid_ni_sha512(&format!(
+            "ni:///sha-512;{}",
+            "A".repeat(86)
+        )));
         assert!(!is_valid_ni_sha512("ni:///sha-512;short"));
         assert!(!is_valid_ni_sha512(&format!("{good}=")));
         assert!(!is_valid_ni_sha512(&good.replace("sha-512", "sha-256")));
@@ -687,5 +767,64 @@ affi-v26-12-18 paper-check papers/pqc-clm-rfc-0001/PAPER_1_DRAFT.md
         let mut invisible_id = valid_signal();
         invisible_id.signal_id = String::from("\u{200B}\u{FEFF}");
         assert_eq!(validate_signal(&invisible_id), Err(OutreachError::E501));
+    }
+
+    #[test]
+    fn outreach_text_blocks_unsealed_target_claims_0xe605() {
+        for bad in [
+            "Throughput [TARGET] is verified in production.",
+            "Measured 5.0 s [TARGET].",
+            "Latency bound [TARGET] has been proven.",
+            "Profile [TARGET] is certified ready.",
+            "Behavior [TARGET] was confirmed under load.",
+            "Metric [TARGET] was benchmarked on hardware.",
+            "Multi-line [TAR\u{200B}GET] metric\nis VERIFIED today.",
+            "Inline `[TARGET]` claim is confirmed!",
+        ] {
+            assert_eq!(
+                validate_outreach_text(bad),
+                Err(OutreachError::E605),
+                "expected 0xE605 for: {bad}"
+            );
+        }
+
+        for ok in [
+            "Measured N=365 frames.\nAnnual replay <= 5.0 s [TARGET].",
+            "Annual replay <= 5.0 s [TARGET] remains unverified.",
+            "Goal [TARGET] is unproven, uncertified, unconfirmed, and unmeasured.",
+        ] {
+            assert_eq!(
+                validate_outreach_text(ok),
+                Ok(()),
+                "expected Ok(()) for: {ok}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_signal_rejects_measured_only_with_target_tag_regardless_of_flag() {
+        let mut in_summary = valid_signal();
+        in_summary.is_target_unverified = false;
+        in_summary.measured_only = true;
+        in_summary.observed_summary = String::from("Annual replay <= 5.0 s [TARGET].");
+        assert_eq!(validate_signal(&in_summary), Err(OutreachError::E605));
+
+        let mut in_boundary = valid_signal();
+        in_boundary.is_target_unverified = false;
+        in_boundary.measured_only = true;
+        in_boundary.boundary = String::from("replay-[tar\u{200B}get]-gate");
+        assert_eq!(validate_signal(&in_boundary), Err(OutreachError::E605));
+
+        let mut in_id = valid_signal();
+        in_id.is_target_unverified = false;
+        in_id.measured_only = true;
+        in_id.signal_id = String::from("sig-[TARGET]-001");
+        assert_eq!(validate_signal(&in_id), Err(OutreachError::E605));
+
+        let mut not_measured = valid_signal();
+        not_measured.is_target_unverified = false;
+        not_measured.measured_only = false;
+        not_measured.observed_summary = String::from("Annual replay <= 5.0 s [TARGET].");
+        assert_eq!(validate_signal(&not_measured), Ok(()));
     }
 }

@@ -3,6 +3,28 @@
 //! Merges `quality`, `quality_correlation`, `quality_extended`,
 //! `quality_object_level`, and `quality_ocel` into a single file.
 
+/// Initialize and cache a compiled `regex::Regex` in a static `OnceLock` without panicking.
+fn cached_regex(
+    cell: &'static std::sync::OnceLock<regex::Regex>,
+    pattern: &'static str,
+) -> anyhow::Result<&'static regex::Regex> {
+    if let Some(re) = cell.get() {
+        return Ok(re);
+    }
+    let compiled = regex::Regex::new(pattern)?;
+    match cell.set(compiled) {
+        Ok(()) | Err(_) => cell
+            .get()
+            .ok_or_else(|| anyhow::anyhow!("regex OnceLock initialization race")),
+    }
+}
+
+/// Shared stub-detection regex anchored to full lines.
+fn stub_regex() -> anyhow::Result<&'static regex::Regex> {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    cached_regex(&RE, r"^.*\b(todo|unimplemented|panic)!\s*\(.*$")
+}
+
 /// Code quality measurement and Western Electric statistical process control.
 ///
 /// This module provides:
@@ -511,8 +533,7 @@ pub mod quality {
             let mut doc_count = 0;
             let mut total_pub_items = 0;
 
-            // Compile the stub-detection regex once, not once per file.
-            let stub_pattern = regex::Regex::new(r"\b(todo|unimplemented|panic)!\s*\(")?;
+            let stub_pattern = super::stub_regex()?;
 
             for entry in walkdir::WalkDir::new(path)
                 .into_iter()
@@ -542,7 +563,10 @@ pub mod quality {
                         }
 
                         // Detect stubs (todo!, unimplemented!, panic!)
-                        stub_count += stub_pattern.find_iter(&content).count();
+                        stub_count += lines
+                            .iter()
+                            .filter(|line| stub_pattern.is_match(line))
+                            .count();
                         function_count += content.matches("fn ").count();
 
                         // Type coverage (simple heuristic: count "->" in signatures)
@@ -4357,9 +4381,32 @@ pub mod quality_object_level {
         }
     }
 
+    /// Function-declaration regex anchored to full lines.
+    fn fn_regex() -> anyhow::Result<&'static regex::Regex> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        super::cached_regex(&RE, r"^.*\bfn\s+\w+.*$")
+    }
+
+    /// Public-item regex anchored to full lines.
+    fn pub_regex() -> anyhow::Result<&'static regex::Regex> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        super::cached_regex(&RE, r"^.*\bpub\s+(fn|struct|enum|trait|mod|const|type).*$")
+    }
+
+    /// Doc-comment regex anchored to full lines.
+    fn doc_regex() -> anyhow::Result<&'static regex::Regex> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        super::cached_regex(&RE, r"^\s*///.*$")
+    }
+
+    /// Return-type annotation regex anchored to full lines.
+    fn typed_fn_regex() -> anyhow::Result<&'static regex::Regex> {
+        static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        super::cached_regex(&RE, r"^.*->\s*\w+.*$")
+    }
+
     /// Measure quality metrics for a single file.
     pub fn measure_file_quality(path: &str) -> anyhow::Result<FileQualityMetrics> {
-        use regex::Regex;
         use std::fs;
 
         let mut metrics = FileQualityMetrics::new(path.to_string());
@@ -4382,11 +4429,11 @@ pub mod quality_object_level {
         let mut total_params = 0;
 
         // Patterns
-        let stub_pattern = Regex::new(r"\b(todo|unimplemented|panic)!\s*\(")?;
-        let fn_pattern = Regex::new(r"\bfn\s+\w+")?;
-        let pub_pattern = Regex::new(r"\bpub\s+(fn|struct|enum|trait|mod|const|type)")?;
-        let doc_pattern = Regex::new(r"^\s*///\s*")?;
-        let typed_fn_pattern = Regex::new(r"->\s*\w+")?;
+        let stub_pattern = super::stub_regex()?;
+        let fn_pattern = fn_regex()?;
+        let pub_pattern = pub_regex()?;
+        let doc_pattern = doc_regex()?;
+        let typed_fn_pattern = typed_fn_regex()?;
 
         // Count lines and comments
         let mut loc_count = 0;
@@ -4426,7 +4473,9 @@ pub mod quality_object_level {
             }
 
             // Count stubs
-            stub_count += stub_pattern.find_iter(line).count();
+            if stub_pattern.is_match(line) {
+                stub_count += 1;
+            }
 
             // Estimate cyclomatic complexity (simple heuristic)
             let mut line_complexity = 1.0;

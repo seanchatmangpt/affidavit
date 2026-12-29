@@ -102,8 +102,11 @@ fn validate_rel_path(path: &str) -> Result<(), RefusalCode> {
 
 /// Compute an RFC 6962 SHA-512 Merkle root with duplicate/traversal rejection and cardinality binding.
 pub fn compute_merkle_root(mut leaves: Vec<MerkleLeaf>) -> Result<[u8; 64], RefusalCode> {
-    for l in &leaves {
-        validate_rel_path(&l.path)?;
+    for leaf in &leaves {
+        validate_rel_path(&leaf.path)?;
+        if leaf.sha512.iter().fold(0u8, |acc, &b| acc | b) == 0 {
+            return Err(RefusalCode::E501BadEnvelope);
+        }
     }
     leaves.sort_by(|a, b| a.path.as_bytes().cmp(b.path.as_bytes()));
     for pair in leaves.windows(2) {
@@ -173,6 +176,7 @@ fn is_valid_oid(s: &str) -> bool {
     (s.len() == 40 || s.len() == 64)
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        && !s.bytes().all(|b| b == b'0')
 }
 
 struct GitOutput {
@@ -537,4 +541,49 @@ pub fn hex128(bytes: &[u8; 64]) -> String {
         }
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_all_zero_oids_and_accepts_nonzero() {
+        let zero_sha1 = "0".repeat(40);
+        let zero_sha256 = "0".repeat(64);
+        assert!(!is_valid_oid(&zero_sha1));
+        assert!(!is_valid_oid(&zero_sha256));
+
+        let mut valid_sha1 = "0".repeat(39);
+        valid_sha1.push('1');
+        let mut valid_sha256 = "0".repeat(63);
+        valid_sha256.push('a');
+        assert!(is_valid_oid(&valid_sha1));
+        assert!(is_valid_oid(&valid_sha256));
+    }
+
+    #[test]
+    fn rejects_all_zero_merkle_leaf_sha512_and_accepts_nonzero() {
+        let zero_leaf = MerkleLeaf {
+            mode: 0o100644,
+            path: "src/lib.rs".to_string(),
+            sha512: [0u8; 64],
+        };
+        assert_eq!(
+            compute_merkle_root(vec![zero_leaf.clone()]),
+            Err(RefusalCode::E501BadEnvelope)
+        );
+
+        let nonzero_digest = *sha512_digest(b"valid blob").as_bytes();
+        let valid_leaf = MerkleLeaf {
+            mode: 0o100644,
+            path: "src/main.rs".to_string(),
+            sha512: nonzero_digest,
+        };
+        assert_eq!(
+            compute_merkle_root(vec![valid_leaf.clone(), zero_leaf]),
+            Err(RefusalCode::E501BadEnvelope)
+        );
+        assert!(compute_merkle_root(vec![valid_leaf]).is_ok());
+    }
 }

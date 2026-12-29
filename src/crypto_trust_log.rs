@@ -156,7 +156,8 @@ fn hex_encode(bytes: &[u8]) -> String {
     s
 }
 
-/// Decodes exactly 128 hex characters into a 64-byte digest; anything else is a
+/// Decodes exactly 128 lowercase ASCII hex characters into a non-zero 64-byte
+/// digest; anything else (including uppercase, whitespace, or all-zero) is a
 /// typed [`LogOpsError::Serialization`] — never a coercion.
 fn hex_decode_64(s: &str) -> Result<[u8; 64], LogOpsError> {
     let bytes = s.as_bytes();
@@ -166,16 +167,28 @@ fn hex_decode_64(s: &str) -> Result<[u8; 64], LogOpsError> {
             bytes.len()
         )));
     }
-    let bad = || LogOpsError::Serialization(format!("invalid hex digit in {s:?}"));
+    let bad = || LogOpsError::Serialization(format!("invalid lowercase hex digit in {s:?}"));
+    let nibble = |b: u8| -> Result<u8, LogOpsError> {
+        match b {
+            b'0'..=b'9' => Ok(b - b'0'),
+            b'a'..=b'f' => Ok(b - b'a' + 10),
+            _ => Err(bad()),
+        }
+    };
     let mut out = [0u8; 64];
     for (slot, pair) in out.iter_mut().zip(bytes.chunks_exact(2)) {
         let (hi_c, lo_c) = match pair {
             [hi, lo] => (*hi, *lo),
             _ => return Err(bad()),
         };
-        let hi = (hi_c as char).to_digit(16).ok_or_else(bad)?;
-        let lo = (lo_c as char).to_digit(16).ok_or_else(bad)?;
-        *slot = ((hi << 4) | lo) as u8;
+        let hi = nibble(hi_c)?;
+        let lo = nibble(lo_c)?;
+        *slot = (hi << 4) | lo;
+    }
+    if out == [0u8; 64] {
+        return Err(LogOpsError::Serialization(
+            "digest must not be all-zero".to_string(),
+        ));
     }
     Ok(out)
 }
@@ -893,8 +906,29 @@ mod tests {
         assert!(matches!(verify_head(&tampered, &signer_pk()), Ok(false)));
         // Tampered head hex: decodes, commits a different tree.
         let mut tampered = head.clone();
-        tampered.head_hex = hex_encode(&[0u8; 64]);
+        tampered.head_hex = hex_encode(&[0x55u8; 64]);
         assert!(matches!(verify_head(&tampered, &signer_pk()), Ok(false)));
+        // All-zero head hex: refused as Serialization.
+        let mut zero_hex = head.clone();
+        zero_hex.head_hex = hex_encode(&[0u8; 64]);
+        assert!(matches!(
+            verify_head(&zero_hex, &signer_pk()),
+            Err(LogOpsError::Serialization(_))
+        ));
+        // Uppercase head hex: refused as Serialization.
+        let mut upper_hex = head.clone();
+        upper_hex.head_hex = head.head_hex.to_ascii_uppercase();
+        assert!(matches!(
+            verify_head(&upper_hex, &signer_pk()),
+            Err(LogOpsError::Serialization(_))
+        ));
+        // Whitespace in head hex: refused as Serialization.
+        let mut ws_hex = head.clone();
+        ws_hex.head_hex = format!(" {}", &head.head_hex[1..]);
+        assert!(matches!(
+            verify_head(&ws_hex, &signer_pk()),
+            Err(LogOpsError::Serialization(_))
+        ));
         // Tampered kid: the signer identity is bound into the pre-image.
         let mut tampered = head.clone();
         tampered.kid = "afk1_someone_else".to_string();

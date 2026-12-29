@@ -30,4 +30,4 @@ affidavit-core = { path = "../affidavit-core", default-features = false }
 # (affidavit-core is verify-only for LMS), built on SHA-256 for that fixture alone.
 sha2 = { workspace = true }
 
-# Profiles (incl. wasm-release) are owned by the root [workspace] manifest.
+# Profiles (incl. wasm-gate) are owned by the root [workspace] manifest.

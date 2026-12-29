@@ -293,10 +293,12 @@ impl Error for OutreachError {}
 /// Validate a canonical 100-character unpadded Base64url `ni:///sha-512;<86 chars>` URI (`0xE882`).
 ///
 /// Enforces exact length `100`, the `ni:///sha-512;` prefix, 86 unpadded Base64url characters,
-/// and zeroed 4 trailing padding bits on character 86 (`A`, `Q`, `g`, or `w`).
+/// zeroed 4 trailing padding bits on character 86 (`A`, `Q`, `g`, or `w`), and rejects all-zero
+/// digests (86 `'A'` characters).
 ///
 /// # Errors
-/// Returns [`OutreachError::E882`] if the URI violates length, prefix, alphabet, or trailing-bit rules.
+/// Returns [`OutreachError::E882`] if the URI violates length, prefix, alphabet, trailing-bit,
+/// or non-zero digest rules.
 pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), OutreachError> {
     if uri.len() != NI_SHA512_URI_LEN {
         return Err(OutreachError::E882);
@@ -318,6 +320,9 @@ pub fn validate_ni_sha512_uri(uri: &str) -> Result<(), OutreachError> {
         return Err(OutreachError::E882);
     };
     if !matches!(last, b'A' | b'Q' | b'g' | b'w') {
+        return Err(OutreachError::E882);
+    }
+    if bytes.iter().all(|&b| b == b'A') {
         return Err(OutreachError::E882);
     }
     Ok(())
@@ -344,12 +349,8 @@ mod tests {
     };
 
     fn sample_ni_uri() -> String {
-        // 85 'A's + 1 trailing 'A' (low 4 bits zero) => 86 Base64url chars, total length 100.
-        let mut s = String::from("ni:///sha-512;");
-        for _ in 0..86 {
-            s.push('A');
-        }
-        s
+        // 85 'B's + 1 trailing 'A' (low 4 bits zero) => non-zero 86 Base64url chars, total length 100.
+        format!("ni:///sha-512;{}A", "B".repeat(85))
     }
 
     #[test]
@@ -411,6 +412,10 @@ mod tests {
     #[test]
     fn outreach_asset_and_uri_validation_work() {
         assert_eq!(validate_ni_sha512_uri(&sample_ni_uri()), Ok(()));
+        assert_eq!(
+            validate_ni_sha512_uri(&format!("ni:///sha-512;{}", "A".repeat(86))),
+            Err(OutreachError::E882)
+        );
 
         let mut bad_pad = sample_ni_uri();
         bad_pad.pop();

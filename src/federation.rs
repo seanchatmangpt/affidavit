@@ -69,8 +69,8 @@ use wasm4pm_compat::witness::RustTypestateLaw;
 /// structurally before [`crate::standing::certify_standing`] will project it.
 pub const STANDING_CAPABILITY: &str = "affidavit.certify-standing";
 
-/// Digest pin for [`STANDING_CAPABILITY`]. Carried, never computed.
-pub const STANDING_CAPABILITY_DIGEST: &str = "sha512:affidavit-standing-v2";
+/// Symbolic capability pin for [`STANDING_CAPABILITY`]. Carried as a non-digest URN sentinel, not a computed SHA-512 digest.
+pub const STANDING_CAPABILITY_DIGEST: &str = "urn:affidavit:capability:standing:v2";
 
 /// The outcome of one federation court.
 ///

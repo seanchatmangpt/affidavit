@@ -10,7 +10,7 @@
 # generated at test time in affidavit-wasm/tests/pqc_abi.rs, never embedded here.
 
 @prefix wja: <https://ggen.dev/ontology/wasi-json-abi#> .
-@prefix afw: <http://affidavit.io/wasm#> .
+@prefix afw: <https://w3id.org/affidavit/wasm#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 

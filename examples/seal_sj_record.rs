@@ -156,7 +156,7 @@ fn draft_from_wire(w: &DraftWire) -> Result<SjCampaignDraft, String> {
                 exit: r.exit,
                 cwd: r.cwd.clone(),
                 summary: r.summary.clone(),
-                output_sha256: None,
+                output_sha512: None,
             })
             .collect(),
         durable_location: w.durable_location.clone(),

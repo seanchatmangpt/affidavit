@@ -3,8 +3,8 @@
 @prefix owl:  <http://www.w3.org/2002/07/owl#> .
 @prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
 @prefix prov: <http://www.w3.org/ns/prov#> .
-@prefix affi: <http://affidavit.io/cli#> .
-@prefix upo:  <http://affidavit.io/ontology/upo#> .
+@prefix affi: <https://w3id.org/affidavit/cli#> .
+@prefix upo:  <https://w3id.org/affidavit/ontology/upo#> .
 @prefix dcterms: <http://purl.org/dc/terms/> .
 
 # =============================================================================

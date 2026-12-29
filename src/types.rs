@@ -53,6 +53,8 @@ pub enum Sha512HashError {
     WrongLength(usize),
     /// Contains uppercase hex digits — uppercase is refused as non-canonical.
     UppercaseNonCanonical,
+    /// All-zero digest (128 `'0'` chars) — refused as degenerate/uninitialized.
+    AllZero,
 }
 
 impl std::fmt::Display for Sha512HashError {
@@ -65,6 +67,9 @@ impl std::fmt::Display for Sha512HashError {
             Sha512HashError::UppercaseNonCanonical => {
                 f.write_str("digest hex refused: uppercase is non-canonical")
             }
+            Sha512HashError::AllZero => {
+                f.write_str("digest hex refused: all-zero digest is refused")
+            }
         }
     }
 }
@@ -75,7 +80,7 @@ impl Sha512Hash {
     /// Validate a hex string as a canonical SHA-512 digest (128 lowercase hex chars).
     ///
     /// Refusal classes, in check order: wrong length, non-hex characters,
-    /// uppercase (refused as non-canonical by name).
+    /// uppercase (refused as non-canonical by name), all-zero digest.
     ///
     /// # Errors
     ///
@@ -106,6 +111,9 @@ impl Sha512Hash {
         if hex.bytes().any(|b| b.is_ascii_uppercase()) {
             return Err(Sha512HashError::UppercaseNonCanonical);
         }
+        if hex.bytes().all(|b| b == b'0') {
+            return Err(Sha512HashError::AllZero);
+        }
         Ok(())
     }
 
@@ -134,7 +142,20 @@ impl Sha512Hash {
     /// use affidavit::Sha512Hash;
     /// let hash = Sha512Hash::from_hex("cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e");
     /// ```
+    #[deprecated(
+        note = "use try_from_hex for validated input or from_hex_unchecked for forensic decoding"
+    )]
     pub fn from_hex(hex: impl Into<String>) -> Self {
+        Sha512Hash(hex.into())
+    }
+
+    /// Construct a `Sha512Hash` from a raw string without hex/length validation.
+    ///
+    /// Strictly for forensic deserialization and negative test construction
+    /// (for example, [`chain::deserialize_receipt_unchecked`](crate::chain::deserialize_receipt_unchecked)),
+    /// where malformed digest commitments must be preserved so downstream
+    /// verifiers can inspect and reject them.
+    pub(crate) fn from_hex_unchecked(hex: impl Into<String>) -> Self {
         Sha512Hash(hex.into())
     }
 
@@ -174,6 +195,9 @@ impl<'de> Deserialize<'de> for Sha512Hash {
                 Sha512HashError::UppercaseNonCanonical => {
                     "digest commitment refused at decode: uppercase hex is non-canonical"
                         .to_string()
+                }
+                Sha512HashError::AllZero => {
+                    "digest commitment refused at decode: all-zero digest is refused".to_string()
                 }
             })
         })

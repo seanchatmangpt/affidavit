@@ -10,7 +10,7 @@
 //! LMOTS_SHA256_N32_W4, and uses SHA-256 solely for that fixture.
 
 use affidavit_core::digest::{
-    merkle_leaf, merkle_node, merkle_root, sha512_domain, verify_inclusion,
+    bind_leaf_count, merkle_leaf, merkle_node, merkle_root, sha512_domain, verify_inclusion,
 };
 use affidavit_core::gmac::derive_epoch_key;
 use affidavit_core::lms_sp800_208::{lms_verify, verify_foundry_pqc2};
@@ -169,7 +169,11 @@ fn merkle_fixture() -> Merkle {
         idx /= 2;
     }
     let root = merkle_root(&leaves);
-    assert_eq!(level[0], root, "fixture root must match merkle_root");
+    assert_eq!(
+        bind_leaf_count(&level[0], count as u64),
+        root,
+        "fixture root must match merkle_root"
+    );
     assert_eq!(path.len(), 10);
     Merkle {
         root,

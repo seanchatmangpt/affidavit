@@ -270,7 +270,28 @@ impl Actuator for FileActuator {
             .get("content")
             .cloned()
             .unwrap_or_default();
-        let path = self.root.join(rel);
+        let rel_path = std::path::Path::new(rel);
+        if rel_path.is_absolute()
+            || rel_path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "refusing absolute or traversal path in FileActuator",
+            )
+            .into());
+        }
+        let path = self.root.join(rel_path);
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if !meta.file_type().is_file() {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing symlink or non-regular file in FileActuator",
+                )
+                .into());
+            }
+        }
         let changed = std::fs::read(&path).ok().as_deref() != Some(content.as_bytes());
         if changed {
             std::fs::write(&path, content.as_bytes())?;
@@ -285,7 +306,22 @@ impl Actuator for FileActuator {
 
 impl Observer for FileActuator {
     fn observe(&self, consequence_id: &str) -> Observation {
-        match std::fs::read(self.root.join(consequence_id)) {
+        let rel_path = std::path::Path::new(consequence_id);
+        if rel_path.is_absolute()
+            || rel_path
+                .components()
+                .any(|c| !matches!(c, std::path::Component::Normal(_)))
+        {
+            return Observation::Unknown;
+        }
+        let target = self.root.join(rel_path);
+        match std::fs::symlink_metadata(&target) {
+            Ok(meta) if !meta.file_type().is_file() => return Observation::Unknown,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Observation::NoEffect,
+            Err(_) => return Observation::Unknown,
+            Ok(_) => {}
+        }
+        match std::fs::read(&target) {
             Ok(bytes) => Observation::Effect(sha512_hex(&bytes)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Observation::NoEffect,
             Err(_) => Observation::Unknown,

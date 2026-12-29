@@ -32,6 +32,11 @@ pub const WASM_MAX_TRAPS: usize = 64;
 ///
 /// Does NOT raise [`WASM_MAX_TRAPS`] (`64`) and does NOT apply to `affidavit-ffi-wasm`.
 pub const LEGACY_GATEKEEPER_WASM_MAX_TRAPS: usize = 107;
+/// Honest marker indicating `affidavit-ffi-wasm` is not a linked cryptographic facade (`false`).
+///
+/// `LEGACY_GATEKEEPER_WASM_MAX_TRAPS (107) > WASM_MAX_TRAPS (64)` remains an open CTQ blocker
+/// until an arena-backed `MlDsa87` rebuild lands.
+pub const LINKED_CRYPTO_FACADE: bool = false;
 
 /// C-ABI exported stub header version (`2`).
 #[allow(unsafe_code)]

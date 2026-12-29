@@ -173,10 +173,10 @@ pub mod ct_wire {
         Mask64::ct_eq(over, 0)
     }
 
-    /// Returns [`Mask64::ALL`] iff every byte in `pad` is `0x00`; visits every byte.
+    /// Returns [`Mask64::ALL`] iff `pad` is non-empty and every byte in `pad` is `0x00`; visits every byte.
     #[must_use]
     pub fn ct_zero_pad_check(pad: &[u8]) -> Mask64 {
-        let mut acc = black_box(0u64);
+        let mut acc = black_box(u64::from(pad.is_empty()));
         for &x in pad {
             acc = black_box(acc | u64::from(black_box(x)));
         }

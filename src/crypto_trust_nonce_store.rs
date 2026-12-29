@@ -324,7 +324,7 @@ fn acquire_lock_within(path: &Path, timeout: Duration) -> Result<FileLock, Nonce
                 lock.display()
             )));
         }
-        std::thread::sleep(backoff);
+        std::thread::park_timeout(backoff);
         backoff = (backoff * 2).min(Duration::from_millis(25));
     }
 }
@@ -346,10 +346,11 @@ impl DiskNonceJournal {
     /// occurrence of a journal key wins (restamps supersede).
     fn read_entries(path: &Path) -> Result<BTreeMap<String, (String, u64)>, NonceStoreError> {
         let mut entries = BTreeMap::new();
-        if !path.exists() {
-            return Ok(entries);
-        }
-        let file = File::open(path)?;
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(entries),
+            Err(err) => return Err(NonceStoreError::from(err)),
+        };
         let mut line_no = 0usize;
         for line in BufReader::new(file).lines() {
             line_no += 1;
@@ -598,11 +599,14 @@ impl DiskNonceJournal {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        if !path.exists() {
-            let mut file = File::create(&path)?;
-            file.write_all(Self::header_line().as_bytes())?;
-            file.write_all(b"\n")?;
-            file.sync_data()?;
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                file.write_all(Self::header_line().as_bytes())?;
+                file.write_all(b"\n")?;
+                file.sync_data()?;
+            }
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {}
+            Err(err) => return Err(NonceStoreError::from(err)),
         }
         Self::open(path, DEFAULT_WINDOW_SECONDS)
     }

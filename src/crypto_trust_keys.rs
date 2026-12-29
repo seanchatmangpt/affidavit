@@ -144,7 +144,7 @@ impl KeyFingerprint {
         hex_encode(&self.0)
     }
 
-    /// Parses 128 lowercase/uppercase hex characters; `None` on any other shape.
+    /// Parses 128 non-zero lowercase hex characters; `None` on any other shape.
     pub fn from_hex(text: &str) -> Option<KeyFingerprint> {
         let bytes = text.as_bytes();
         if bytes.len() != 128 {
@@ -156,6 +156,9 @@ impl KeyFingerprint {
             let lo = hex_val(*pair.get(1)?)?;
             *slot = (hi << 4) | lo;
         }
+        if out.iter().all(|&b| b == 0) {
+            return None;
+        }
         Some(KeyFingerprint(out))
     }
 }
@@ -164,7 +167,6 @@ fn hex_val(c: u8) -> Option<u8> {
     match c {
         b'0'..=b'9' => Some(c - b'0'),
         b'a'..=b'f' => Some(c - b'a' + 10),
-        b'A'..=b'F' => Some(c - b'A' + 10),
         _ => None,
     }
 }
@@ -179,7 +181,7 @@ impl<'de> Deserialize<'de> for KeyFingerprint {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let text = String::deserialize(deserializer)?;
         KeyFingerprint::from_hex(&text)
-            .ok_or_else(|| serde::de::Error::custom("key fingerprint must be 128 hex characters"))
+            .ok_or_else(|| serde::de::Error::custom("key fingerprint must be 128 non-zero lowercase hex characters"))
     }
 }
 
@@ -661,6 +663,10 @@ mod tests {
         assert!(serde_json::from_str::<KeyFingerprint>("\"abcd\"").is_err());
         let bad = format!("\"{}\"", "zz".repeat(64));
         assert!(serde_json::from_str::<KeyFingerprint>(&bad).is_err());
+        let upper = format!("\"{}\"", fp.as_hex().to_ascii_uppercase());
+        assert!(serde_json::from_str::<KeyFingerprint>(&upper).is_err());
+        let zeros = format!("\"{}\"", "0".repeat(128));
+        assert!(serde_json::from_str::<KeyFingerprint>(&zeros).is_err());
     }
 
     #[test]

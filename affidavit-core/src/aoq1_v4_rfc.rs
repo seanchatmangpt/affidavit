@@ -362,7 +362,8 @@ pub fn validate_gleif_elf(code: &[u8; 4]) -> RfcResult<()> {
 }
 
 /// Validate canonical 86-character unpadded Base64url `ni:///sha-512;` URI (`0xE882`).
-/// Rejects non-canonical trailing padding bits (86th char must be `A`, `Q`, `g`, or `w`).
+/// Rejects non-canonical trailing padding bits (86th char must be `A`, `Q`, `g`, or `w`)
+/// and rejects the all-zero SHA-512 digest (`"A".repeat(86)`).
 pub fn validate_ni_sha512_uri(uri: &str) -> RfcResult<()> {
     let rest = uri
         .strip_prefix("ni:///sha-512;")
@@ -376,19 +377,51 @@ pub fn validate_ni_sha512_uri(uri: &str) -> RfcResult<()> {
     {
         return Err(HexRefusal::DigestOrOidCanon);
     }
-    if matches!(rest.as_bytes().last(), Some(b'A' | b'Q' | b'g' | b'w')) {
-        Ok(())
-    } else {
-        Err(HexRefusal::DigestOrOidCanon)
+    if !matches!(rest.as_bytes().last(), Some(b'A' | b'Q' | b'g' | b'w')) {
+        return Err(HexRefusal::DigestOrOidCanon);
     }
+    if rest.bytes().all(|b| b == b'A') {
+        return Err(HexRefusal::DigestOrOidCanon);
+    }
+    Ok(())
 }
 
-/// Validate a banned-algorithm allow-list check at ingress (`0xE820`).
-pub fn check_algorithm_allowed(alg_name: &str) -> RfcResult<()> {
-    match alg_name {
-        "SHA-512" | "AES-256-GCM" | "AES-256-GMAC" | "HKDF-SHA-512" | "ML-KEM-1024"
-        | "ML-DSA-87" | "LMS-HSM" | "SLH-DSA-SHA2-256s" | "SLH-DSA-SHA2-256f"
-        | "P-384" | "HQC-256" => Ok(()),
+/// Pinned compile-time status for NIST FIPS 207 (HQC standardization).
+/// While `false`, `"HQC-256"` is refused fail-closed across all profiles.
+pub const FIPS_207_FINALIZED: bool = false;
+
+/// Validate a profile-scoped banned-algorithm allow-list check at ingress (`0xE820` / `0xE821`).
+pub fn check_algorithm_allowed(profile: ProfileId, alg_name: &str) -> RfcResult<()> {
+    match (profile, alg_name) {
+        (
+            ProfileId::Cnsa2Nss,
+            "SHA-512"
+            | "AES-256-GCM"
+            | "AES-256-GMAC"
+            | "HKDF-SHA-512"
+            | "ML-KEM-1024"
+            | "ML-DSA-87"
+            | "LMS-HSM",
+        ) => Ok(()),
+        (
+            ProfileId::Cnsa2Nss,
+            "SLH-DSA-SHA2-256s" | "SLH-DSA-SHA2-256f" | "HQC-256",
+        ) => Err(HexRefusal::Profile201ForbiddenSig),
+        (ProfileId::Cnsa2Nss, "P-384") => Err(HexRefusal::BannedAlgorithm),
+        (
+            ProfileId::EuNatoHybrid,
+            "SHA-512"
+            | "AES-256-GCM"
+            | "AES-256-GMAC"
+            | "HKDF-SHA-512"
+            | "ML-KEM-1024"
+            | "ML-DSA-87"
+            | "LMS-HSM"
+            | "SLH-DSA-SHA2-256s"
+            | "SLH-DSA-SHA2-256f"
+            | "P-384",
+        ) => Ok(()),
+        (ProfileId::EuNatoHybrid, "HQC-256") if FIPS_207_FINALIZED => Ok(()),
         _ => Err(HexRefusal::BannedAlgorithm),
     }
 }
@@ -621,7 +654,8 @@ const CANONICAL_AOQ_CALVER: u32 = 0x2612_2100;
 /// Pure byte-level converter from `Aoq1V4Prefix` (`b"AOQ1"` + `0x0004` BE) wire bytes
 /// to canonical `aoq_wire::AoqPrefix` (`b"AOQ\0"` + `0x2612_2100` BE) wire bytes.
 ///
-/// Permutes header bytes `0..36` and copies bytes `36..192` identically.
+/// Permutes header bytes `0..36`, copies bytes `36..48` and `64..192`, and zeroes `48..64`
+/// (`prefix_tag`) so a stale GMAC tag over the incompatible `0..36` header layout cannot survive.
 pub fn aoq1_v4_to_canonical_aoq_bytes(src: &[u8; 192]) -> Result<[u8; 192], &'static str> {
     if rd::<4>(src, 0).map_err(|_| "0xE882")? != AOQ1_V4_MAGIC {
         return Err("0xE820");
@@ -650,13 +684,17 @@ pub fn aoq1_v4_to_canonical_aoq_bytes(src: &[u8; 192]) -> Result<[u8; 192], &'st
     if let (Some(dst), Some(tail)) = (out.get_mut(36..192), src.get(36..192)) {
         dst.copy_from_slice(tail);
     }
+    if let Some(tag) = out.get_mut(48..64) {
+        tag.fill(0);
+    }
     Ok(out)
 }
 
 /// Pure byte-level inverse converter from canonical `aoq_wire::AoqPrefix`
 /// (`b"AOQ\0"` + `0x2612_2100` BE) wire bytes to `Aoq1V4Prefix` (`b"AOQ1"` + `0x0004` BE) wire bytes.
 ///
-/// Permutes header bytes `0..36` and copies bytes `36..192` identically.
+/// Permutes header bytes `0..36`, copies bytes `36..48` and `64..192`, and zeroes `48..64`
+/// (`prefix_tag`) so a stale GMAC tag over the incompatible `0..36` header layout cannot survive.
 pub fn canonical_aoq_to_aoq1_v4_bytes(src: &[u8; 192]) -> Result<[u8; 192], &'static str> {
     if rd::<4>(src, 0).map_err(|_| "0xE882")? != CANONICAL_AOQ_MAGIC {
         return Err("0xE820");
@@ -683,6 +721,9 @@ pub fn canonical_aoq_to_aoq1_v4_bytes(src: &[u8; 192]) -> Result<[u8; 192], &'st
     put(&mut out, 32, &u32::from(flags_u16).to_be_bytes()).map_err(|_| "0xE882")?;
     if let (Some(dst), Some(tail)) = (out.get_mut(36..192), src.get(36..192)) {
         dst.copy_from_slice(tail);
+    }
+    if let Some(tag) = out.get_mut(48..64) {
+        tag.fill(0);
     }
     Ok(out)
 }
@@ -1668,9 +1709,9 @@ impl ChannelFsa {
         if req.boundary_escape_detected {
             return Err(HexRefusal::UnverifiedBoundaryEscape);
         }
-        // Banned algorithm ingress scan (0xE820)
+        // Banned algorithm ingress scan (0xE820 / 0xE821)
         for alg in req.algorithms {
-            check_algorithm_allowed(alg)?;
+            check_algorithm_allowed(self.profile, alg)?;
         }
         // Policy projection seal & IFR convergence (0xE811 / 0xE812)
         if !ct_eq64(&req.projection_seal_sha512, &self.expected_projection_seal) {
@@ -2246,10 +2287,17 @@ mod tests {
         assert_eq!(&canon_bytes[26..28], &0x000Fu16.to_be_bytes());
         assert_eq!(&canon_bytes[28..32], &1024u32.to_be_bytes());
         assert_eq!(&canon_bytes[32..36], b"ELF4");
-        assert_eq!(&canon_bytes[36..192], &v4_bytes[36..192]);
+        assert_eq!(&canon_bytes[36..48], &v4_bytes[36..48]);
+        assert_eq!(&canon_bytes[48..64], &[0u8; 16]);
+        assert_eq!(&canon_bytes[64..192], &v4_bytes[64..192]);
 
-        let roundtrip = canonical_aoq_to_aoq1_v4_bytes(&canon_bytes).expect("valid canonical bytes");
-        assert_eq!(roundtrip, v4_bytes);
+        let mut canon_tagged = canon_bytes;
+        canon_tagged[48..64].copy_from_slice(&[0x99; 16]);
+        let roundtrip =
+            canonical_aoq_to_aoq1_v4_bytes(&canon_tagged).expect("valid canonical bytes");
+        let mut expected_v4 = v4_bytes;
+        expected_v4[48..64].fill(0);
+        assert_eq!(roundtrip, expected_v4);
 
         // Red witnesses
         let mut bad_v4_magic = v4_bytes;
@@ -2259,5 +2307,145 @@ mod tests {
         let mut bad_canon_ver = canon_bytes;
         bad_canon_ver[4..8].copy_from_slice(&0x0000_0004u32.to_be_bytes());
         assert_eq!(canonical_aoq_to_aoq1_v4_bytes(&bad_canon_ver), Err("0xE820"));
+    }
+
+    #[test]
+    fn profile_cnsa2_algorithm_separation_and_prefix_tag_zeroing() {
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::Cnsa2Nss, "ML-DSA-87"),
+            Ok(())
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::Cnsa2Nss, "ML-KEM-1024"),
+            Ok(())
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::Cnsa2Nss, "SLH-DSA-SHA2-256s"),
+            Err(HexRefusal::Profile201ForbiddenSig)
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::Cnsa2Nss, "SLH-DSA-SHA2-256f"),
+            Err(HexRefusal::Profile201ForbiddenSig)
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::Cnsa2Nss, "HQC-256"),
+            Err(HexRefusal::Profile201ForbiddenSig)
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::Cnsa2Nss, "P-384"),
+            Err(HexRefusal::BannedAlgorithm)
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::EuNatoHybrid, "HQC-256"),
+            Err(HexRefusal::BannedAlgorithm)
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::EuNatoHybrid, "SLH-DSA-SHA2-256s"),
+            Ok(())
+        );
+        assert_eq!(
+            check_algorithm_allowed(ProfileId::EuNatoHybrid, "P-384"),
+            Ok(())
+        );
+
+        // ChannelFsa::admit_frame enforces profile algorithm separation fail-closed.
+        let genesis = test_genesis();
+        let secret = [0x42u8; 32];
+        let sched = Aoq1KeySchedule::derive(&secret, &genesis).unwrap();
+        let mut ch = ChannelFsa::new(
+            ProfileId::Cnsa2Nss,
+            true,
+            genesis,
+            test_proj_seal(),
+            test_tzdb_prefix(),
+        );
+        ch.begin_handshake().unwrap();
+        ch.complete_handshake(&secret).unwrap();
+        let (wire_ok, pccf_ok, _st) =
+            make_valid_bundle(&sched, ProfileId::Cnsa2Nss, 1, 1, 10, genesis);
+        let quads_ok = ["<urn:oid:1.3.6.1.4.1.0.20.4.e1> <http://www.w3.org/ns/earl#outcome> <http://www.w3.org/ns/earl#passed> ."];
+        let mut req = AdmissionRequest {
+            wire_frame: &wire_ok,
+            pccf_bytes: &pccf_ok,
+            ground_quads: &quads_ok,
+            algorithms: &["SLH-DSA-SHA2-256s"],
+            projection_seal_sha512: test_proj_seal(),
+            ifr_converged: true,
+            mutates_g_pol: false,
+            oversight_denied: false,
+            frontier_bound: true,
+            arrival_flux: 5,
+            service_capacity: 100,
+            boundary_escape_detected: false,
+        };
+        assert_eq!(
+            ch.admit_frame(Direction::ClientToServer, &req, false),
+            Err(HexRefusal::Profile201ForbiddenSig)
+        );
+        req.algorithms = &["P-384"];
+        assert_eq!(
+            ch.admit_frame(Direction::ClientToServer, &req, false),
+            Err(HexRefusal::BannedAlgorithm)
+        );
+        req.algorithms = &["ML-DSA-87", "ML-KEM-1024"];
+        assert!(ch.admit_frame(Direction::ClientToServer, &req, false).is_ok());
+
+        // Byte conversion zeroes prefix_tag bytes 48..64.
+        let p = Aoq1V4Prefix {
+            magic: AOQ1_V4_MAGIC,
+            version: AOQ1_V4_VERSION,
+            profile_id: aoq_wire::PROFILE_CNSA2_NSS,
+            gleif_elf: *b"ELF4",
+            payload_len: 64,
+            lease_epoch: 1,
+            frame_seq: 1,
+            flags: 0x0001,
+            aead_iv: [0x11; 12],
+            prefix_tag: [0xAA; 16],
+            slab_sha512: [0x22; 64],
+            lease_nonce: [0x33; 32],
+            label_binding: [0x44; 32],
+        };
+        let canon = aoq1_v4_to_canonical_aoq_bytes(&p.to_bytes()).expect("valid v4 bytes");
+        assert_eq!(&canon[48..64], &[0u8; 16]);
+    }
+
+    #[test]
+    fn validate_ni_sha512_uri_rejects_all_zero_and_malformed_accepts_nonzero() {
+        let all_zero = alloc::format!("ni:///sha-512;{}", "A".repeat(86));
+        assert_eq!(
+            validate_ni_sha512_uri(&all_zero),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+
+        let wrong_prefix = alloc::format!("ni:///sha-256;{}", "B".repeat(86));
+        assert_eq!(
+            validate_ni_sha512_uri(&wrong_prefix),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+
+        let wrong_len = alloc::format!("ni:///sha-512;{}", "B".repeat(85));
+        assert_eq!(
+            validate_ni_sha512_uri(&wrong_len),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+
+        let non_b64url = alloc::format!("ni:///sha-512;{}+", "B".repeat(85));
+        assert_eq!(
+            validate_ni_sha512_uri(&non_b64url),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+
+        let trailing_b = alloc::format!("ni:///sha-512;{}B", "A".repeat(85));
+        assert_eq!(
+            validate_ni_sha512_uri(&trailing_b),
+            Err(HexRefusal::DigestOrOidCanon)
+        );
+
+        let nonzero_head = alloc::format!("ni:///sha-512;B{}A", "A".repeat(84));
+        assert_eq!(validate_ni_sha512_uri(&nonzero_head), Ok(()));
+
+        let nonzero_tail = alloc::format!("ni:///sha-512;{}Q", "A".repeat(85));
+        assert_eq!(validate_ni_sha512_uri(&nonzero_tail), Ok(()));
     }
 }

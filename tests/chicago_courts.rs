@@ -7459,7 +7459,7 @@ mod chicago_kernel_witness_court {
                 exit: 0,
                 cwd: "/Users/sac/affidavit".into(),
                 summary: None,
-                output_sha256: None,
+                output_sha512: None,
             }],
             durable_location: Some("docs/".into()),
             standing: StandingValue::Alive,

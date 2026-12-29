@@ -229,9 +229,9 @@ pub struct ReplayCommand {
     /// Optional summary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
-    /// Optional sha256 of the output.
+    /// Optional sha512 of the output.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub output_sha256: Option<String>,
+    pub output_sha512: Option<String>,
 }
 
 /// `replay` face.
@@ -391,8 +391,8 @@ pub enum SjRefusal {
         /// Its exit code.
         exit: i32,
     },
-    /// `replay.commands[].output_sha256` is not 64 or 128 lowercase hex.
-    #[error("replay.commands[{index}].output_sha256 is not lowercase hex digest: refused")]
+    /// `replay.commands[].output_sha512` is not 128 non-zero lowercase hex.
+    #[error("replay.commands[{index}].output_sha512 is not lowercase hex digest: refused")]
     BadOutputDigest {
         /// Index of the refused command.
         index: usize,
@@ -801,11 +801,12 @@ fn validate_semantics(
         });
     }
     for (index, command) in commands.iter().enumerate() {
-        if let Some(digest) = &command.output_sha256 {
-            let well_formed = (digest.len() == 64 || digest.len() == 128)
+        if let Some(digest) = &command.output_sha512 {
+            let well_formed = digest.len() == 128
                 && digest
                     .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && digest.bytes().any(|b| b != b'0');
             if !well_formed {
                 return Err(SjRefusal::BadOutputDigest { index });
             }
@@ -1171,7 +1172,7 @@ fn court_payload(command: &ReplayCommand) -> serde_json::Value {
         "exit": command.exit,
         "cwd": command.cwd,
         "summary": command.summary,
-        "output_sha256": command.output_sha256,
+        "output_sha512": command.output_sha512,
     })
 }
 
@@ -1225,7 +1226,7 @@ mod tests {
                 exit: 0,
                 cwd: "/r".to_string(),
                 summary: None,
-                output_sha256: None,
+                output_sha512: None,
             }],
             durable_location: None,
             standing: StandingValue::Alive,
@@ -1351,14 +1352,21 @@ mod tests {
 
     #[test]
     fn output_digest_must_be_lowercase_hex() {
+        for bad in [
+            "not-hex".to_string(),
+            "ab".repeat(32),
+            "AB".repeat(64),
+            "0".repeat(128),
+        ] {
+            let mut d = draft();
+            d.replay_commands[0].output_sha512 = Some(bad);
+            assert_eq!(
+                SjCampaign::new(d).err(),
+                Some(SjRefusal::BadOutputDigest { index: 0 })
+            );
+        }
         let mut d = draft();
-        d.replay_commands[0].output_sha256 = Some("not-hex".to_string());
-        assert_eq!(
-            SjCampaign::new(d).err(),
-            Some(SjRefusal::BadOutputDigest { index: 0 })
-        );
-        let mut d = draft();
-        d.replay_commands[0].output_sha256 = Some("ab".repeat(64));
+        d.replay_commands[0].output_sha512 = Some("ab".repeat(64));
         assert!(SjCampaign::new(d).is_ok());
     }
 

@@ -68,7 +68,8 @@ tests_min() {
   cargo test "$@"
 }
 
-# g02 DIR : zero BLAKE3 in the lock, the three workspace-member manifests, and all member src.
+# g02 DIR : zero BLAKE3 in the lock, the workspace manifests, member src, crates/, and bin/
+# (excluding bin/verify-dod-aff-v26.12.8 itself).
 # Scope is explicit: tests/, examples/, benches/, praxis/ (separate lockfile) and
 # affidavit-transparency/ (quarantined, not a workspace member; still declares blake3) are NOT
 # covered by this gate -- see gate 02 advisory output. Root Cargo.toml is scanned for a blake3
@@ -76,7 +77,8 @@ tests_min() {
 g02() {
   (
     cd "$1" || return 1
-    RG_EXTRA="-i" rg_absent 'blake3' src affidavit-core/src affidavit-wasm/src affidavit-gatekeeper-wasm/src || return 1
+    RG_EXTRA="-i --glob !bin/verify-dod-aff-v26.12.8" rg_absent 'blake3' \
+      src affidavit-core/src affidavit-wasm/src affidavit-gatekeeper-wasm/src crates bin || return 1
     RG_EXTRA="-i" rg_absent '^name = "blake3"' Cargo.lock || return 1
     RG_EXTRA="-i" rg_absent '^\s*blake3\s*[=.]|"blake3"' Cargo.toml affidavit-core/Cargo.toml \
       affidavit-wasm/Cargo.toml affidavit-gatekeeper-wasm/Cargo.toml || return 1
@@ -182,12 +184,15 @@ self_test() {
     fi
   }
   mkdir -p "$T/t/src" "$T/t/affidavit-core/src" "$T/t/affidavit-wasm/src" \
-    "$T/t/affidavit-gatekeeper-wasm/src" "$T/t/docs/cbom" "$T/t/receipts" "$T/ash" "$T/loupe"
+    "$T/t/affidavit-gatekeeper-wasm/src" "$T/t/crates/c/src" "$T/t/bin" \
+    "$T/t/docs/cbom" "$T/t/receipts" "$T/ash" "$T/loupe"
   local R="$T/t"
   printf 'pub enum AlgId {}\npub const MLDSA87_PK_LEN: usize = 2592;\n' >"$R/affidavit-core/src/alg.rs"
   printf 'fn main(){}\n' >"$R/src/lib.rs"
   : >"$R/affidavit-wasm/src/lib.rs"
   : >"$R/affidavit-gatekeeper-wasm/src/lib.rs"
+  printf 'pub fn ok() {}\n' >"$R/crates/c/src/lib.rs"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$R/bin/check.sh"
   printf '[workspace]\n[workspace.package]\nversion = "26.12.8"\n[package]\ndescription = "zero-BLAKE3"\nversion = "26.12.8"\n' >"$R/Cargo.toml"
   printf '[package]\nname = "x"\n' >"$R/affidavit-core/Cargo.toml"
   cp "$R/affidavit-core/Cargo.toml" "$R/affidavit-wasm/Cargo.toml"
@@ -205,6 +210,12 @@ self_test() {
   echo 'use blake3;' >>"$R/affidavit-core/src/alg.rs"
   expect fail "g02 blake3 in core src" g02 "$R"
   printf 'pub enum AlgId {}\npub const MLDSA87_PK_LEN: usize = 2592;\n' >"$R/affidavit-core/src/alg.rs"
+  echo 'use blake3;' >>"$R/crates/c/src/lib.rs"
+  expect fail "g02 blake3 in crates" g02 "$R"
+  printf 'pub fn ok() {}\n' >"$R/crates/c/src/lib.rs"
+  echo 'blake3' >>"$R/bin/check.sh"
+  expect fail "g02 blake3 in bin" g02 "$R"
+  printf '#!/usr/bin/env bash\nexit 0\n' >"$R/bin/check.sh"
   printf '[[package]]\nname = "blake3"\n' >"$R/Cargo.lock"
   expect fail "g02 blake3 in lock" g02 "$R"
   printf '[[package]]\nname = "sha2"\n' >"$R/Cargo.lock"
@@ -299,12 +310,12 @@ gate() {
 
 gate 01 "workspace + one lockfile + zero_optionality" \
   '[ -f Cargo.lock ] && [ ! -e affidavit-core/Cargo.lock ] && [ ! -e affidavit-wasm/Cargo.lock ] && [ ! -e affidavit-gatekeeper-wasm/Cargo.lock ] && grep -q "^\[workspace\]" Cargo.toml && tests_min 1 --test court_5_no_alloc_zero_optionality'
-# Scope (explicit, session change): gate 02 covers the lock, the three workspace-member manifests
-# and member src. It does NOT cover tests/, examples/, benches/, praxis/ (separate component and
-# lockfile) or affidavit-transparency/ (quarantined, non-member, still declares blake3). Those
-# are listed by the advisory line below so the exclusion is visible, not silent. The claim is
-# "zero BLAKE3 in the three workspace crates + root", never "workspace-wide repo".
-gate 02 "no blake3 in workspace lock, member manifests, member src (scope: see comment)" \
+# Scope (explicit, session change): gate 02 covers the lock, member manifests, member src,
+# crates/, and bin/ (excluding bin/verify-dod-aff-v26.12.8 itself). It does NOT cover tests/,
+# examples/, benches/, praxis/ (separate component and lockfile) or affidavit-transparency/
+# (quarantined, non-member, still declares blake3). Those are listed by the advisory line below
+# so the exclusion is visible, not silent.
+gate 02 "no blake3 in workspace lock, member manifests, member src, crates, bin (scope: see comment)" \
   'g02 .'
 {
   echo "=== ADVISORY (non-gating) blake3 outside gate-02 scope"

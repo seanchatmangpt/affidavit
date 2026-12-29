@@ -10,7 +10,10 @@ extern crate alloc;
 
 use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
-use affidavit_ring0::{ct_eq_slice, ct_zeroize_bytes, hmac_sha512, sha512_digest, RefusalCode, ZeroizedWitness};
+use affidavit_ring0::{
+    ct_eq_slice, ct_zero_pad_check, ct_zeroize_bytes, hmac_sha512, sha512_digest, RefusalCode,
+    ZeroizedWitness,
+};
 use zeroize::ZeroizeOnDrop;
 
 /// Hardened zero-alloc constant-time `GF(2^8)` Shamir `M-of-N` escrow module.
@@ -67,8 +70,19 @@ impl DestructionReceipt {
         &self.receipt_sha512
     }
 
-    /// Recompute and verify receipt digest binding (`0xE503` on mismatch).
+    /// Recompute and verify receipt metadata and digest binding (`0xE546` / `0xEB0B` / `0xE503`).
     pub fn verify(&self) -> Result<(), RefusalCode> {
+        if self.epoch == 0 {
+            return Err(RefusalCode::E546StaleOrDestroyedEpoch);
+        }
+        if self.bytes_cleared != 64 {
+            return Err(RefusalCode::EB0BZeroizeFailure);
+        }
+        if ct_zero_pad_check(&self.key_commitment_sha512).is_all()
+            || ct_zero_pad_check(&self.receipt_sha512).is_all()
+        {
+            return Err(RefusalCode::E503DigestMismatch);
+        }
         let expected = compute_destruction_digest(
             self.epoch,
             self.bytes_cleared,
@@ -508,8 +522,11 @@ pub fn check_archive_resign_coverage(
         if !seen.insert(rec.id) {
             return Err(RefusalCode::EB05ArchiveResignGap);
         }
-        if rec.seal_expires_day <= horizon_day
-            && (!rec.countersigned || rec.countersign_epoch.is_none() || rec.countersign_tag.is_none())
+        let valid_countersign = rec.countersigned
+            && matches!(rec.countersign_epoch, Some(e) if e != 0)
+            && matches!(rec.countersign_tag, Some(ref tag) if !ct_zero_pad_check(tag).is_all());
+        if (rec.seal_expires_day <= horizon_day && !valid_countersign)
+            || (rec.countersigned && !valid_countersign)
         {
             return Err(RefusalCode::EB05ArchiveResignGap);
         }
@@ -556,4 +573,151 @@ pub fn batch_countersign_expiring(
         }
     }
     Ok(updated)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        check_archive_resign_coverage, compute_destruction_digest, ArchiveRecord,
+        DestructionReceipt, ManagedKey,
+    };
+    use affidavit_ring0::RefusalCode;
+
+    #[test]
+    fn destruction_receipt_rejects_degenerate_zero_fields_and_wrong_bytes_cleared() {
+        let Ok(mut key) = ManagedKey::generate(7, [0xA5u8; 64], 2035) else {
+            panic!("valid key generation must succeed");
+        };
+        let Ok(valid) = key.destroy() else {
+            panic!("valid key destruction must succeed");
+        };
+        assert_eq!(valid.verify(), Ok(()));
+
+        let all_zero = DestructionReceipt {
+            epoch: 0,
+            bytes_cleared: 0,
+            key_commitment_sha512: [0u8; 64],
+            receipt_sha512: [0u8; 64],
+        };
+        assert!(all_zero.verify().is_err());
+
+        let non_zero_commit = [0x42u8; 64];
+        let zero_epoch_forged = DestructionReceipt {
+            epoch: 0,
+            bytes_cleared: 64,
+            key_commitment_sha512: non_zero_commit,
+            receipt_sha512: compute_destruction_digest(0, 64, &non_zero_commit),
+        };
+        assert_eq!(
+            zero_epoch_forged.verify(),
+            Err(RefusalCode::E546StaleOrDestroyedEpoch)
+        );
+
+        for bad_bytes in [0usize, 32, 63, 65] {
+            let wrong_bytes_forged = DestructionReceipt {
+                epoch: 7,
+                bytes_cleared: bad_bytes,
+                key_commitment_sha512: non_zero_commit,
+                receipt_sha512: compute_destruction_digest(7, bad_bytes, &non_zero_commit),
+            };
+            assert_eq!(
+                wrong_bytes_forged.verify(),
+                Err(RefusalCode::EB0BZeroizeFailure)
+            );
+        }
+
+        let zero_commit_forged = DestructionReceipt {
+            epoch: 7,
+            bytes_cleared: 64,
+            key_commitment_sha512: [0u8; 64],
+            receipt_sha512: compute_destruction_digest(7, 64, &[0u8; 64]),
+        };
+        assert_eq!(
+            zero_commit_forged.verify(),
+            Err(RefusalCode::E503DigestMismatch)
+        );
+
+        let zero_receipt_digest = DestructionReceipt {
+            epoch: 7,
+            bytes_cleared: 64,
+            key_commitment_sha512: non_zero_commit,
+            receipt_sha512: [0u8; 64],
+        };
+        assert_eq!(
+            zero_receipt_digest.verify(),
+            Err(RefusalCode::E503DigestMismatch)
+        );
+    }
+
+    #[test]
+    fn archive_resign_coverage_rejects_zero_epoch_and_all_zero_tag() {
+        let valid_records = [
+            ArchiveRecord {
+                id: 1,
+                seal_expires_day: 100,
+                countersigned: true,
+                countersign_epoch: Some(3),
+                countersign_tag: Some([0x11u8; 64]),
+            },
+            ArchiveRecord {
+                id: 2,
+                seal_expires_day: 500,
+                countersigned: false,
+                countersign_epoch: None,
+                countersign_tag: None,
+            },
+        ];
+        assert_eq!(
+            check_archive_resign_coverage(&valid_records, 300),
+            Ok(alloc::vec![1, 2])
+        );
+
+        let zero_epoch = [ArchiveRecord {
+            id: 1,
+            seal_expires_day: 100,
+            countersigned: true,
+            countersign_epoch: Some(0),
+            countersign_tag: Some([0x11u8; 64]),
+        }];
+        assert_eq!(
+            check_archive_resign_coverage(&zero_epoch, 300),
+            Err(RefusalCode::EB05ArchiveResignGap)
+        );
+
+        let zero_tag = [ArchiveRecord {
+            id: 1,
+            seal_expires_day: 100,
+            countersigned: true,
+            countersign_epoch: Some(3),
+            countersign_tag: Some([0u8; 64]),
+        }];
+        assert_eq!(
+            check_archive_resign_coverage(&zero_tag, 300),
+            Err(RefusalCode::EB05ArchiveResignGap)
+        );
+
+        let non_expiring_zero_epoch = [ArchiveRecord {
+            id: 1,
+            seal_expires_day: 500,
+            countersigned: true,
+            countersign_epoch: Some(0),
+            countersign_tag: Some([0x11u8; 64]),
+        }];
+        assert_eq!(
+            check_archive_resign_coverage(&non_expiring_zero_epoch, 300),
+            Err(RefusalCode::EB05ArchiveResignGap)
+        );
+
+        let non_expiring_zero_tag = [ArchiveRecord {
+            id: 1,
+            seal_expires_day: 500,
+            countersigned: true,
+            countersign_epoch: Some(3),
+            countersign_tag: Some([0u8; 64]),
+        }];
+        assert_eq!(
+            check_archive_resign_coverage(&non_expiring_zero_tag, 300),
+            Err(RefusalCode::EB05ArchiveResignGap)
+        );
+    }
 }

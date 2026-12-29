@@ -1578,8 +1578,17 @@ def run_adapter_executions(
     failed_count = sum(1 for r in results if r.get("status") == "FAIL")
     skipped_count = sum(1 for r in results if str(r.get("status", "")).startswith("SKIPPED_"))
 
+    if failed_count > 0:
+        exec_status = "FAIL"
+    elif executed_count == 0:
+        exec_status = "SKIPPED_NO_ADAPTERS_EXECUTED"
+    elif passed_count > 0:
+        exec_status = "PASS"
+    else:
+        exec_status = "FAIL"
+
     return {
-        "status": "PASS" if failed_count == 0 else "FAIL",
+        "status": exec_status,
         "tools": {
             "rustc": rustc_bin,
             "cargo": cargo_bin,
@@ -2009,9 +2018,9 @@ def run_self_test() -> Dict[str, Any]:
         checks.append(
             {
                 "case": "antivacuity_run_adapters_missing_tools_skip_honestly",
-                "expected": "PASS_WITH_SKIPS",
+                "expected": "SKIPPED_NO_ADAPTERS_EXECUTED",
                 "passed": (
-                    missing_tools_exec["status"] == "PASS"
+                    missing_tools_exec["status"] == "SKIPPED_NO_ADAPTERS_EXECUTED"
                     and missing_tools_exec["executed_count"] == 0
                     and missing_tools_exec["skipped_count"] == missing_tools_exec["checks_total"]
                 ),

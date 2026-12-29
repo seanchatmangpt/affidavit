@@ -4,8 +4,7 @@
 //! execution authority; BRCE remains the exclusive DO boundary.
 //!
 //! Hardening invariants (v26.9.26, schema v2):
-//! - every digest is `algorithm:value` (lowercase algorithm, printable-ASCII
-//!   body with no whitespace or invisible characters). Malformed digests are
+//! - every digest is `sha512:<128 lowercase hex>`. Malformed digests are
 //!   refused by [`certify`] *and* re-checked by [`verify_integrity`], so a
 //!   resealed receipt carrying a malformed or empty digest is refused on
 //!   replay and on [`from_json_verified`];
@@ -231,22 +230,8 @@ fn sha512_digest(bytes: &[u8]) -> String {
     )
 }
 
-fn split_digest(value: &str) -> Option<(&str, &str)> {
-    let (algorithm, body) = value.split_once(':')?;
-    let algorithm_ok = !algorithm.is_empty()
-        && algorithm
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
-    // Printable ASCII only: rejects whitespace, control characters and
-    // invisible Unicode such as U+200B.
-    let body_ok = !body.is_empty() && body.bytes().all(|b| b.is_ascii_graphic());
-    (algorithm_ok && body_ok).then_some((algorithm, body))
-}
-
 fn validate_digest(field: &'static str, value: &str) -> Result<(), ArchitectureRefusal> {
-    split_digest(value)
-        .map(|_| ())
-        .ok_or(ArchitectureRefusal::MalformedDigest { field })
+    validate_receipt_link(field, value)
 }
 
 /// A receipt link must be a well-formed `sha512:<128 lowercase hex>` digest.
@@ -256,6 +241,7 @@ fn validate_receipt_link(field: &'static str, value: &str) -> Result<(), Archite
             && hex
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && hex.bytes().any(|b| b != b'0')
     });
     if ok {
         Ok(())
@@ -607,13 +593,7 @@ impl Supersession {
 }
 
 fn same_sbb(a: &str, b: &str) -> bool {
-    if a == b {
-        return true;
-    }
-    match (split_digest(a), split_digest(b)) {
-        (Some((_, body_a)), Some((_, body_b))) => body_a == body_b,
-        _ => false,
-    }
+    a == b
 }
 
 fn digest_without_receipt(receipt: &ArchitectureQualificationReceipt) -> String {
@@ -778,13 +758,13 @@ mod tests {
 
     fn receipt() -> ArchitectureQualificationReceipt {
         ArchitectureQualificationReceipt::certify(
-            "sha256:abb",
-            "sha256:contract",
-            "sha256:sbb",
-            "sha256:subject",
-            vec!["sha256:evidence".into()],
-            "sha256:producer",
-            vec!["sha256:artifact".into()],
+            sha512_digest(b"abb"),
+            sha512_digest(b"contract"),
+            sha512_digest(b"sbb"),
+            sha512_digest(b"subject"),
+            vec![sha512_digest(b"evidence")],
+            sha512_digest(b"producer"),
+            vec![sha512_digest(b"artifact")],
             ArchitectureStanding::Qualified,
         )
         .unwrap()
@@ -798,10 +778,10 @@ mod tests {
         assert!(!first.confers_do_authority);
         first
             .verify_replay(
-                "sha256:abb",
-                "sha256:contract",
-                "sha256:sbb",
-                "sha256:subject",
+                &sha512_digest(b"abb"),
+                &sha512_digest(b"contract"),
+                &sha512_digest(b"sbb"),
+                &sha512_digest(b"subject"),
             )
             .unwrap();
     }
@@ -812,28 +792,28 @@ mod tests {
 
         assert_eq!(
             receipt.verify_replay(
-                "sha256:abb",
-                "sha256:changed",
-                "sha256:sbb",
-                "sha256:subject"
+                &sha512_digest(b"abb"),
+                &sha512_digest(b"changed"),
+                &sha512_digest(b"sbb"),
+                &sha512_digest(b"subject"),
             ),
             Err(ArchitectureRefusal::MutableOrChangedContract)
         );
         assert_eq!(
             receipt.verify_replay(
-                "sha256:abb",
-                "sha256:contract",
-                "sha256:changed",
-                "sha256:subject"
+                &sha512_digest(b"abb"),
+                &sha512_digest(b"contract"),
+                &sha512_digest(b"changed"),
+                &sha512_digest(b"subject"),
             ),
             Err(ArchitectureRefusal::MutableOrChangedSbb)
         );
         assert_eq!(
             receipt.verify_replay(
-                "sha256:other",
-                "sha256:contract",
-                "sha256:sbb",
-                "sha256:other-subject"
+                &sha512_digest(b"other"),
+                &sha512_digest(b"contract"),
+                &sha512_digest(b"sbb"),
+                &sha512_digest(b"other-subject"),
             ),
             Err(ArchitectureRefusal::CrossSubjectReuse)
         );
@@ -843,12 +823,12 @@ mod tests {
     fn unknown_and_missing_evidence_cannot_acquire_standing() {
         assert_eq!(
             ArchitectureQualificationReceipt::certify(
-                "sha256:abb",
-                "sha256:contract",
-                "sha256:sbb",
-                "sha256:subject",
-                vec!["sha256:evidence".into()],
-                "sha256:producer",
+                sha512_digest(b"abb"),
+                sha512_digest(b"contract"),
+                sha512_digest(b"sbb"),
+                sha512_digest(b"subject"),
+                vec![sha512_digest(b"evidence")],
+                sha512_digest(b"producer"),
                 vec![],
                 ArchitectureStanding::Unknown
             ),
@@ -857,12 +837,12 @@ mod tests {
 
         assert_eq!(
             ArchitectureQualificationReceipt::certify(
-                "sha256:abb",
-                "sha256:contract",
-                "sha256:sbb",
-                "sha256:subject",
+                sha512_digest(b"abb"),
+                sha512_digest(b"contract"),
+                sha512_digest(b"sbb"),
+                sha512_digest(b"subject"),
                 vec![],
-                "sha256:producer",
+                sha512_digest(b"producer"),
                 vec![],
                 ArchitectureStanding::Qualified
             ),
@@ -875,25 +855,59 @@ mod tests {
         let current = receipt();
         let s = current
             .supersede(
-                "sha256:sbb-b",
-                "sha256:subject-b",
-                vec!["sha256:evidence-b".into()],
+                sha512_digest(b"sbb-b"),
+                sha512_digest(b"subject-b"),
+                vec![sha512_digest(b"evidence-b")],
             )
             .unwrap();
 
         assert_eq!(s.successor.standing, ArchitectureStanding::Qualified);
-        assert_eq!(s.successor.sbb_digest, "sha256:sbb-b");
+        assert_eq!(s.successor.sbb_digest, sha512_digest(b"sbb-b"));
         assert_eq!(
             s.successor.prior_receipt_digest.as_deref(),
             Some(current.receipt_digest.as_str())
         );
         assert_eq!(s.retired.standing, ArchitectureStanding::Superseded);
-        assert_eq!(s.retired.sbb_digest, "sha256:sbb");
+        assert_eq!(s.retired.sbb_digest, sha512_digest(b"sbb"));
         assert_eq!(
             s.retired.superseded_by_receipt_digest.as_deref(),
             Some(s.successor.receipt_digest.as_str())
         );
         assert!(!s.successor.confers_do_authority && !s.retired.confers_do_authority);
         s.verify(&current).unwrap();
+    }
+
+    #[test]
+    fn malformed_legacy_and_non_sha512_digests_are_refused() {
+        let hex64 = "0".repeat(64);
+        let banned_alg = String::from_utf8(vec![b'b', b'l', b'a', b'k', b'e', b'3']).unwrap();
+        let bad_digests = [
+            format!("{banned_alg}:{hex64}"),
+            format!("sha256:{hex64}"),
+            "sha256:abb".to_string(),
+            format!("sha512:{hex64}"),
+            format!("sha512:{}", "0".repeat(128)),
+            format!("sha512:{}", "A".repeat(128)),
+            format!("sha512:{}g", "0".repeat(127)),
+            String::new(),
+            "git:subject".to_string(),
+        ];
+
+        for bad in bad_digests {
+            let res = ArchitectureQualificationReceipt::certify(
+                bad,
+                sha512_digest(b"contract"),
+                sha512_digest(b"sbb"),
+                sha512_digest(b"subject"),
+                vec![sha512_digest(b"evidence")],
+                sha512_digest(b"producer"),
+                vec![sha512_digest(b"artifact")],
+                ArchitectureStanding::Qualified,
+            );
+            assert!(
+                matches!(res, Err(ArchitectureRefusal::MalformedDigest { .. })),
+                "expected MalformedDigest refusal, got {res:?}"
+            );
+        }
     }
 }

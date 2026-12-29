@@ -316,9 +316,11 @@ pub fn certify_standing<W: Witness>(
     })
 }
 
-/// Authority constraint names `project_authority` can emit. `capability_digest`
-/// is a carried label (see `federation::STANDING_CAPABILITY_DIGEST`), not a
-/// computed digest, so `RequiresDigestPin` pins a name, not content.
+/// Authority constraint names `project_authority` can emit.
+///
+/// `capability_digest` is a carried literal label
+/// (see `crate::federation::STANDING_CAPABILITY_DIGEST`), not a computed
+/// 128-hex SHA-512 digest, so `RequiresDigestPin` pins a name, not content.
 pub(crate) const KNOWN_AUTHORITY_CONSTRAINTS: &[&str] = &[
     "RequiresWitness",
     "RequiresDigestPin",
@@ -573,7 +575,7 @@ mod tests {
     fn authority(scope: &str) -> AuthorityEnvelope<RustTypestateLaw> {
         let capability = Capability::<RustTypestateLaw>::new(
             "affidavit.certify-standing",
-            Digest::new("sha512:affidavit-standing-v2"),
+            Digest::new(crate::federation::STANDING_CAPABILITY_DIGEST),
         );
         AuthorityEnvelope::new(
             capability,

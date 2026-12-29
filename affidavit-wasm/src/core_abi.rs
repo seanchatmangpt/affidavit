@@ -246,7 +246,6 @@ pub mod abi {
         let digit = |c: u8| match c {
             b'0'..=b'9' => Some(c - b'0'),
             b'a'..=b'f' => Some(c - b'a' + 10),
-            b'A'..=b'F' => Some(c - b'A' + 10),
             _ => None,
         };
         s.as_bytes()
@@ -652,6 +651,17 @@ pub mod abi {
                 let _ = call(junk);
             }
         }
+
+        #[test]
+        fn hex_decode_rejects_uppercase_hex() {
+            assert_eq!(hex_decode("aa"), Some(vec![0xaa]));
+            assert_eq!(hex_decode("AA"), None);
+            assert_eq!(hex_decode("Ab"), None);
+            assert_eq!(
+                run(json!({"op": "commit", "payload_hex": "AABB"}))["error"]["code"],
+                "bad_field"
+            );
+        }
     }
 }
 
@@ -812,7 +822,7 @@ pub mod crypto {
             (None, Some(h)) => hex_decode(h).ok_or_else(|| {
                 err(
                     "bad_field",
-                    "`subject_hex` must be valid lowercase or uppercase hex",
+                    "`subject_hex` must be valid lowercase hex",
                 )
             })?,
             (None, None) => {
@@ -1085,9 +1095,10 @@ pub mod pqc {
         let mut out = obj(json!({
             "profile": profile.name(),
             "algorithm": profile.algorithm(),
-            "accepted": verdict.is_ok(),
-            // `accepted` under `classical` checks nothing; a consumer must read this flag.
+            // `Profile::Classical` never reports `accepted: true` without PQC verification.
+            "accepted": profile == Profile::Pqc && verdict.is_ok(),
             "pq_checked": profile == Profile::Pqc,
+            "classical_downgrade_refused": profile == Profile::Classical,
         }));
         if let Err(r) = verdict {
             out.insert("refusal".into(), json!(refusal_code(r)));
@@ -1168,8 +1179,9 @@ pub mod pqc {
                 "msg": "m", "sig_hex": "00", "pk_hex": "00", "profile": "classical"
             }))
             .unwrap();
-            assert_eq!(r.get("accepted"), Some(&json!(true)));
+            assert_eq!(r.get("accepted"), Some(&json!(false)));
             assert_eq!(r.get("pq_checked"), Some(&json!(false)));
+            assert_eq!(r.get("classical_downgrade_refused"), Some(&json!(true)));
         }
 
         #[test]
@@ -1183,6 +1195,7 @@ pub mod pqc {
             assert_eq!(ok.get("accepted"), Some(&json!(true)));
             assert_eq!(ok.get("algorithm"), Some(&json!("ML-DSA-87")));
             assert_eq!(ok.get("pq_checked"), Some(&json!(true)));
+            assert_eq!(ok.get("classical_downgrade_refused"), Some(&json!(false)));
             let bad = op_pqc_verify(&json!({
                 "msg": "hellp", "ctx": "ctx",
                 "sig_hex": hex_encode(&sig), "pk_hex": hex_encode(&pk),
@@ -1399,11 +1412,13 @@ pub mod receipt {
     }
 
     fn stage_decode(r: &Receipt) -> CheckOutcome {
-        let passed = !r.format_version.trim().is_empty();
+        let passed = !r.format_version.trim().is_empty() && !r.events.is_empty();
         let detail = if passed {
             format!("{} event(s), format_version present", r.events.len())
-        } else {
+        } else if r.format_version.trim().is_empty() {
             "format_version is empty or unparseable".to_string()
+        } else {
+            "receipt has no events".to_string()
         };
         outcome("decode", passed, detail)
     }
@@ -1616,7 +1631,9 @@ pub mod receipt {
         fn empty_chain_is_the_genesis_hash() {
             let r = seal(vec![]).unwrap();
             assert_eq!(r.chain_hash, sha512_hex(GENESIS_SEED.as_bytes()));
-            assert!(verify(&r).accepted);
+            let v = verify(&r);
+            assert!(!v.accepted);
+            assert!(v.reason.starts_with("decode:"));
         }
     }
 }
@@ -1646,13 +1663,12 @@ pub mod signature {
 
     use crate::abi::{err, field, obj, Res};
 
-    /// Hex decode (either case); `None` on odd length or a non-hex digit.
+    /// Strict lowercase hex decode; `None` on odd length or any non-`[0-9a-f]` byte.
     fn hex_decode(s: &str) -> Option<Vec<u8>> {
         fn nib(c: u8) -> Option<u8> {
             match c {
                 b'0'..=b'9' => Some(c - b'0'),
                 b'a'..=b'f' => Some(c - b'a' + 10),
-                b'A'..=b'F' => Some(c - b'A' + 10),
                 _ => None,
             }
         }
@@ -1866,6 +1882,18 @@ pub mod signature {
             assert_eq!(
                 code(json!({"op": "verify_signature", "alg": 7,
                     "public_key_hex": "aa", "signature_hex": "bb",
+                    "signing_input_hex": "72"})),
+                "bad_field"
+            );
+            assert_eq!(
+                code(json!({"op": "verify_signature", "alg": "ES256",
+                    "public_key_hex": "AA", "signature_hex": "bb",
+                    "signing_input_hex": "72"})),
+                "bad_field"
+            );
+            assert_eq!(
+                code(json!({"op": "verify_signature", "alg": "ES256",
+                    "public_key_hex": "aa", "signature_hex": "BB",
                     "signing_input_hex": "72"})),
                 "bad_field"
             );

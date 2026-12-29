@@ -135,6 +135,16 @@ TARGET_VERIFY_CLAIM_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Direct negation immediately preceding a [TARGET] claim verb (not sentence-wide).
+TARGET_CLAIM_NEGATION_PREFIX_RE = re.compile(
+    r"(?:"
+    r"(?:\b(?:not|never|neither|nor|cannot|can't|isn't|aren't|wasn't|weren't|hasn't|haven't|mustn't|shouldn't)"
+    r"(?:(?:\s+|-)(?:yet|been|be|currently|publicly|independently|externally|formally|empirically))?)"
+    r"|\bno\s+longer"
+    r")(?:\s+|:\s*|-)$",
+    re.IGNORECASE,
+)
+
 # 0xEB0F: FOSS steward exemption & copyleft claims
 FOSS_TRUE_RE = re.compile(
     r"""["']?foss_steward_exemption_claimed["']?\s*(?:=|:)\s*["']?true["']?\b""",
@@ -400,8 +410,14 @@ def _check_hype_and_target(
                         re.IGNORECASE,
                     )
                 )
-                if not has_negation and not is_meta_policy and not TARGET_PROHIBITION_RE.search(sent_norm):
-                    if TARGET_VERIFY_CLAIM_RE.search(sent_norm):
+                if not is_meta_policy and not TARGET_PROHIBITION_RE.search(sent_norm):
+                    has_unnegated_claim = any(
+                        not TARGET_CLAIM_NEGATION_PREFIX_RE.search(
+                            sent_norm[: m.start()]
+                        )
+                        for m in TARGET_VERIFY_CLAIM_RE.finditer(sent_norm)
+                    )
+                    if has_unnegated_claim:
                         violations.append(
                             Violation(
                                 code="0xE605",
@@ -1154,6 +1170,7 @@ def _write_clean_pack(root: Path) -> None:
         "- Status: `PAPER_FIRST_PRIVATE_IMPL`, `ga_eligible = false`, `foss_steward_exemption_claimed = false`.\n"
         "- Measured standalone header frames (N=365): 90043 us total, 245583 ns p50, 261302 ns p99.9, 0 loop allocs.\n"
         "- Hot-path heap target: `0.000 allocs/op` `[TARGET]`; stays provisional until sealed.\n"
+        "- Latency target: `<= 5.0 s` `[TARGET]`; not verified, never measured, and not certified.\n"
         "- Do not claim `breach impossible` or `invulnerable to pen testers`.\n"
         "- Retracted figure: `333 ns/op` excluded ML-DSA-87, AES-256-GMAC, and I/O and must not be cited.\n"
         "- Never claim `pen-testers are obsolete`, `L1/L2 cache leaves zero forensic trace`, or `wasm-strip hides secrets`.\n"
@@ -1315,6 +1332,18 @@ def run_self_test() -> Dict[str, object]:
                 "docs/outreach/00_honesty_brief.md",
                 "0xE605",
                 "ga_eligible = false\nVerified: 0.000 allocs/op [TARGET] on hardware.\n",
+            ),
+            (
+                "e605_unsealed_target_negation_bypass",
+                "docs/outreach/00_honesty_brief.md",
+                "0xE605",
+                "ga_eligible = false\nVerified: <= 5.0 s [TARGET] (must not fail).\n",
+            ),
+            (
+                "e605_unsealed_target_partial_negation",
+                "docs/outreach/00_honesty_brief.md",
+                "0xE605",
+                "ga_eligible = false\nProven: <= 5.0 s [TARGET], not certified.\n",
             ),
             (
                 "eb0f_encryption_snippet",
