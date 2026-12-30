@@ -2446,7 +2446,7 @@ mod chicago_cli_e2e_court {
                 "tree": "b".repeat(40),
                 "candidate": "c".repeat(40),
             },
-            "observation_commitment": digest_char('0'),
+            "observation_commitment": digest_char('4'),
             "standing": "ALIVE",
             "execution": { "command": "cargo test --all-targets", "exit_code": 0, "result_commitment": digest_char('1') },
             "verification": { "command": "cargo clippy --all-targets -- -D warnings", "exit_code": 0, "report_commitment": digest_char('2') },
@@ -4066,8 +4066,8 @@ mod chicago_cli_value_court {
         // policy-enforce: min_approvals 1 passes, 2 violates with exit 2 even in JSON mode.
         let pe_ok_file = dir.path().join("pe-ok.json");
         let pe_bad_file = dir.path().join("pe-bad.json");
-        write_json(&pe_ok_file, &json!({ "min_approvals": 1 }));
-        write_json(&pe_bad_file, &json!({ "min_approvals": 2 }));
+        write_json(&pe_ok_file, &json!({ "min_approvals": 1, "require_security_scan": false }));
+        write_json(&pe_bad_file, &json!({ "min_approvals": 2, "require_security_scan": false }));
 
         let pe_ok = run(
             dir.path(),
@@ -4528,7 +4528,7 @@ mod chicago_cli_value_court {
                     "tree": "b".repeat(40),
                     "candidate": cand_nibble.to_string().repeat(40),
                 },
-                "observation_commitment": digest('0'),
+                "observation_commitment": digest('4'),
                 "standing": "ALIVE",
                 "execution": {
                     "command": "cargo test --all-targets",
