@@ -6,12 +6,13 @@
     "profile": "wasm-gate",
     "reproduced_two_target_dirs": true,
     "target": "wasm32-unknown-unknown",
-    "toolchain": "rustc 1.99.0-nightly (3d6c19bb9 2026-08-11)",
+    "toolchain": "rustc 1.100.1 (20ddd0171 2026-11-25)",
     "wasm_opt": "-Oz --enable-bulk-memory",
     "wasm_opt_version": "wasm-opt version 112 (version_112)"
   },
-  "bytes": 47919,
+  "bytes": 48084,
   "crate": "affidavit-gatekeeper-wasm",
+  "decoded_unreachable_traps": 105,
   "exports": [
     "gatekeeper_abi_version",
     "verify_foundry_pqc2",
@@ -19,10 +20,14 @@
   ],
   "imports": [],
   "imports_verified": true,
+  "legacy_grandfathered_trap_ceiling": 107,
+  "meets_policy_max_traps": false,
   "name": "affidavit_gatekeeper_verify_witness.wasm",
   "notes": "Pinned by scripts/gatekeeper_wasm_build.sh after size court. Digest is SHA-512 (128 hex). Built from the crate directory so affidavit-gatekeeper-wasm/.cargo/config.toml rustflags apply.",
+  "policy_max_traps": 64,
   "schema": "affidavit.gatekeeper-wasm-pin/2",
-  "sha512": "62d2e329fe8affd474e5c90fd1d4796d854afbd7917c052f95f54e3922492eb68ce0bade1c172cb58281fb0f498b0deb179e7d863f66d564cdd4d49feb096c34",
-  "source_lib_sha512": "22980b988b3c2512ca139bd5a337768f365ddf66eb7638fad575d7a4e1ba0d91fd9fac173002ee4ff2081936acd85d43ba6b2b3ab9520c8eb73c8587304e0941",
-  "source_manifest_sha512": "93b1f6468865e2e736e549928f52e44d75ff254cce6163beddabdc55e7afd945ae6f2a232a1ad6005c1307cf2d7b5aae1d7961c717f4e35ece920d547b7f2257"
+  "sha512": "b9dbf2bba9456b98a95bd14304fbd23a4e0026f391b3e83ad6510efac5b7f7b476e22789887b4a88fe70432b9865c9c26466def313fba42914a91367233f3bb9",
+  "source_lib_sha512": "adf5dd605aafdd8088c8eadb64671cd0c89f67c45be39565cedfe84b750ea5e98e8b360bd2ff60cfebde46ce9cd60fe81bd3c7478ef099518bc08c68a585f5c1",
+  "source_manifest_sha512": "a841887cc2c922bd844a74a927bc4cf7e3f2c89d5eef6aa756d063e4b9420740fbf6033491a65f371bfac7d506f65f109b58f1e25a678cb29c7074566bd75b9c",
+  "traps_decoder": "wasm-objdump -d (opcode 0x00 unreachable)"
 }

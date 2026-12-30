@@ -1,4 +1,4 @@
 # affidavit-gatekeeper-wasm size/sha512 receipt — measured, never invented
 # bound_bytes 256000
 # Fail-closed: tests/size_court.rs refuses measured > 256000 and any non-128-hex pin.
-wasm 62d2e329fe8affd474e5c90fd1d4796d854afbd7917c052f95f54e3922492eb68ce0bade1c172cb58281fb0f498b0deb179e7d863f66d564cdd4d49feb096c34 47919 affidavit_gatekeeper_verify_witness.wasm
+wasm b9dbf2bba9456b98a95bd14304fbd23a4e0026f391b3e83ad6510efac5b7f7b476e22789887b4a88fe70432b9865c9c26466def313fba42914a91367233f3bb9 48084 affidavit_gatekeeper_verify_witness.wasm

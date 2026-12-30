@@ -105,10 +105,17 @@ done
 
 # Imports and decoded `unreachable` (opcode 0x00) trap count via real WABT disassembly.
 # Never substitutes raw 0x00 byte counts. Fail-closed if wasm-objdump fails.
-IMPORTS_OUT="$(wasm-objdump -j Import -x "$DIST")" || {
-  echo "REFUSED:WASM_OBJDUMP_IMPORTS_FAILED path=$DIST" >&2
+SECTIONS_OUT="$(wasm-objdump -h "$DIST")" || {
+  echo "REFUSED:WASM_OBJDUMP_HEADERS_FAILED path=$DIST" >&2
   exit 2
 }
+IMPORTS_OUT=""
+if printf '%s\n' "$SECTIONS_OUT" | awk '/^[[:space:]]+Import /{found=1} END{exit !found}'; then
+  IMPORTS_OUT="$(wasm-objdump -j Import -x "$DIST")" || {
+    echo "REFUSED:WASM_OBJDUMP_IMPORTS_FAILED path=$DIST" >&2
+    exit 2
+  }
+fi
 IMPORTS_VERIFIED=true
 IMPORTS_JSON=""
 while IFS= read -r imp; do
@@ -195,7 +202,8 @@ if [[ "$DECODED_TRAPS" -gt "$MAX_TRAPS" ]]; then
     echo "REFUSED:GATEKEEPER_WASM_TRAPS_EXCEED_POLICY decoded=${DECODED_TRAPS} policy_max=${MAX_TRAPS}" >&2
     exit 1
   fi
-  echo "PARTIAL_ALIVE:GATEKEEPER_WASM_SIZE_AND_LEGACY_TRAPS measured=${BYTES} bound=${BOUND} decoded_traps=${DECODED_TRAPS} policy_max=${MAX_TRAPS}"
+  echo "PARTIAL_ALIVE:GATEKEEPER_WASM_SIZE_AND_LEGACY_TRAPS measured=${BYTES} bound=${BOUND} decoded_traps=${DECODED_TRAPS} policy_max=${MAX_TRAPS} pin=affidavit-gatekeeper-wasm/registry/artifact-pin.json"
 else
-  echo "ALIVE:GATEKEEPER_WASM_SIZE_AND_TRAPS measured=${BYTES} bound=${BOUND} decoded_traps=${DECODED_TRAPS} policy_max=${MAX_TRAPS}"
+  # Evidence receipt: affidavit-gatekeeper-wasm/registry/artifact-pin.json
+  echo "ALIVE:GATEKEEPER_WASM_SIZE_AND_TRAPS measured=${BYTES} bound=${BOUND} decoded_traps=${DECODED_TRAPS} policy_max=${MAX_TRAPS} pin=affidavit-gatekeeper-wasm/registry/artifact-pin.json sha512=${SHA512}"
 fi
